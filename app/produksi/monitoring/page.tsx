@@ -614,6 +614,9 @@ function ItemListView({ pos }: { pos: MaklonPO[] }) {
   );
 }
 
+/** Lebar kolom daftar vendor di panel MRP (judul kolom dan baris memakai lebar yang sama). Kolom No. PO dihapus (owner 2026-11-29). */
+const VP_COL = { vendor: "w-[170px] flex-none", qty: "w-[90px] flex-none", nilai: "w-[120px] flex-none", status: "w-[150px] flex-none" } as const;
+
 /** Baris ringkas 1 vendor (dipakai di dalam drill-down langkah 1) -- mirror kolom
  *  "Progress kirim/tagih" yang tadinya di kolom tabel utama, sekarang jadi baris klik-able. */
 function VendorPoRow({
@@ -639,13 +642,14 @@ function VendorPoRow({
       onClick={onSelect}
       className={"flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left " + (selected ? "border-action-primary bg-info-bg" : "border-[#E4E9EE] bg-white hover:bg-[#FAFBFC]")}
     >
-      <span className="w-[190px] flex-none truncate font-mono text-[10.5px] text-text-muted" title="No. Order (PO produksi)">{po.id}</span>
-      <span className="w-[140px] flex-none truncate font-sans text-[12px] font-semibold text-[#31414F]">{VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi}</span>
-      <span className="w-[90px] flex-none font-mono text-[11px] text-text-muted">{formatPcs(po.qty)} pcs</span>
-      <span className="w-[110px] flex-none font-mono text-[11px] text-text-muted">{formatRupiah(po.amount)}</span>
-      <StatusPill tone={badge.tone} className="flex-none">
-        {badge.label}
-      </StatusPill>
+      <span className={VP_COL.vendor + " truncate font-sans text-[12px] font-semibold text-[#31414F]"}>{VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi}</span>
+      <span className={VP_COL.qty + " font-mono text-[11px] text-text-muted"}>{formatPcs(po.qty)} pcs</span>
+      <span className={VP_COL.nilai + " font-mono text-[11px] text-text-muted"}>{formatRupiah(po.amount)}</span>
+      <span className={VP_COL.status}>
+        <StatusPill tone={badge.tone} className="flex-none">
+          {badge.label}
+        </StatusPill>
+      </span>
       <span className="flex-1">
         {prog ? (
           <span className="flex items-center gap-1.5">
@@ -696,6 +700,15 @@ function MrpVendorDrilldown({ group }: { group: MrpGroup }) {
       </div>
       {!selected ? (
         <div className="flex flex-col gap-1.5">
+          {/* Judul kolom daftar vendor (owner 2026-11-29). */}
+          <div className="flex items-center gap-3 px-3 font-sans text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+            <span className={VP_COL.vendor}>Vendor</span>
+            <span className={VP_COL.qty}>Total Qty</span>
+            <span className={VP_COL.nilai}>Total Nilai</span>
+            <span className={VP_COL.status}>Status</span>
+            <span className="flex-1">Progres kirim</span>
+            <span className="w-[14px] flex-none" aria-hidden />
+          </div>
           {group.vendorPOs.map((po) => (
             <VendorPoRow
               key={po.id}
@@ -725,7 +738,8 @@ export default function ProduksiMonitoringPage() {
   const productionBatches = useMrpStore((s) => s.productionBatches);
   const productionResults = useMrpStore((s) => s.productionResults);
   const invoices = useMrpStore((s) => s.invoices);
-  const [view, setView] = useState<"mrp" | "item">("item");
+  // Halaman pertama Monitoring Produksi = Per MRP (ringkas) (owner 2026-11-29); Per Item tetap tab kedua.
+  const [view, setView] = useState<"mrp" | "item">("mrp");
 
   if (!mounted) return null;
 
@@ -812,8 +826,8 @@ export default function ProduksiMonitoringPage() {
     >
       <div className="mb-3 inline-flex overflow-hidden rounded-md border border-[#CBD5DF] bg-white font-sans text-[12px] font-semibold">
         {([
-          ["item", "Per Item (cari & urutkan)"],
           ["mrp", "Per MRP (ringkas)"],
+          ["item", "Per Item (cari & urutkan)"],
         ] as const).map(([k, label]) => (
           <button
             key={k}

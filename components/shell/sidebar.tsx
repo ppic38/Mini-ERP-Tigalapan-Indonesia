@@ -63,17 +63,19 @@ function badgeFor(item: NavItem, badgeOverrides?: Record<string, number>): numbe
 }
 
 const OPEN_GROUPS_KEY = "sidebar-open-groups-v1";
-const COLLAPSED_KEY = "sidebar-collapsed-v1";
+// v2 (owner 2026-11-29): bawaan sidebar = mode ikon (hover menampilkan menu penuh); kunci baru supaya pilihan lama tidak menahan bawaan baru.
+// Nilai "0" = disematkan terbuka penuh, selain itu (termasuk belum pernah memilih) = mode ikon.
+const COLLAPSED_KEY = "sidebar-collapsed-v2";
 
 /** Singkatan grup modul di sidebar Sysadmin saat dilipat (kunci = RoleKey grup). */
 const GROUP_ABBR: Record<string, string> = { sysadmin: "SY", ppic: "PP", procurement: "PC", finance: "FN", scm: "SC", gm: "GM", produksi: "PD", warehouse: "WH", vendorMaklon: "VP" };
 
-/** Pilihan lipat sidebar (layar lebar) -- kenyamanan per browser, jadi semua akses localStorage dibungkus try/catch. */
+/** Pilihan lipat sidebar (layar lebar) -- kenyamanan per browser, jadi semua akses localStorage dibungkus try/catch. Bawaan: dilipat (mode ikon). */
 function readCollapsed(): boolean {
   try {
-    return window.localStorage.getItem(COLLAPSED_KEY) === "1";
+    return window.localStorage.getItem(COLLAPSED_KEY) !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -189,6 +191,11 @@ export function Sidebar({
   });
   const [collapsedPref, setCollapsedPref] = useState<boolean>(() => (collapsible ? readCollapsed() : false));
   const collapsed = collapsible && collapsedPref;
+  // Mode ikon: kolom di samping konten tetap 60px, dan saat kursor di atas sidebar menu penuh MENGAMBANG di atas konten (tidak mendorong halaman).
+  // Tombol di kepala sidebar menyematkan terbuka penuh / melipat kembali ke mode ikon.
+  const [hovered, setHovered] = useState(false);
+  const overlay = collapsed && !drawerOnly;
+  const compact = collapsed && !hovered;
   function toggleCollapsed() {
     setCollapsedPref((prev) => {
       const next = !prev;
@@ -224,20 +231,28 @@ export function Sidebar({
   }
 
   return (
+    // Pembungkus tidak berpengaruh pada tata letak (contents), kecuali mode ikon di layar lebar: jadi kolom 60px penahan tempat, sementara panel sidebar mengambang (fixed).
+    <div className={cn("contents", overlay && "lg:relative lg:block lg:w-[60px] lg:flex-none")}>
     <div
+      onMouseEnter={overlay ? () => setHovered(true) : undefined}
+      onMouseLeave={overlay ? () => setHovered(false) : undefined}
       className={cn(
         "flex w-[260px] max-w-[85vw] flex-none flex-col overflow-y-auto bg-surface-nav",
         // < lg: laci tetap di kiri layar, geser masuk/keluar. >= lg: kolom biasa di samping konten.
         "fixed inset-y-0 left-0 z-40 transition-transform duration-200 ease-out",
         mobileOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full",
-        drawerOnly ? "lg:hidden" : cn("lg:z-auto lg:max-w-none lg:translate-x-0 lg:shadow-none lg:transition-none", collapsed ? "lg:w-[60px]" : "lg:w-[212px]"),
+        drawerOnly
+          ? "lg:hidden"
+          : overlay
+            ? cn("lg:max-w-none lg:translate-x-0 lg:z-40 lg:overflow-y-auto lg:transition-[width,box-shadow] lg:duration-150", hovered ? "lg:w-[212px] lg:shadow-2xl" : "lg:w-[60px] lg:shadow-none")
+            : "lg:z-auto lg:w-[212px] lg:max-w-none lg:translate-x-0 lg:shadow-none lg:transition-none",
         // Dengan blok bantuan, sidebar menempel setinggi layar supaya Panduan & nomor feedback selalu terlihat di dasar layar
-        // (bukan di dasar halaman yang panjang). Tanpa bantuan: perilaku lama.
-        drawerOnly ? "" : help ? "lg:sticky lg:top-0 lg:h-screen lg:self-start lg:overflow-y-auto" : "lg:static lg:overflow-visible"
+        // (bukan di dasar halaman yang panjang). Tanpa bantuan: perilaku lama. Mode ikon memakai fixed (tinggi penuh layar) sehingga tidak perlu keduanya.
+        drawerOnly || overlay ? "" : help ? "lg:sticky lg:top-0 lg:h-screen lg:self-start lg:overflow-y-auto" : "lg:static lg:overflow-visible"
       )}
     >
-      <div className={cn("flex h-[52px] flex-none items-center gap-[9px] border-b border-white/8 px-4", collapsed && "lg:justify-center lg:px-0")}>
-        <span className={cn("font-heading text-[13px] font-bold leading-tight tracking-tight text-white", collapsed && "lg:hidden")}>Tigalapan Indonesia</span>
+      <div className={cn("flex h-[52px] flex-none items-center gap-[9px] border-b border-white/8 px-4", compact && "lg:justify-center lg:px-0")}>
+        <span className={cn("font-heading text-[13px] font-bold leading-tight tracking-tight text-white", compact && "lg:hidden")}>Tigalapan Indonesia</span>
         <button type="button" onClick={onClose} aria-label="Tutup menu" className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-[#9AA4BE] hover:text-white lg:hidden">
           <X size={18} />
         </button>
@@ -245,15 +260,15 @@ export function Sidebar({
           <button
             type="button"
             onClick={toggleCollapsed}
-            aria-label={collapsed ? "Buka menu penuh" : "Lipat menu"}
-            title={collapsed ? "Buka menu penuh" : "Lipat menu jadi ikon"}
-            className={cn("hidden h-8 w-8 flex-none items-center justify-center rounded-md text-[#9AA4BE] hover:bg-white/8 hover:text-white lg:flex", !collapsed && "ml-auto")}
+            aria-label={collapsed ? "Sematkan menu terbuka" : "Lipat menu jadi ikon"}
+            title={collapsed ? "Sematkan menu terbuka (sekarang mode ikon, menu penuh muncul saat kursor di atasnya)" : "Lipat menu jadi ikon (menu penuh muncul saat kursor di atasnya)"}
+            className={cn("hidden h-8 w-8 flex-none items-center justify-center rounded-md text-[#9AA4BE] hover:bg-white/8 hover:text-white lg:flex", !compact && "ml-auto")}
           >
             {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
           </button>
         )}
       </div>
-      <div className={cn("flex flex-col gap-0.5 p-2.5", collapsed && "lg:px-1.5")}>
+      <div className={cn("flex flex-col gap-0.5 p-2.5", compact && "lg:px-1.5")}>
         {groups
           ? groups.map((group) => {
               const open = isOpen(group.key);
@@ -274,7 +289,7 @@ export function Sidebar({
                     className={cn(
                       "flex items-center gap-1.5 rounded-[8px] px-2 py-2 text-left font-sans text-[11px] font-semibold uppercase tracking-wider",
                       isActiveGroup || accent ? "text-white" : "text-[#7C89A6] hover:text-white",
-                      collapsed && "lg:hidden"
+                      compact && "lg:hidden"
                     )}
                   >
                     {open ? <ChevronDown size={13} className="flex-shrink-0" /> : <ChevronRight size={13} className="flex-shrink-0" />}
@@ -287,7 +302,7 @@ export function Sidebar({
                       <span className="flex-shrink-0 rounded-full bg-danger px-[5px] py-px font-mono text-[9px] font-semibold normal-case tracking-normal text-white">{groupBadge}</span>
                     )}
                   </button>
-                  {collapsed && (
+                  {compact && (
                     <button
                       type="button"
                       onClick={() => expandGroup(group.key)}
@@ -302,7 +317,7 @@ export function Sidebar({
                       {groupBadge > 0 && <span className="absolute right-1.5 top-1 h-2 w-2 rounded-full bg-danger ring-2 ring-surface-nav" aria-hidden />}
                     </button>
                   )}
-                  {open && group.items.map((item) => <SidebarItem key={item.label} item={item} activeHref={activeHref} badgeOverrides={badgeOverrides} nested onNavigate={onClose} collapsed={collapsed} />)}
+                  {open && group.items.map((item) => <SidebarItem key={item.label} item={item} activeHref={activeHref} badgeOverrides={badgeOverrides} nested onNavigate={onClose} collapsed={compact} />)}
                 </div>
               );
             })
@@ -314,7 +329,7 @@ export function Sidebar({
                 out.push(
                   <div key={"box-" + run[0].label} className="mb-1.5 flex flex-col gap-0.5 rounded-[10px] border border-accent-purple/60 p-1">
                     {run.map((item) => (
-                      <SidebarItem key={item.label} item={item} activeHref={activeHref} badgeOverrides={badgeOverrides} onNavigate={onClose} collapsed={collapsed} />
+                      <SidebarItem key={item.label} item={item} activeHref={activeHref} badgeOverrides={badgeOverrides} onNavigate={onClose} collapsed={compact} />
                     ))}
                   </div>
                 );
@@ -324,7 +339,7 @@ export function Sidebar({
                 if (item.href && boxedHrefs?.includes(item.href)) run.push(item);
                 else {
                   flush();
-                  out.push(<SidebarItem key={item.label} item={item} activeHref={activeHref} badgeOverrides={badgeOverrides} onNavigate={onClose} collapsed={collapsed} />);
+                  out.push(<SidebarItem key={item.label} item={item} activeHref={activeHref} badgeOverrides={badgeOverrides} onNavigate={onClose} collapsed={compact} />);
                 }
               }
               flush();
@@ -346,9 +361,10 @@ export function Sidebar({
           </Link>
         </div>
       )}
-      <div className={cn("border-t border-white/8 px-4 py-3.5 font-mono text-[10.5px] text-[#5E7288]", !help && "mt-auto", collapsed && "lg:hidden")}>
+      <div className={cn("border-t border-white/8 px-4 py-3.5 font-mono text-[10.5px] text-[#5E7288]", !help && "mt-auto", compact && "lg:hidden")}>
         v1.0 · Tigalapan Indonesia
       </div>
+    </div>
     </div>
   );
 }
