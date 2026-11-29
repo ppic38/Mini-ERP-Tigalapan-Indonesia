@@ -296,7 +296,11 @@ export default function MaterialTrackingPage() {
   const sudahFilters = trackingFiltersFor(sudahRows, true);
   // Kolom bawaan (owner 2026-11-29): No Invoice, No. MRP, Supplier, Vendor, Surat Jalan, Roll, Status, Tgl Delivery Material, lalu tombol Aksi paling kanan; sisanya tersembunyi
   // (menu Kolom). Di tabel "belum" Tgl Delivery selalu kosong, jadi diganti Tgl Bayar (sejak kapan menunggu Set Delivery).
-  const buildTrackingColumns = (variant: "belum" | "sudah"): ColumnDef<TrackingRow>[] => trackingColumns.map((c) => (variant === "belum" && c.key === "tglDelivery" ? { ...c, default: false } : variant === "belum" && c.key === "tglBayar" ? { ...c, default: true } : c));
+  // Kolom Surat Jalan tidak ada di tabel "belum" (owner 2026-11-29: unggah surat jalan sudah di popup Set Delivery); di Riwayat tetap ada untuk surat jalan yang datang belakangan.
+  const buildTrackingColumns = (variant: "belum" | "sudah"): ColumnDef<TrackingRow>[] =>
+    trackingColumns
+      .filter((c) => !(variant === "belum" && c.key === "sj"))
+      .map((c) => (variant === "belum" && c.key === "tglDelivery" ? { ...c, default: false } : variant === "belum" && c.key === "tglBayar" ? { ...c, default: true } : c));
   const trackingColumns: ColumnDef<TrackingRow>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (r) => (r.invoice ? <SysadminActionsBar compact actions={invoiceDeliveryCorrections(r.invoice)} /> : null) },
     { key: "mrp", label: "No. MRP", default: true, aggregate: aggSame((r) => r.mrpId), render: (r) => <span className="font-mono">{r.mrpId}</span> },
