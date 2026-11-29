@@ -11,7 +11,10 @@ export type ColumnDef<T> = {
   key: string;
   label: string;
   default: boolean;
-  align?: "left" | "right";
+  /** Rata isi kolom (judul dan sel). "center" (owner 2026-11-29) menengahkan keduanya. Bawaan "left". */
+  align?: "left" | "right" | "center";
+  /** Opsional: lebar kolom (mis. "16%"), dipakai sebagai petunjuk lebar di judul kolom supaya jarak antar kolom seragam. Bawaan: ikut isi. */
+  width?: string;
   render: (row: T) => ReactNode;
   /** Opsional: ikon "i" di header kolom yang membuka kartu penjelasan (asal nilai dan rumusnya). */
   info?: { title: string; body: ReactNode };
@@ -25,6 +28,8 @@ export type ColumnDef<T> = {
    *  dd/mm/yyyy dikenali otomatis). */
   sortValue?: (row: T) => string | number | null | undefined;
 };
+
+const alignClass = (a?: "left" | "right" | "center") => (a === "right" ? "text-right" : a === "center" ? "text-center" : "text-left");
 
 /** Teks yang tampil di sebuah sel (untuk urutan kolom): menelusuri isi elemen React; StageBadge memakai prop `current`. */
 export function nodeText(node: ReactNode): string {
@@ -869,7 +874,8 @@ export function DataTable<T>({
                   key={c.key}
                   onClick={colSortable(c) ? () => toggleSort(c.key) : undefined}
                   title={colSortable(c) ? "Klik untuk mengurutkan" : undefined}
-                  className={"select-none " + (bordered ? "border border-[#CBD5E1] " : "") + (colSortable(c) ? "cursor-pointer hover:text-text-primary " : "") + (nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + (c.align === "right" ? "text-right " : "text-left ") + (c.sysadmin ? "border-l-2 border-accent-purple bg-accent-purple-bg text-accent-purple" : "")}
+                  className={"select-none " + (bordered ? "border border-[#CBD5E1] " : "") + (colSortable(c) ? "cursor-pointer hover:text-text-primary " : "") + (nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + alignClass(c.align) + " " + (c.sysadmin ? "border-l-2 border-accent-purple bg-accent-purple-bg text-accent-purple" : "")}
+                  style={c.width ? { width: c.width } : undefined}
                 >
                   {c.label}
                   {sortMark(c.key)}
@@ -901,7 +907,7 @@ export function DataTable<T>({
                       </span>
                     </td>
                     {hasAggregate && visibleColumns.map((c) => (
-                      <td key={c.key} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + (c.align === "right" ? "text-right font-mono" : "text-left")}>
+                      <td key={c.key} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + (c.align === "right" ? "text-right font-mono" : c.align === "center" ? "text-center font-mono" : "text-left")}>
                         {c.aggregate ? c.aggregate(item.rows) : null}
                       </td>
                     ))}
@@ -934,7 +940,7 @@ export function DataTable<T>({
                   >
                     <td className={"px-5 py-[11px] " + (bordered ? "border border-[#DDE3EA] " : "") + (nowrap ? "whitespace-nowrap " : "") + (firstColumnAlign === "right" ? "text-right" : "text-left")}>{firstColumnRender(r)}</td>
                     {visibleColumns.map((c) => (
-                      <td key={c.key} data-label={c.label} onClick={c.sysadmin ? (e) => e.stopPropagation() : undefined} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[11px] " + (bordered ? "border border-[#DDE3EA] " : "") + (nowrap ? "whitespace-nowrap " : "") + (c.align === "right" ? "text-right " : "text-left ") + (c.sysadmin ? "border-l-2 border-accent-purple/40 bg-accent-purple-bg" : "")}>
+                      <td key={c.key} data-label={c.label} onClick={c.sysadmin ? (e) => e.stopPropagation() : undefined} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[11px] " + (bordered ? "border border-[#DDE3EA] " : "") + (nowrap ? "whitespace-nowrap " : "") + alignClass(c.align) + " " + (c.sysadmin ? "border-l-2 border-accent-purple/40 bg-accent-purple-bg" : "")}>
                         {c.render(r)}
                       </td>
                     ))}

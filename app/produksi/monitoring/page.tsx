@@ -11,8 +11,6 @@ import {
   formatPcs,
   formatRupiah,
   maklonPoBadgeWithApproval,
-  maklonPoDeliveryProgress,
-  maklonPoInvoiceLockedBy,
   sizeShiftsForGroup,
   completedRollCountForColor,
   cuttingYieldForGroup,
@@ -623,20 +621,24 @@ function VendorPoRow({
   po,
   selected,
   onSelect,
-  deliveryKolis,
   vendorInvoices,
-  maklonInvoices,
 }: {
   po: MaklonPO;
   selected: boolean;
   onSelect: () => void;
-  deliveryKolis: ReturnType<typeof useMrpStore.getState>["deliveryKolis"];
   vendorInvoices: ReturnType<typeof useMrpStore.getState>["vendorInvoices"];
-  maklonInvoices: ReturnType<typeof useMrpStore.getState>["maklonInvoices"];
 }) {
   const badge = maklonPoBadgeWithApproval(po, vendorInvoices);
-  const lockedBy = maklonPoInvoiceLockedBy(po.mrpId, po.vendorProduksi, maklonInvoices, vendorInvoices);
-  const prog = lockedBy === "maklon" ? null : maklonPoDeliveryProgress(po, deliveryKolis, vendorInvoices);
+  // Progres Finish Good (owner 2026-11-29, menggantikan progres kirim): FG / hasil cutting aktual seluruh item PO ini, sama dengan "Progres FG" per item di bawahnya.
+  const mrpDetails = useMrpStore((st) => st.mrpDetails);
+  const productionBatches = useMrpStore((st) => st.productionBatches);
+  const productionResults = useMrpStore((st) => st.productionResults);
+  const maklonPOs = useMrpStore((st) => st.maklonPOs);
+  const ownKeys = poOwnGroupKeys(po, mrpDetails, maklonPOs);
+  const fg = vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults)
+    .filter((r) => !ownKeys || ownKeys.has(r.warna + "|" + r.lengan))
+    .reduce((a, r) => ({ finishGood: a.finishGood + r.finishGood, cutting: a.cutting + r.cutting }), { finishGood: 0, cutting: 0 });
+  const fgPct = fg.cutting > 0 ? Math.min(100, (fg.finishGood / fg.cutting) * 100) : 0;
   return (
     <button
       onClick={onSelect}
@@ -650,18 +652,13 @@ function VendorPoRow({
           {badge.label}
         </StatusPill>
       </span>
-      <span className="flex-1">
-        {prog ? (
-          <span className="flex items-center gap-1.5">
-            <span className="relative block h-1.5 w-full overflow-hidden rounded-full bg-[#EEF0F3]">
-              <span className="absolute inset-y-0 left-0 rounded-full bg-accent-blue" style={{ width: `${prog.invoicedPct}%` }} />
-              <span className="absolute inset-y-0 left-0 rounded-full bg-success" style={{ width: `${prog.deliveredPct}%` }} />
-            </span>
-            <span className="flex-none font-mono text-[10.5px] text-text-muted">{prog.deliveredPct}%</span>
+      <span className="flex-1" title={`Finish Good ${formatPcs(fg.finishGood)} dari hasil cutting ${formatPcs(fg.cutting)} pcs`}>
+        <span className="flex items-center gap-1.5">
+          <span className="relative block h-1.5 w-full overflow-hidden rounded-full bg-[#EEF0F3]">
+            <span className="absolute inset-y-0 left-0 rounded-full bg-success" style={{ width: `${fgPct}%` }} />
           </span>
-        ) : (
-          <span className="font-sans text-[10.5px] text-text-muted">Ditagih via Invoice Maklon (lump sum)</span>
-        )}
+          <span className="flex-none font-mono text-[10.5px] text-text-muted">{fgPct.toFixed(0)}%</span>
+        </span>
       </span>
       <span className="flex-none text-text-muted">{selected ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
     </button>
@@ -676,9 +673,7 @@ function VendorPoRow({
  *  collapse->expand karena DataTable cuma me-mount renderExpanded selagi baris itu expanded). */
 function MrpVendorDrilldown({ group }: { group: MrpGroup }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const deliveryKolis = useMrpStore((s) => s.deliveryKolis);
   const vendorInvoices = useMrpStore((s) => s.vendorInvoices);
-  const maklonInvoices = useMrpStore((s) => s.maklonInvoices);
 
   const selected = group.vendorPOs.find((p) => p.id === selectedId) ?? null;
 
@@ -706,7 +701,7 @@ function MrpVendorDrilldown({ group }: { group: MrpGroup }) {
             <span className={VP_COL.qty}>Total Qty</span>
             <span className={VP_COL.nilai}>Total Nilai</span>
             <span className={VP_COL.status}>Status</span>
-            <span className="flex-1">Progres kirim</span>
+            <span className="flex-1">Progres Finish Good</span>
             <span className="w-[14px] flex-none" aria-hidden />
           </div>
           {group.vendorPOs.map((po) => (
@@ -715,9 +710,7 @@ function MrpVendorDrilldown({ group }: { group: MrpGroup }) {
               po={po}
               selected={false}
               onSelect={() => setSelectedId(po.id)}
-              deliveryKolis={deliveryKolis}
               vendorInvoices={vendorInvoices}
-              maklonInvoices={maklonInvoices}
             />
           ))}
         </div>
@@ -781,16 +774,20 @@ export default function ProduksiMonitoringPage() {
       key: "noOrder",
       label: "No. Order",
       default: true,
+      align: "center",
+      width: "20%",
       sortValue: (g) => g.vendorPOs[0]?.id ?? "",
       render: (g) => <span className="font-mono text-[11px]">{g.vendorPOs.length <= 2 ? g.vendorPOs.map((p) => p.id).join(", ") : `${g.vendorPOs.length} PO`}</span>,
     },
-    { key: "vendorCount", label: "Vendor", default: true, sortValue: vendorLabel, render: vendorLabel },
-    { key: "qty", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>), label: "Total Qty", default: true, align: "right", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), render: (g) => formatPcs(g.vendorPOs.reduce((a, p) => a + p.qty, 0)) + " pcs" },
-    { key: "nilai", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.amount, 0), (n) => <span className="font-semibold">{formatRupiah(n)}</span>), label: "Total Nilai", default: true, align: "right", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.amount, 0), render: (g) => formatRupiah(g.vendorPOs.reduce((a, p) => a + p.amount, 0)) },
+    { key: "vendorCount", label: "Vendor", default: true, align: "center", width: "14%", sortValue: vendorLabel, render: vendorLabel },
+    { key: "qty", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>), label: "Total Qty", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), render: (g) => formatPcs(g.vendorPOs.reduce((a, p) => a + p.qty, 0)) + " pcs" },
+    { key: "nilai", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.amount, 0), (n) => <span className="font-semibold">{formatRupiah(n)}</span>), label: "Total Nilai", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.amount, 0), render: (g) => formatRupiah(g.vendorPOs.reduce((a, p) => a + p.amount, 0)) },
     {
       key: "status",
       label: "Status",
       default: true,
+      align: "center",
+      width: "16%",
       render: (g) => {
         const badges = g.vendorPOs.map((p) => maklonPoBadgeWithApproval(p, vendorInvoices).label);
         const allSame = badges.every((b) => b === badges[0]);
@@ -801,6 +798,8 @@ export default function ProduksiMonitoringPage() {
       key: "deadline",
       label: "Deadline paling mendesak",
       default: true,
+      align: "center",
+      width: "22%",
       render: (g) => {
         const worst = worstStatusFor(g);
         if (!worst) return <span className="font-sans text-[11px] text-text-muted">Menunggu bahan</span>;
