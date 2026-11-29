@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Sidebar dan navbar menempel saat halaman di-scroll (2026-11-29, tanpa migration) [shell-sticky]
+Owner: sidebar dan navbar tidak boleh ikut bergeser saat halaman di-scroll. `components/shell/sidebar.tsx`: di layar lebar sidebar kini selalu `sticky top-0 h-screen` (dulu hanya yang punya blok Panduan, yaitu portal vendor; modul lain `static` sehingga ikut naik); menu yang lebih panjang dari layar (mis. Mode Sysadmin) digulir di dalam sidebar. `components/shell/topbar.tsx`: prop baru `sticky` (menempel di atas, z-20, di bawah laci/panel samping/modal) dan `components/shell/app-shell.tsx` mengaktifkannya untuk semua shell KECUALI portal Vendor Produksi (yang sudah punya pembungkus menempel sendiri `.vp-sticky-head` di HP). Di HP laci sidebar tidak berubah. Diuji: tsc bersih; BELUM dilihat di layar.
+
 ## Monitoring Produksi mulai dari Per MRP, daftar vendor di panel MRP berjudul kolom tanpa No. PO (2026-11-29, tanpa migration) [sidebar-hover]
 - **DIBATALKAN (owner 2026-11-29, sama hari): sidebar mode ikon + hover.** Perubahan itu sempat tayang di `aafccc6` lalu dikembalikan; `components/shell/sidebar.tsx` kembali persis seperti sebelum `aafccc6` (bawaan sidebar terbuka penuh, tombol lipat jadi ikon dengan kunci simpanan `sidebar-collapsed-v1`, tanpa hover).
 - **Produksi > Monitoring Produksi** (`app/produksi/monitoring/page.tsx`): tampilan bawaan = **Per MRP (ringkas)** dan tab Per MRP kini paling kiri; Per Item tetap tab kedua.

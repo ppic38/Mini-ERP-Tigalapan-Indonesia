@@ -231,9 +231,9 @@ export function Sidebar({
         "fixed inset-y-0 left-0 z-40 transition-transform duration-200 ease-out",
         mobileOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full",
         drawerOnly ? "lg:hidden" : cn("lg:z-auto lg:max-w-none lg:translate-x-0 lg:shadow-none lg:transition-none", collapsed ? "lg:w-[60px]" : "lg:w-[212px]"),
-        // Dengan blok bantuan, sidebar menempel setinggi layar supaya Panduan & nomor feedback selalu terlihat di dasar layar
-        // (bukan di dasar halaman yang panjang). Tanpa bantuan: perilaku lama.
-        drawerOnly ? "" : help ? "lg:sticky lg:top-0 lg:h-screen lg:self-start lg:overflow-y-auto" : "lg:static lg:overflow-visible"
+        // Sidebar menempel setinggi layar (owner 2026-11-29: tidak ikut bergeser saat halaman di-scroll); menu yang lebih panjang dari layar digulir di dalam sidebar.
+        // Dengan blok bantuan, Panduan & nomor feedback selalu terlihat di dasar layar.
+        drawerOnly ? "" : "lg:sticky lg:top-0 lg:h-screen lg:self-start lg:overflow-y-auto"
       )}
     >
       <div className={cn("flex h-[52px] flex-none items-center gap-[9px] border-b border-white/8 px-4", collapsed && "lg:justify-center lg:px-0")}>

@@ -370,6 +370,7 @@ export function AppShell({
             selain itu `contents` = tidak mengubah tata letak sama sekali. */}
         <div ref={vendorShell ? trackHeadHeight : undefined} className={vendorShell ? "vp-sticky-head" : "contents"}>
         <Topbar
+          sticky={!vendorShell}
           hideThemeToggle={vendorShell}
           onOpenMenu={() => setNavOpen(true)}
           leading={

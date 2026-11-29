@@ -42,7 +42,10 @@ export function Topbar({
   onOpenMenu,
   leading,
   hideThemeToggle = false,
+  sticky = false,
 }: {
+  /** Bar menempel di atas layar saat halaman di-scroll (owner 2026-11-29). Portal vendor memakai pembungkus menempelnya sendiri (.vp-sticky-head), jadi tidak diaktifkan di sana. */
+  sticky?: boolean;
   /** Sembunyikan tombol mode gelap (portal Vendor Produksi selalu terang). */
   hideThemeToggle?: boolean;
   /** Isi sisi kiri bar di layar lebar (menu modul gaya Odoo). Kalau diisi, nama peran di kiri hanya tampil di
@@ -65,7 +68,7 @@ export function Topbar({
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <div className="flex h-[52px] flex-none items-center gap-2.5 border-b border-border-subtle bg-surface-card px-3 sm:gap-[14px] sm:px-[22px]">
+    <div className={"flex h-[52px] flex-none items-center gap-2.5 border-b border-border-subtle bg-surface-card px-3 sm:gap-[14px] sm:px-[22px]" + (sticky ? " sticky top-0 z-20" : "")}>
       {onOpenMenu && (
         <button type="button" onClick={onOpenMenu} aria-label="Buka menu" className="-ml-1 flex h-9 w-9 flex-none items-center justify-center rounded-md text-text-primary hover:bg-[#F7F9FB] lg:hidden">
           <Menu size={20} />
