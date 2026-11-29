@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/shell/app-shell";
 import { StatusPill } from "@/components/ui/status-pill";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { DataTable, aggSame, aggSum, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
 import { KpiCard } from "@/components/ui/kpi-card";
@@ -11,7 +10,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { MATERIAL_ROLL_STAGES, buildMaterialRolls, type MaterialRollRow } from "@/lib/mrp/materialRolls";
 import { FLOW_STAGES, batchShippingMap, flowTone, invoiceColorFlowBreakdown, invoiceFlowStage, returnedRollKeys, rollsByStageText, type FlowStage } from "@/lib/mrp/flowStatus";
 import { TransferMaterialModal, type TransferCandidate } from "@/components/mrp/transfer-material-modal";
-import { SetDeliveryModal } from "@/components/mrp/set-delivery-modal";
+import { SetDeliveryInvoiceModal } from "@/components/procurement/set-delivery-invoice-modal";
 import { SuratJalanModal } from "@/components/procurement/surat-jalan-modal";
 import { MaterialTrackingDownloadDialog, type MtDownloadMrpOption, type MtDownloadScope } from "@/components/procurement/material-tracking-download-dialog";
 import { exportMaterialTrackingExcel, type MaterialTrackingExportInvoice, type MaterialTrackingExportRoll } from "@/lib/mrp/exportMaterialTrackingExcel";
@@ -120,13 +119,13 @@ export default function MaterialTrackingPage() {
   const warehouseReceipts = useMrpStore((s) => s.warehouseReceipts);
   const materialClaimHistory = useMrpStore((s) => s.materialClaimHistory);
   const vendorInvoices = useMrpStore((s) => s.vendorInvoices);
-  const setInvoicesDelivery = useMrpStore((s) => s.setInvoicesDelivery);
   const transferMaterial = useMrpStore((s) => s.transferMaterial);
   const withdrawVendorProduction = useMrpStore((s) => s.withdrawVendorProduction);
 
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [transferOpen, setTransferOpen] = useState(false);
-  const [deliveryOpen, setDeliveryOpen] = useState(false);
+  // Set Delivery dan Pindahkan ke vendor lain kini per baris lewat tombol di kolom Aksi paling kanan (owner 2026-11-29, tanpa kotak centang):
+  // invoice yang popup-nya sedang dibuka.
+  const [deliverInvoice, setDeliverInvoice] = useState<RawMaterialInvoice | null>(null);
+  const [transferInvoice, setTransferInvoice] = useState<RawMaterialInvoice | null>(null);
   // Upload Surat Jalan supplier (code roll dari surat jalan, owner 2026-11-19): invoice yang popup-nya sedang dibuka.
   const [sjInvoice, setSjInvoice] = useState<RawMaterialInvoice | null>(null);
   // "Vendor Berhenti Produksi" -- PO Produksi yang lagi dipilih untuk dipindahkan sisa
@@ -148,21 +147,13 @@ export default function MaterialTrackingPage() {
   // dilewati (FilterBar sudah punya filter No. MRP sendiri), tapi owner tetap mau tree 3 tingkat
   // PERSIS PO Material: No MRP -> Supplier -> Vendor Produksi (leaf). FilterBar No. MRP
   // dipertahankan (tetap berguna untuk lompat langsung ke 1 MRP tanpa scroll cari di tree).
-  const [shownIds, setShownIds] = useState<Set<string> | null>(null);
-  const [preset, setPreset] = useState<{ nonce: number; filters: Record<string, string[]>; card: string }>({ nonce: 0, filters: {}, card: "" });
+  // Dua tabel (owner 2026-11-29): "Belum Set Delivery" (sudah dibayar, belum dikirim supplier) dan "Riwayat" (sudah Set Delivery); masing-masing punya filter sendiri.
+  const [shownBelumIds, setShownBelumIds] = useState<Set<string> | null>(null);
+  const [shownSudahIds, setShownSudahIds] = useState<Set<string> | null>(null);
   // Download Excel (owner 2026-11-26): popup pilih MRP / yang belum di-set delivery / sesuai filter tabel.
   const [downloadOpen, setDownloadOpen] = useState(false);
 
   if (!mounted) return null;
-
-  function toggle(id: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
 
   // Item revisi 2026-09-07 (owner: "kenapa sudah status production untuk roll... yang dibuat baru
   // (berdasarkan claim) padahal belum di set delivery"): materialPoFullStatus dihitung PER MaterialPO
@@ -239,18 +230,14 @@ export default function MaterialTrackingPage() {
   // sebelumnya ikut ditampilkan sudah dihapus dari sini.
   const rows: TrackingRow[] = invoiceRows.filter((r) => r.invoice && r.invoice.status !== "INVOICED");
 
-  const selectedRows = rows.filter((r) => selected.has(r.id));
-  const selectedInvoiceOnly = selectedRows.filter((r) => r.kind === "invoice" && r.invoice).map((r) => r.invoice!);
-  const selectedPaidList = selectedInvoiceOnly.filter((i) => i.status === "PAID");
   // Item 1 (feedback batch 2026-09-04): pindah ke vendor lain sekarang dibolehkan SAMPAI tahap
   // PRODUCTION (roll individual yang sudah dipotong tetap dilindungi lewat cap "roll belum
   // dipotong" di TransferMaterialModal, lihat movableRollCountForInvoice) -- begitu status sudah
   // FINISH_GOOD ke atas (barang jadi, bukan roll lagi, lihat materialPoFullStatus), material itu
   // baru benar-benar tidak bisa dipindahkan lagi.
   const TRANSFER_BLOCKED_STATUSES = new Set<MaterialPoFullStatus>(["FINISH_GOOD", "DELIVERED_FROM_VENDOR", "SELESAI"]);
-  const transferEligibleRows = selectedRows.filter((r) => r.kind === "invoice" && r.invoice && !TRANSFER_BLOCKED_STATUSES.has(r.status));
-  const transferEligibleInvoices = transferEligibleRows.map((r) => r.invoice!);
-  const transferBlockedCount = selectedInvoiceOnly.length - transferEligibleInvoices.length;
+  const canTransfer = (r: TrackingRow) => r.kind === "invoice" && !!r.invoice && !TRANSFER_BLOCKED_STATUSES.has(r.status);
+  const needsDelivery = (r: TrackingRow) => !!r.invoice && r.invoice.status === "PAID" && !r.invoice.deliveredAt;
 
   // Pola PPIC (owner 2026-11-16): pohon No MRP -> Supplier -> Vendor -> PO diganti tabel bersama (kelompok bawaan No. MRP >
   // Supplier), rincian invoice di panel samping, kartu mengikuti filter. Centang baris tetap dipakai untuk Set Delivery dan
@@ -265,7 +252,13 @@ export default function MaterialTrackingPage() {
     return st === "BELUM" ? "Belum" : st === "PARSIAL" ? "Parsial" : "Lengkap";
   };
   const sortedRows = [...rows].sort((a, b) => b.mrpId.localeCompare(a.mrpId, "id-ID", { numeric: true }));
-  const shownRows = shownIds ? sortedRows.filter((r) => shownIds.has(r.id)) : sortedRows;
+  // Dua tabel: belum Set Delivery (sudah dibayar, belum dikirim supplier) dan riwayat (sudah Set Delivery).
+  const belumRows = sortedRows.filter(needsDelivery);
+  const sudahRows = sortedRows.filter((r) => !needsDelivery(r));
+  const belumShown = shownBelumIds ? belumRows.filter((r) => shownBelumIds.has(r.id)) : belumRows;
+  const sudahShown = shownSudahIds ? sudahRows.filter((r) => shownSudahIds.has(r.id)) : sudahRows;
+  // Baris yang lolos filter di kedua tabel (kartu angka dan "Download sesuai filter").
+  const shownRows = [...belumShown, ...sudahShown].sort((a, b) => b.mrpId.localeCompare(a.mrpId, "id-ID", { numeric: true }));
 
   // Warna (owner 2026-11-19): satu invoice bisa memuat beberapa warna. Filter = invoice yang memuat warna itu; kelompok = warna pertama
   // (urut abjad) yang dimuat invoice. Untuk rincian per warna yang tepat, pakai tab Per Roll.
@@ -277,26 +270,33 @@ export default function MaterialTrackingPage() {
   const warnaList = (r: TrackingRow) => (r.invoice ? r.invoice.colorEntries.map((c) => c.warna) : r.warna.split(", ").filter((w) => w && w !== "—"));
   // Tanggal delivery (owner 2026-11-19): label sama dengan kolom Tgl Delivery; urutan terbaru dulu, invoice belum delivery di akhir.
   const delivLabel = (r: TrackingRow) => (r.tglDelivery ? formatDate(r.tglDelivery) : "Belum dikirim");
-  const delivOptions = (() => {
-    const first = new Map<string, string>();
-    for (const r of rows) if (r.tglDelivery) first.set(delivLabel(r), r.tglDelivery);
-    const dates = [...first.entries()].sort((a, b) => b[1].localeCompare(a[1])).map(([l]) => l);
-    return rows.some((r) => !r.tglDelivery) ? [...dates, "Belum dikirim"] : dates;
-  })();
-  const trackingFilters: FilterDef<TrackingRow>[] = [
-    { label: "No. MRP", options: uniqSorted(rows.map((r) => r.mrpId)).reverse(), test: (r, v) => r.mrpId === v },
-    { label: "Supplier", options: uniqSorted(rows.map((r) => r.supplier)), test: (r, v) => r.supplier === v },
-    { label: "Vendor", options: uniqSorted(rows.map((r) => vendorName(r.vendorProduksi))), test: (r, v) => vendorName(r.vendorProduksi) === v },
-    { label: "No. Invoice", options: uniqSorted(rows.map((r) => r.invoice?.noInvoiceVendor ?? "")), test: (r, v) => r.invoice?.noInvoiceVendor === v },
-    { label: "No. PO", options: uniqSorted(rows.map((r) => r.poId)), test: (r, v) => r.poId === v },
-    { label: "Warna", options: uniqSorted(rows.flatMap(warnaList)), test: (r, v) => warnaList(r).includes(v) },
-    { label: "Segmen", options: SEGMEN_PRODUK.filter((s) => rows.some((r) => segList(r).includes(s))), test: (r, v) => (segList(r) as string[]).includes(v) },
-    { label: "Entitas", options: uniqSorted(rows.map((r) => r.entitas)), test: (r, v) => r.entitas === v },
-    { label: "Status", options: uniqSorted(rows.map((r) => trackingStatusBadge(r).label)), test: (r, v) => trackingStatusBadge(r).label === v },
-    { label: "Delivery Material", options: ["Belum delivery", "Sudah delivery"], test: (r, v) => deliveryLabel(r) === v },
-    { label: "Tgl Delivery Material", options: delivOptions, test: (r, v) => delivLabel(r) === v },
-    { label: "Roll diterima", options: ["Belum", "Parsial", "Lengkap"], test: (r, v) => arrivalLabel(r) === v },
-  ];
+  // Filter per tabel: opsi dihitung dari baris tabel itu sendiri. Tabel "belum" tidak punya filter Tgl Delivery (semuanya belum dikirim).
+  const trackingFiltersFor = (list: TrackingRow[], withDelivery: boolean): FilterDef<TrackingRow>[] => {
+    const delivOptions = (() => {
+      const first = new Map<string, string>();
+      for (const r of list) if (r.tglDelivery) first.set(delivLabel(r), r.tglDelivery);
+      const dates = [...first.entries()].sort((a, b) => b[1].localeCompare(a[1])).map(([l]) => l);
+      return list.some((r) => !r.tglDelivery) ? [...dates, "Belum dikirim"] : dates;
+    })();
+    return [
+      { label: "No. MRP", options: uniqSorted(list.map((r) => r.mrpId)).reverse(), test: (r, v) => r.mrpId === v },
+      { label: "Supplier", options: uniqSorted(list.map((r) => r.supplier)), test: (r, v) => r.supplier === v },
+      { label: "Vendor", options: uniqSorted(list.map((r) => vendorName(r.vendorProduksi))), test: (r, v) => vendorName(r.vendorProduksi) === v },
+      { label: "No. Invoice", options: uniqSorted(list.map((r) => r.invoice?.noInvoiceVendor ?? "")), test: (r, v) => r.invoice?.noInvoiceVendor === v },
+      { label: "No. PO", options: uniqSorted(list.map((r) => r.poId)), test: (r, v) => r.poId === v },
+      { label: "Warna", options: uniqSorted(list.flatMap(warnaList)), test: (r, v) => warnaList(r).includes(v) },
+      { label: "Segmen", options: SEGMEN_PRODUK.filter((s) => list.some((r) => segList(r).includes(s))), test: (r, v) => (segList(r) as string[]).includes(v) },
+      { label: "Entitas", options: uniqSorted(list.map((r) => r.entitas)), test: (r, v) => r.entitas === v },
+      { label: "Status", options: uniqSorted(list.map((r) => trackingStatusBadge(r).label)), test: (r, v) => trackingStatusBadge(r).label === v },
+      ...(withDelivery ? [{ label: "Tgl Delivery Material", options: delivOptions, test: (r: TrackingRow, v: string) => delivLabel(r) === v }] : []),
+      { label: "Roll diterima", options: ["Belum", "Parsial", "Lengkap"], test: (r, v) => arrivalLabel(r) === v },
+    ];
+  };
+  const belumFilters = trackingFiltersFor(belumRows, false);
+  const sudahFilters = trackingFiltersFor(sudahRows, true);
+  // Kolom bawaan (owner 2026-11-29): No Invoice, No. MRP, Supplier, Vendor, Surat Jalan, Roll, Status, Tgl Delivery Material, lalu tombol Aksi paling kanan; sisanya tersembunyi
+  // (menu Kolom). Di tabel "belum" Tgl Delivery selalu kosong, jadi diganti Tgl Bayar (sejak kapan menunggu Set Delivery).
+  const buildTrackingColumns = (variant: "belum" | "sudah"): ColumnDef<TrackingRow>[] => trackingColumns.map((c) => (variant === "belum" && c.key === "tglDelivery" ? { ...c, default: false } : variant === "belum" && c.key === "tglBayar" ? { ...c, default: true } : c));
   const trackingColumns: ColumnDef<TrackingRow>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (r) => (r.invoice ? <SysadminActionsBar compact actions={invoiceDeliveryCorrections(r.invoice)} /> : null) },
     { key: "mrp", label: "No. MRP", default: true, aggregate: aggSame((r) => r.mrpId), render: (r) => <span className="font-mono">{r.mrpId}</span> },
@@ -336,7 +336,7 @@ export default function MaterialTrackingPage() {
     {
       key: "diterima",
       label: "Diterima",
-      default: true,
+      default: false,
       align: "right",
       aggregate: (list) => {
         const p = list.reduce((acc, r) => {
@@ -350,7 +350,7 @@ export default function MaterialTrackingPage() {
         return progress && progress.total > 0 ? <span className="font-mono">{progress.arrived}/{progress.total}</span> : <span className="text-text-muted">—</span>;
       },
     },
-    { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((r) => r.nilai ?? 0, (n) => bold(formatRupiah(n))), render: (r) => <span className="font-mono">{r.nilai != null ? formatRupiah(r.nilai) : "—"}</span> },
+    { key: "nilai", label: "Nilai", default: false, align: "right", aggregate: aggSum((r) => r.nilai ?? 0, (n) => bold(formatRupiah(n))), render: (r) => <span className="font-mono">{r.nilai != null ? formatRupiah(r.nilai) : "—"}</span> },
     {
       key: "status",
       label: "Status",
@@ -374,8 +374,29 @@ export default function MaterialTrackingPage() {
     { key: "tglDelivery", label: "Tgl Delivery Material", default: true, render: (r) => formatDate(r.tglDelivery) },
     { key: "tglTerima", label: "Tgl Terima", default: false, render: (r) => formatDate(r.tglReceiving) },
     { key: "warna", label: "Warna", default: false, aggregate: aggSame((r) => r.warna), render: (r) => r.warna },
-    { key: "segmen", label: "Segmen", default: true, aggregate: aggSame((r) => segList(r).join(", ")), render: (r) => segList(r).join(", ") || "—" },
+    { key: "segmen", label: "Segmen", default: false, aggregate: aggSame((r) => segList(r).join(", ")), render: (r) => segList(r).join(", ") || "—" },
     { key: "entitas", label: "Entitas", default: false, aggregate: aggSame((r) => r.entitas), render: (r) => r.entitas || "—" },
+    {
+      // Tombol aksi paling kanan (owner 2026-11-29): Set Delivery (invoice yang sudah dibayar dan belum dikirim) membuka popup tanggal + upload surat jalan;
+      // Pindahkan = pindah ke vendor lain (dulu lewat kotak centang) untuk invoice yang masih bisa dipindahkan.
+      key: "aksi",
+      label: "Aksi",
+      default: true,
+      render: (r) => (
+        <span className="flex items-center gap-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+          {needsDelivery(r) && (
+            <Button onClick={() => setDeliverInvoice(r.invoice!)} variant="primary" size="xs">
+              Set Delivery
+            </Button>
+          )}
+          {canTransfer(r) && (
+            <Button onClick={() => setTransferInvoice(r.invoice!)} variant="ghost" size="xs" title="Pindahkan roll invoice ini ke vendor produksi lain">
+              Pindahkan
+            </Button>
+          )}
+        </span>
+      ),
+    },
   ];
 
   function trackingDetail(r: TrackingRow) {
@@ -615,7 +636,6 @@ export default function MaterialTrackingPage() {
     </Button>
   );
 
-  const belumDelivery = shownRows.filter((r) => deliveryLabel(r) === "Belum delivery");
   const arrivedTotals = shownRows.reduce(
     (acc, r) => {
       const x = r.invoice ? rollArrivalProgress(r.invoice) : { arrived: 0, total: 0 };
@@ -634,7 +654,7 @@ export default function MaterialTrackingPage() {
     >
       <Tabs
         items={[
-          { key: "material", label: "Material", badge: rows.filter((r) => r.invoice?.status === "PAID" && !r.invoice.deliveredAt).length },
+          { key: "material", label: "Material", badge: belumRows.length },
           { key: "roll", label: "Per Roll" },
           { key: "produksi-aktif", label: "PO Produksi aktif" },
         ]}
@@ -644,74 +664,54 @@ export default function MaterialTrackingPage() {
 
       {tab === "material" && (
         <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
-          <KpiCard
-            label="Belum delivery"
-            value={belumDelivery.length}
-            sub="sudah dibayar, klik untuk menyaring"
-            accent="orange"
-            active={preset.card === "delivery"}
-            onClick={() =>
-              setPreset((p) =>
-                p.card === "delivery" ? { nonce: p.nonce + 1, filters: {} as Record<string, string[]>, card: "" } : { nonce: p.nonce + 1, filters: { "Delivery Material": ["Belum delivery"] }, card: "delivery" }
-              )
-            }
-          />
+          <KpiCard label="Belum Set Delivery" value={belumShown.length} sub={`${belumShown.reduce((s, r) => s + r.roll, 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} roll sudah dibayar, belum dikirim`} accent="orange" />
           <KpiCard label="Roll diterima vendor" value={`${arrivedTotals.arrived}/${arrivedTotals.total}`} sub="baris yang tampil" accent="purple" />
           <KpiCard label="Total roll" value={shownRows.reduce((s, r) => s + r.roll, 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} sub="baris yang tampil" accent="blue" />
           <KpiCard label="Total nilai" value={formatRupiah(shownRows.reduce((s, r) => s + (r.nilai ?? 0), 0))} valueClassName="text-[20px]" sub="baris yang tampil" accent="teal" />
         </div>
       )}
 
-      {tab === "material" && selected.size > 0 && (
-        <div className="flex items-center gap-3 rounded-lg border border-[#CFE0EF] bg-info-bg px-5 py-[10px]">
-          <span className="font-sans text-xs font-medium text-info-fg">{selected.size} dipilih</span>
-          <div className="ml-1 flex gap-2">
-            {selectedPaidList.length > 0 && (
-              <button onClick={() => setDeliveryOpen(true)} className="rounded-md border border-[#A8C5DF] bg-white px-2.5 py-[5px] font-sans text-[11.5px] font-semibold text-action-primary">
-                Set Delivery ({selectedPaidList.length})
-              </button>
-            )}
-            {transferEligibleInvoices.length > 0 && (
-              <button onClick={() => setTransferOpen(true)} className="rounded-md border border-[#A8C5DF] bg-white px-2.5 py-[5px] font-sans text-[11.5px] font-semibold text-action-primary">
-                Pindahkan {transferEligibleInvoices.length} ke vendor lain
-              </button>
-            )}
-            <button onClick={() => setSelected(new Set())} className="rounded-md px-2.5 py-[5px] font-sans text-[11.5px] font-semibold text-action-primary hover:bg-white">
-              Batal pilih
-            </button>
-          </div>
-          {transferBlockedCount > 0 && (
-            <span className="font-sans text-[11px] text-danger-fg">
-              {transferBlockedCount} baris tidak bisa dipindahkan — sudah masuk Finish Good (barang jadi, bukan roll lagi).
-            </span>
+      {tab === "material" && (
+        <DataTable<TrackingRow>
+          title="Belum Set Delivery"
+          subtitle="Sudah dibayar Finance, belum dikirim supplier. Klik Set Delivery di kanan untuk mengisi tanggal dan mengunggah surat jalan."
+          headerActions={downloadButton}
+          columns={buildTrackingColumns("belum")}
+          rows={belumRows}
+          keyOf={(r) => r.id}
+          firstColumnLabel="No Invoice"
+          firstColumnRender={(r) => (
+            // Nomor invoice supplier (owner 2026-11-19, menggantikan No PO); nomor PO ada di tooltip dan kolom opsional "No PO".
+            <span className="font-mono font-medium" title={"PO " + poDisplayNo(r.poId, r.entitas)}>{r.invoice?.noInvoiceVendor || r.invoice?.id || poDisplayNo(r.poId, r.entitas)}</span>
           )}
-        </div>
+          filterDefs={belumFilters}
+          defaultGroupBy={["No. MRP", "Supplier"]}
+          search={{ placeholder: "Cari no invoice, PO, MRP, supplier, vendor…", getText: (r) => `${r.poId} ${r.invoice?.noInvoiceVendor ?? ""} ${r.mrpId} ${r.supplier} ${vendorName(r.vendorProduksi)} ${r.warna} ${trackingStatusBadge(r).label}` }}
+          renderExpanded={(r) => trackingDetail(r)}
+          onFilteredRows={(list) => setShownBelumIds(new Set(list.map((r) => r.id)))}
+          emptyText="Semua invoice yang sudah dibayar sudah di-Set Delivery."
+          nowrap
+        />
       )}
 
       {tab === "material" && (
         <DataTable<TrackingRow>
-          title="Material per invoice"
+          title="Riwayat Material (sudah Set Delivery)"
+          subtitle="Invoice yang sudah dikirim supplier, lengkap dengan status roll sampai produksi dan pengiriman."
           headerActions={downloadButton}
-          columns={trackingColumns}
-          rows={sortedRows}
+          columns={buildTrackingColumns("sudah")}
+          rows={sudahRows}
           keyOf={(r) => r.id}
           firstColumnLabel="No Invoice"
           firstColumnRender={(r) => (
-            <span className="flex items-center gap-2">
-              <span onClick={(e) => e.stopPropagation()}>
-                <Checkbox checked={selected.has(r.id)} onChange={() => toggle(r.id)} />
-              </span>
-              {/* Nomor invoice supplier (owner 2026-11-19, menggantikan No PO); nomor PO ada di tooltip dan kolom opsional "No PO". */}
-              <span className="font-mono font-medium" title={"PO " + poDisplayNo(r.poId, r.entitas)}>{r.invoice?.noInvoiceVendor || r.invoice?.id || poDisplayNo(r.poId, r.entitas)}</span>
-            </span>
+            <span className="font-mono font-medium" title={"PO " + poDisplayNo(r.poId, r.entitas)}>{r.invoice?.noInvoiceVendor || r.invoice?.id || poDisplayNo(r.poId, r.entitas)}</span>
           )}
-          filterDefs={trackingFilters}
-          filterPreset={preset}
+          filterDefs={sudahFilters}
           defaultGroupBy={["No. MRP", "Supplier"]}
           search={{ placeholder: "Cari no invoice, PO, MRP, supplier, vendor…", getText: (r) => `${r.poId} ${r.invoice?.noInvoiceVendor ?? ""} ${r.mrpId} ${r.supplier} ${vendorName(r.vendorProduksi)} ${r.warna} ${trackingStatusBadge(r).label}` }}
           renderExpanded={(r) => trackingDetail(r)}
-          onFilteredRows={(list) => setShownIds(new Set(list.map((r) => r.id)))}
-          emptyText="Belum ada invoice material yang sudah dibayar Finance."
+          onFilteredRows={(list) => setShownSudahIds(new Set(list.map((r) => r.id)))}
+          emptyText="Belum ada invoice yang di-Set Delivery."
           nowrap
         />
       )}
@@ -802,25 +802,15 @@ export default function MaterialTrackingPage() {
 
       {downloadOpen && <MaterialTrackingDownloadDialog mrpOptions={downloadMrpOptions} previewFor={downloadPreview} onDownload={runDownload} onClose={() => setDownloadOpen(false)} />}
 
-      {deliveryOpen && (
-        <SetDeliveryModal
-          count={selectedPaidList.length}
-          onCancel={() => setDeliveryOpen(false)}
-          onConfirm={(deliveryDate) => {
-            setInvoicesDelivery(selectedPaidList.map((i) => i.id), deliveryDate);
-            setSelected(new Set());
-            setDeliveryOpen(false);
-          }}
-        />
-      )}
+      {deliverInvoice && <SetDeliveryInvoiceModal invoice={deliverInvoice} onClose={() => setDeliverInvoice(null)} />}
 
-      {transferOpen && (
+      {transferInvoice && (
         <TransferMaterialModal
           // Item 2 (feedback batch 2026-09-10): 1 baris per (invoice, warna, lengan) -- bukan lagi
           // 1 baris per invoice dengan warna digabung jadi 1 string -- supaya user bisa pilih
           // pindahkan 1 warna saja dari invoice multi-warna, dengan cap "roll belum dipotong"
           // sendiri per warna (movableRollCountForInvoiceColor).
-          items={transferEligibleInvoices.flatMap((i) =>
+          items={[transferInvoice].flatMap((i) =>
             i.colorEntries.map(
               (c): TransferCandidate => ({
                 id: `${i.id}|${c.warna}|${c.lengan}`,
@@ -834,11 +824,10 @@ export default function MaterialTrackingPage() {
             ).filter((c) => c.qtyReady > 0)
           )}
           vendors={Object.keys(VENDOR_PRODUKSI).map((v) => ({ id: v, name: VENDOR_PRODUKSI[v].name }))}
-          onCancel={() => setTransferOpen(false)}
+          onCancel={() => setTransferInvoice(null)}
           onConfirm={(toVendor, items, deliveryDate) => {
             transferMaterial(items, toVendor, deliveryDate);
-            setSelected(new Set());
-            setTransferOpen(false);
+            setTransferInvoice(null);
           }}
         />
       )}
