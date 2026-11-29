@@ -678,7 +678,6 @@ export default function MaterialTrackingPage() {
       {tab === "material" && (
         <DataTable<TrackingRow>
           title="Belum Set Delivery"
-          subtitle="Sudah dibayar Finance, belum dikirim supplier. Klik Set Delivery di kanan untuk mengisi tanggal dan mengunggah surat jalan."
           headerActions={downloadButton}
           columns={buildTrackingColumns("belum")}
           rows={belumRows}
@@ -701,7 +700,6 @@ export default function MaterialTrackingPage() {
       {tab === "material" && (
         <DataTable<TrackingRow>
           title="Riwayat Material (sudah Set Delivery)"
-          subtitle="Invoice yang sudah dikirim supplier, lengkap dengan status roll sampai produksi dan pengiriman."
           headerActions={downloadButton}
           columns={buildTrackingColumns("sudah")}
           rows={sudahRows}
