@@ -114,6 +114,9 @@ export function parseCsv(text: string): string[][] {
 
 const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 const norm = (s: string) => s.trim().replace(/\s+/g, " ").toUpperCase();
+/** Pencocokan NAMA item tidak peduli tanda strip (owner 2026-12-01): Moka menamai sebagian item "HITAM-24S-PDK 2XL" / "HITAM-KID-24S-PDK XS",
+ *  sedangkan format Item (MOKA) di ERP "HITAM 24S PDK 2XL". Strip dianggap spasi di kedua sisi. Kode SKU tetap memakai `norm` (strip di kode SKU berarti). */
+const normName = (s: string) => norm(s).replace(/\s*-\s*/g, " ");
 
 const HEADER = {
   supplier: "Supplier Email",
@@ -145,7 +148,7 @@ export function buildMokaPoCsv(templateText: string, supplierEmail: string, item
   for (let r = 1; r < rows.length; r++) {
     const row = rows[r];
     if (row.length < head.length && row.every((c) => c.trim() === "")) continue;
-    const n = norm(row[iName] ?? "");
+    const n = normName(row[iName] ?? "");
     if (n && !byName.has(n)) byName.set(n, r);
     const s = iSku >= 0 ? norm(row[iSku] ?? "") : "";
     if (s) {
@@ -159,9 +162,9 @@ export function buildMokaPoCsv(templateText: string, supplierEmail: string, item
   const filled = new Map<number, { qty: number; nilai: number; qtyCost: number; lengan?: string; size?: string }>();
   for (const it of items) {
     if (!(it.qty > 0)) continue;
-    let r = byName.get(norm(it.itemMoka));
-    if (r === undefined && it.itemName) r = byName.get(norm(it.itemName));
-    for (const a of it.alt ?? []) if (r === undefined) r = byName.get(norm(a));
+    let r = byName.get(normName(it.itemMoka));
+    if (r === undefined && it.itemName) r = byName.get(normName(it.itemName));
+    for (const a of it.alt ?? []) if (r === undefined) r = byName.get(normName(a));
     if (r === undefined && it.sku) {
       const s = norm(it.sku);
       if (!skuDup.has(s)) r = bySku.get(s);
