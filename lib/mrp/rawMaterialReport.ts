@@ -1,6 +1,7 @@
 import type { MrpDetail } from "./store";
 import { materialKgPerRollForGroup, type AduanMaterialKind } from "./derive";
-import type { Lengan, Mrp, ProductionBatch, RawMaterialInvoice } from "./types";
+import { batchShippingMap, type BatchShipping } from "./flowStatus";
+import type { DeliveryKoli, Lengan, Mrp, ProductionBatch, RawMaterialInvoice } from "./types";
 
 /** Laporan "Raw Material" (Procurement, owner 2026-10-26): pembelian dan pemakaian bahan baku per MRP dan vendor produksi, untuk pelaporan bulanan.
  *
@@ -85,10 +86,26 @@ function categoryFor(detail: MrpDetail | undefined, mrp: Mrp | undefined, warna:
   return group?.kategori || mrp?.kategori || detail?.mrp.kategori || "-";
 }
 
-export function rawMaterialLines(invoices: RawMaterialInvoice[], batches: ProductionBatch[], mrpDetails: MrpDetail[], staticMrps: Mrp[]): RawMaterialLine[] {
+const sumQty = (q: Record<string, number> | undefined) => Object.values(q ?? {}).reduce((s, n) => s + (n > 0 ? n : 0), 0);
+
+/** Roll yang belum "Tutup Roll" tetapi SEMUA hasilnya sudah dikirim vendor (owner 2026-12-01: vendor sering lupa menutup roll, sehingga roll terlihat WIP
+ *  padahal barangnya sudah terkirim). Kirim = koli sudah di-set dikirim (`deliveredAt`), ikut dihitung koli lama level-koli. Pcs yang harus terkirim = FG yang
+ *  sudah dibuat kalau FG >= 99% hasil cutting (susut kecil, batas yang sama dengan Yield Alert), selain itu seluruh hasil cutting. Roll yang belum dicutting
+ *  atau belum terkirim sama sekali tidak pernah dianggap selesai. */
+function shippedInFull(b: ProductionBatch, shipped: number): boolean {
+  const cutting = sumQty(b.sizeQty);
+  const fg = sumQty(b.fgSizeQty);
+  if (cutting <= 0 || shipped <= 0) return false;
+  const need = fg > 0 && fg >= cutting * 0.99 ? Math.min(fg, cutting) : cutting;
+  return shipped >= need;
+}
+
+/** `kolis` opsional (bawaan kosong = aturan lama: Selesai hanya kalau roll sudah ditutup). */
+export function rawMaterialLines(invoices: RawMaterialInvoice[], batches: ProductionBatch[], mrpDetails: MrpDetail[], staticMrps: Mrp[], kolis: DeliveryKoli[] = []): RawMaterialLine[] {
   // code roll -> batch (code roll unik se-aplikasi, indeks unik migration 0067).
   const batchByCode = new Map<string, ProductionBatch>();
   for (const b of batches) if (b.codeRoll) batchByCode.set(b.codeRoll, b);
+  const shipping = kolis.length > 0 ? batchShippingMap(kolis, []) : new Map<string, BatchShipping>();
   const detailById = new Map(mrpDetails.map((d) => [d.mrp.id, d]));
   const staticById = new Map(staticMrps.map((m) => [m.id, m]));
 
@@ -159,7 +176,7 @@ export function rawMaterialLines(invoices: RawMaterialInvoice[], batches: Produc
         if (arrivals[idx]) line.rollDiterima += 1;
         const code = arrivals[idx]?.codeRoll || receipts[idx]?.codeRoll;
         const batch = code ? batchByCode.get(code) : undefined;
-        if (batch && batch.closedAt) {
+        if (batch && (batch.closedAt || shippedInFull(batch, shipping.get(batch.id)?.shipped ?? 0))) {
           line.rollSelesai += 1;
           line.nilaiSelesai += after;
           addPool(c.warna, c.lengan, "selesai");

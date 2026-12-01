@@ -347,6 +347,7 @@ export default function RawMaterialPage() {
   const productionBatches = useMrpStore((s) => s.productionBatches);
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const staticMrps = useMrpStore((s) => s.staticMrps);
+  const deliveryKolis = useMrpStore((s) => s.deliveryKolis);
 
   const [bulan, setBulan] = useState<string[]>([]);
   const [kategori, setKategori] = useState<string[]>([]);
@@ -356,7 +357,7 @@ export default function RawMaterialPage() {
   const [detailKey, setDetailKey] = useState<string | null>(null);
   const [tab, setTab] = useState<"roll" | "mrp">("roll");
 
-  const allLines = useMemo(() => rawMaterialLines(invoices, productionBatches, mrpDetails, staticMrps), [invoices, productionBatches, mrpDetails, staticMrps]);
+  const allLines = useMemo(() => rawMaterialLines(invoices, productionBatches, mrpDetails, staticMrps, deliveryKolis), [invoices, productionBatches, mrpDetails, staticMrps, deliveryKolis]);
   const lines = useMemo(
     () =>
       allLines.filter(
