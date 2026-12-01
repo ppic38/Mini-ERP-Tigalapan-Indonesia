@@ -18,6 +18,7 @@ import {
   type AduanMaterialKind,
 } from "@/lib/mrp/derive";
 import { ROLL_KG_ESTIMATE } from "@/lib/mrp/seed";
+import { rollCap, splitWholeRolls } from "@/lib/mrp/rollJatah";
 import { useMrpStore, type MrpDetail } from "@/lib/mrp/store";
 import type { AddBuyItem, ColorEntry, Lengan, MaterialPO } from "@/lib/mrp/types";
 
@@ -40,11 +41,13 @@ function remainingByWarna(po: MaterialPO, entries: ColorEntry[]): WarnaGroup[] {
   const map = new Map<string, WarnaGroup>();
   for (const c of perColor) {
     const g = map.get(c.warna) ?? { warna: c.warna, totalRemaining: 0, lenganBreakdown: [] };
-    g.totalRemaining += Math.max(0, c.remaining);
-    g.lenganBreakdown.push({ lengan: c.lengan, remaining: Math.max(0, c.remaining) });
+    // Sisa jatah dinetto per WARNA (owner 2026-12-01): kelebihan di satu lengan (roll utuh dari jatah 0,5 + 0,5) mengurangi sisa lengan lain,
+    // bukan hilang karena dipotong 0 per lengan (dulu sisa 0,5 Pendek tertinggal selamanya). Per lengan tetap boleh negatif/pecahan untuk pembagian roll.
+    g.totalRemaining = Math.round((g.totalRemaining + c.remaining) * 1000) / 1000;
+    g.lenganBreakdown.push({ lengan: c.lengan, remaining: c.remaining });
     map.set(c.warna, g);
   }
-  return Array.from(map.values());
+  return Array.from(map.values()).map((g) => ({ ...g, totalRemaining: Math.max(0, g.totalRemaining) }));
 }
 
 /** Selisih harga input invoice vs harga Master Data (per kg). Master `null` = tidak ada harga
@@ -60,16 +63,8 @@ function MasterDiff({ input, master }: { input: number; master: number | null })
 }
 
 function splitRollsAcrossLengan(rolls: number[], lots: string[] | null, breakdown: { lengan: Lengan; remaining: number }[]) {
-  let idx = 0;
-  const result: { lengan: Lengan; rolls: number[]; lots: string[] }[] = [];
-  for (const b of breakdown) {
-    if (b.remaining <= 0 || idx >= rolls.length) continue;
-    const take = Math.min(b.remaining, rolls.length - idx);
-    if (take <= 0) continue;
-    result.push({ lengan: b.lengan, rolls: rolls.slice(idx, idx + take), lots: (lots ?? []).slice(idx, idx + take) });
-    idx += take;
-  }
-  return result;
+  // Aturan pembagian (termasuk jatah pecahan 0,5 + 0,5 -> 1 roll utuh di satu lengan) ada di lib/mrp/rollJatah.ts, dipakai bersama upload invoice dan server.
+  return splitWholeRolls(rolls, breakdown).parts.map((p) => ({ lengan: p.lengan, rolls: p.rolls, lots: (lots ?? []).slice(p.start, p.start + p.rolls.length) }));
 }
 
 export function PayingVoucherWizard({
@@ -223,7 +218,7 @@ export function PayingVoucherWizard({
 
   function generateRollBoxes() {
     if (!activeGroup) return;
-    const qty = Math.max(1, Math.min(qtyRoll, activeGroup.totalRemaining));
+    const qty = Math.max(1, Math.min(qtyRoll, rollCap(activeGroup.totalRemaining)));
     setDraftRolls(Array(qty).fill(25.0));
     setDraftLots(Array(qty).fill(""));
   }
@@ -562,7 +557,10 @@ export function PayingVoucherWizard({
       {activeGroup && !draftRolls && (
         <div className="mt-3 rounded-md border border-[#CFE0EF] bg-info-bg p-3">
           <div className="font-sans text-xs font-semibold text-info-fg">
-            {activeGroup.warna} — maks {activeGroup.totalRemaining} roll
+            {activeGroup.warna} — maks {rollCap(activeGroup.totalRemaining)} roll
+            {rollCap(activeGroup.totalRemaining) !== activeGroup.totalRemaining && (
+              <span className="ml-1.5 font-normal text-text-muted">(jatah PO {activeGroup.totalRemaining.toLocaleString("id-ID")} roll; roll utuh ditempatkan di satu lengan)</span>
+            )}
           </div>
           {(() => {
             const info = masterInfo(activeGroup.warna, qtyRoll);
@@ -598,11 +596,11 @@ export function PayingVoucherWizard({
                 {/* Revisi 2026-09-20 (owner): tombol Maks = isi sebanyak sisa roll warna ini. */}
                 <button
                   type="button"
-                  onClick={() => setQtyRoll(activeGroup.totalRemaining)}
-                  disabled={qtyRoll === activeGroup.totalRemaining}
+                  onClick={() => setQtyRoll(rollCap(activeGroup.totalRemaining))}
+                  disabled={qtyRoll === rollCap(activeGroup.totalRemaining)}
                   className="flex-none rounded-md border border-[#A8C5DF] bg-white px-3.5 font-sans text-xs font-semibold text-accent-blue hover:border-accent-blue disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Maks ({activeGroup.totalRemaining})
+                  Maks ({rollCap(activeGroup.totalRemaining)})
                 </button>
               </div>
             </div>

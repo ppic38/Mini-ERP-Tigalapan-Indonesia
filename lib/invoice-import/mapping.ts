@@ -11,6 +11,7 @@
 
 import type { ParsedInvoice, ParsedInvoiceGroup } from "./types";
 import { round2 } from "./parser-knitto";
+import { splitWholeRolls } from "../mrp/rollJatah";
 
 /** DP (uang muka) yang sah dari hasil baca invoice: angka positif yang lebih kecil dari TOTAL. Selain itu dianggap tidak ada (kasus janggal
  *  diblokir oleh pemeriksaan invoice, lihat validateFabrikuInvoice). Yang dibayar lewat PV = TOTAL - DP; nilai PV (dasar HPP) tetap TOTAL. */
@@ -346,18 +347,10 @@ export function findDuplicateInvoices(noInvoice: string, supplier: string, exist
 export type DraftColorEntry = { warna: string; lengan: string; hargaPerRoll: number; rolls: number[]; codeRolls?: string[] };
 export type DraftAddBuy = { id: string; item: string; warna: string; beratKg: number; hargaPerKg: number; totalHarga: number; remark: string };
 
-/** Bagi roll berurutan ke tiap lengan sesuai sisa roll per lengan (urutan sama seperti input manual di wizard). */
+/** Bagi roll berurutan ke tiap lengan sesuai sisa jatah per lengan (urutan sama seperti input manual di wizard).
+ *  Jatah pecahan (0,5 Pendek + 0,5 Panjang) dibulatkan ke atas per lengan dan dibatasi total jatah warna: lihat lib/mrp/rollJatah.ts. `remaining` boleh pecahan/negatif. */
 export function splitRollsAcrossLengan<L extends string>(rolls: number[], breakdown: { lengan: L; remaining: number }[]) {
-  let idx = 0;
-  const result: { lengan: L; rolls: number[]; start: number }[] = [];
-  for (const b of breakdown) {
-    if (b.remaining <= 0 || idx >= rolls.length) continue;
-    const take = Math.min(b.remaining, rolls.length - idx);
-    if (take <= 0) continue;
-    result.push({ lengan: b.lengan, rolls: rolls.slice(idx, idx + take), start: idx });
-    idx += take;
-  }
-  return { parts: result, leftover: rolls.length - idx };
+  return splitWholeRolls(rolls, breakdown);
 }
 
 export const REMARK_UPLOAD = "Dari invoice supplier (upload)";
@@ -388,7 +381,7 @@ export function buildPvDraft(inv: ParsedInvoice, mappings: GroupMapping[], po: P
   for (const [warna, { rolls, codes, price }] of rollsByWarna) {
     const breakdown = po.colorBreakdown
       .filter((c) => c.warna === warna)
-      .map((c) => ({ lengan: c.lengan, remaining: Math.max(0, c.rollCount - (po.invoicedByColor[`${c.warna}|${c.lengan}`] ?? 0)) }));
+      .map((c) => ({ lengan: c.lengan, remaining: c.rollCount - (po.invoicedByColor[`${c.warna}|${c.lengan}`] ?? 0) }));
     const { parts, leftover } = splitRollsAcrossLengan(rolls, breakdown);
     leftoverRolls += leftover;
     for (const p of parts) {
