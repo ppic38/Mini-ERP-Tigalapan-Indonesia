@@ -1,15 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { DataTable, aggSame, aggSum, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
+import { DataTable, aggDistinct, aggSum, aggTally, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
 import { SidePanel } from "@/components/ui/side-panel";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { ClosePoReasonModal } from "@/components/mrp/close-po-reason-modal";
 import { PayingVoucherWizard } from "@/components/mrp/paying-voucher-wizard";
+import { SetDeliveryInvoiceModal } from "@/components/procurement/set-delivery-invoice-modal";
 import { Button } from "@/components/ui/button";
-import { StatusPill } from "@/components/ui/status-pill";
+import { StatusPill, type PillTone } from "@/components/ui/status-pill";
 import { formatDateTime, formatRupiah, invoiceAwaitingPayment, materialSupplierNamesForWarna, poDisplayNo } from "@/lib/mrp/derive";
-import { pvStatusMaterial, pvTone } from "@/lib/mrp/flowStatus";
+import { pvStatusMaterial, type PvStatus } from "@/lib/mrp/flowStatus";
 import { useMrpStore } from "@/lib/mrp/store";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import type { MaterialPO, RawMaterialInvoice } from "@/lib/mrp/types";
@@ -23,6 +24,19 @@ import { viewAttachments } from "@/lib/mrp/attachments";
 import { viewInvoiceBuktiPv } from "@/lib/mrp/viewInvoicePv";
 import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { materialInvoiceVoidCorrections } from "@/components/sysadmin/procurement-corrections";
+
+// Owner 2026-12-01: di panel ini "Receiving Material" ditampilkan sebagai "Good Receipt" dan tiap status punya warna sendiri
+// (Not Paid ungu, Paid biru, Delivery Material kuning, Good Receipt hijau). Hanya tampilan di panel ini; nama status standar
+// (`pvStatusMaterial`, `pvTone` di flowStatus.ts) dan halaman lain tidak berubah.
+const GOOD_RECEIPT = "Good Receipt";
+const pvLabel = (s: PvStatus): string => (s === "Receiving Material" ? GOOD_RECEIPT : s);
+function pvChipTone(label: string): PillTone {
+  if (label === "Not Paid") return "rework";
+  if (label === "Paid") return "info";
+  if (label === "Delivery Material") return "warning";
+  if (label === GOOD_RECEIPT) return "success";
+  return "neutral";
+}
 
 function viewPaymentProof(invoiceId: string) {
   return viewAttachments("INVOICE_PAYMENT_PROOF", invoiceId, "Bukti pembayaran belum dilampirkan.");
@@ -53,6 +67,8 @@ export function PayingVoucherMaterialPanel() {
   const [selectedPoId, setSelectedPoId] = useState<string | null>(null);
   const [afterSubmitPoId, setAfterSubmitPoId] = useState<string | null>(null);
   const [closingPoId, setClosingPoId] = useState<string | null>(null);
+  // Set Delivery dari panel rincian invoice (owner 2026-12-01): invoice yang popup-nya sedang dibuka. Popup dan aksinya sama dengan di Material Tracking.
+  const [deliverInvoice, setDeliverInvoice] = useState<RawMaterialInvoice | null>(null);
   // Upload banyak invoice (2026-10-18): antrean PDF untuk SATU PO. Invoice diproses satu per satu -- begitu PV tersimpan,
   // wizard dibuka lagi untuk PO yang sama dengan file berikutnya (sisa roll PO sudah diperbarui). `current` = file yang
   // sedang dikerjakan; `seq` memaksa wizard di-remount (key) supaya state-nya segar tiap invoice.
@@ -168,9 +184,9 @@ export function PayingVoucherMaterialPanel() {
     { label: "Vendor", options: uniqSorted(openPOs.map((p) => vendorName(p.vendorProduksi))), test: (p, v) => vendorName(p.vendorProduksi) === v },
   ];
   const openColumns: ColumnDef<MaterialPO>[] = [
-    { key: "mrp", label: "No. MRP", default: true, aggregate: aggSame((p) => p.mrpId), render: (p) => <span className="font-mono">{p.mrpId}</span> },
-    { key: "supplier", label: "Supplier", default: true, aggregate: aggSame((p) => supplierOf(p.supplier)), render: (p) => supplierOf(p.supplier) },
-    { key: "vendor", label: "Vendor", default: true, aggregate: aggSame((p) => vendorName(p.vendorProduksi)), render: (p) => vendorName(p.vendorProduksi) },
+    { key: "mrp", label: "No. MRP", default: true, aggregate: aggDistinct((p) => p.mrpId, "MRP"), render: (p) => <span className="font-mono">{p.mrpId}</span> },
+    { key: "supplier", label: "Supplier", default: true, aggregate: aggDistinct((p) => supplierOf(p.supplier), "supplier"), render: (p) => supplierOf(p.supplier) },
+    { key: "vendor", label: "Vendor", default: true, aggregate: aggDistinct((p) => vendorName(p.vendorProduksi), "vendor"), render: (p) => vendorName(p.vendorProduksi) },
     { key: "sisa", label: "Roll sisa", default: true, align: "right", aggregate: aggSum((p) => p.rollCount - p.invoicedRolls, (n) => bold(fmtRoll(n))), render: (p) => <span className="font-mono">{fmtRoll(p.rollCount - p.invoicedRolls)}</span> },
     { key: "roll", label: "Roll total", default: true, align: "right", aggregate: aggSum((p) => p.rollCount, (n) => bold(fmtRoll(n))), render: (p) => <span className="font-mono text-text-muted">{fmtRoll(p.rollCount)}</span> },
     { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((p) => p.amount, (n) => bold(formatRupiah(n))), render: (p) => <span className="font-mono">{formatRupiah(p.amount)}</span> },
@@ -200,7 +216,10 @@ export function PayingVoucherMaterialPanel() {
   ];
 
   // Status Paying Voucher standar (lib/mrp/flowStatus.ts): Not Paid, Paid, Delivery Material, Receiving Material.
-  const invStatus = (inv: RawMaterialInvoice) => ({ label: pvStatusMaterial(inv), tone: pvTone(pvStatusMaterial(inv)) });
+  const invStatus = (inv: RawMaterialInvoice) => {
+    const label = pvLabel(pvStatusMaterial(inv));
+    return { label, tone: pvChipTone(label) };
+  };
   const invFilters: FilterDef<RawMaterialInvoice>[] = [
     { label: "No. MRP", options: uniqSorted(invoices.map((i) => i.mrpId)).reverse(), test: (i, v) => i.mrpId === v },
     { label: "Supplier", options: uniqSorted(invoices.map((i) => supplierOf(i.supplier))), test: (i, v) => supplierOf(i.supplier) === v },
@@ -210,15 +229,15 @@ export function PayingVoucherMaterialPanel() {
   ];
   const invColumns: ColumnDef<RawMaterialInvoice>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (inv) => <SysadminActionsBar compact actions={materialInvoiceVoidCorrections(inv)} /> },
-    { key: "mrp", label: "No. MRP", default: true, aggregate: aggSame((i) => i.mrpId), render: (i) => <span className="font-mono">{i.mrpId}</span> },
-    { key: "supplier", label: "Supplier", default: true, aggregate: aggSame((i) => supplierOf(i.supplier)), render: (i) => supplierOf(i.supplier) },
-    { key: "vendor", label: "Vendor", default: true, aggregate: aggSame((i) => vendorName(i.destinationVendor)), render: (i) => vendorName(i.destinationVendor) },
+    { key: "mrp", label: "No. MRP", default: true, aggregate: aggDistinct((i) => i.mrpId, "MRP"), render: (i) => <span className="font-mono">{i.mrpId}</span> },
+    { key: "supplier", label: "Supplier", default: true, aggregate: aggDistinct((i) => supplierOf(i.supplier), "supplier"), render: (i) => supplierOf(i.supplier) },
+    { key: "vendor", label: "Vendor", default: true, aggregate: aggDistinct((i) => vendorName(i.destinationVendor), "vendor"), render: (i) => vendorName(i.destinationVendor) },
     { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((i) => i.totalBiaya, (n) => bold(formatRupiah(n))), render: (i) => <span className="font-mono">{formatRupiah(i.totalBiaya)}</span> },
     {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: aggSame((i) => invStatus(i).label, (v) => <StatusPill tone={invoices.map(invStatus).find((b) => b.label === v)?.tone ?? "neutral"}>{v}</StatusPill>),
+      aggregate: aggTally((i) => invStatus(i).label, (v, c) => <StatusPill tone={pvChipTone(v)} className="whitespace-nowrap">{c} {v}</StatusPill>),
       render: (inv) => (
         <span className="flex flex-col items-start gap-1">
           <StatusPill tone={invStatus(inv).tone}>{invStatus(inv).label}</StatusPill>
@@ -328,7 +347,20 @@ export function PayingVoucherMaterialPanel() {
         filterDefs={invFilters}
         defaultGroupBy={["No. MRP", "Supplier"]}
         search={{ placeholder: "Cari no invoice, MRP, supplier, vendor…", getText: (i) => `${i.noInvoiceVendor} ${i.id} ${i.mrpId} ${i.supplier} ${vendorName(i.destinationVendor)} ${invStatus(i).label}` }}
-        renderExpanded={(inv) => invoiceColorBreakdown(inv)}
+        renderExpanded={(inv) => (
+          <div className="flex flex-col gap-3">
+            {/* Aturan sama dengan tombol Set Delivery di Material Tracking: invoice sudah dibayar (PAID) dan belum punya tanggal delivery. */}
+            {inv.status === "PAID" && !inv.deliveredAt && (
+              <div className="flex items-center justify-between gap-3 rounded-md border border-[#F0DFC2] bg-warning-bg px-3.5 py-2.5">
+                <span className="font-sans text-[11.5px] text-warning-fg">Invoice sudah dibayar dan belum dikirim supplier. Set Delivery mengubah statusnya menjadi Delivery Material.</span>
+                <Button variant="primary" size="md" onClick={() => setDeliverInvoice(inv)}>
+                  Set Delivery
+                </Button>
+              </div>
+            )}
+            {invoiceColorBreakdown(inv)}
+          </div>
+        )}
         onFilteredRows={(list) => setShownInvIds(new Set(list.map((i) => i.id)))}
         emptyText="Belum ada PV yang pernah diajukan."
         nowrap
@@ -393,6 +425,8 @@ export function PayingVoucherMaterialPanel() {
           />
         )}
       </SidePanel>
+
+      {deliverInvoice && <SetDeliveryInvoiceModal invoice={deliverInvoice} onClose={() => setDeliverInvoice(null)} />}
 
       {closingPo && (
         <ClosePoReasonModal

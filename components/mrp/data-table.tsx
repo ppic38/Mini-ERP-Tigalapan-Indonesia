@@ -82,6 +82,55 @@ export function aggSame<T>(get: (row: T) => string, render: (value: string) => R
   };
 }
 
+/** Baris kelompok untuk kolom teks (owner 2026-12-01): semua baris sama = tampil nilainya; beda-beda = jumlah nilai berbeda, mis.
+ *  "3 vendor" (daftar nilainya ada di tooltip). Nilai kosong atau "—" tidak dihitung; semua kosong = sel kosong. */
+export function aggDistinct<T>(get: (row: T) => string, noun: string, render: (value: string) => ReactNode = (v) => v) {
+  const aggregateDistinct = (rows: T[]) => {
+    const values = new Set<string>();
+    for (const r of rows) {
+      const v = get(r);
+      if (v && v !== "—") values.add(v);
+    }
+    if (values.size === 0) return null;
+    if (values.size === 1) return render(Array.from(values)[0]);
+    return (
+      <span className="font-sans text-text-secondary" title={Array.from(values).sort((a, b) => a.localeCompare(b, "id-ID")).join(", ")}>
+        {values.size} {noun}
+      </span>
+    );
+  };
+  return aggregateDistinct;
+}
+
+/** Baris kelompok untuk kolom status (owner 2026-12-01): jumlah baris per nilai, mis. "30 Good Receipt" dan "16 Paid" (terbanyak
+ *  dulu). Chip dibungkus ke baris berikutnya supaya kolom tidak melebar (lebar maksimum 210 px). Hanya `max` nilai pertama yang
+ *  ditampilkan, sisanya "+N lain" dengan rinciannya di tooltip. */
+export function aggTally<T>(get: (row: T) => string, render: (value: string, count: number) => ReactNode, max = 4) {
+  const aggregateTally = (rows: T[]) => {
+    const counts = new Map<string, number>();
+    for (const r of rows) {
+      const v = get(r);
+      if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    if (counts.size === 0) return null;
+    const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "id-ID"));
+    const rest = entries.slice(max);
+    return (
+      <span className="inline-flex max-w-[210px] flex-wrap items-center gap-1">
+        {entries.slice(0, max).map(([v, c]) => (
+          <span key={v}>{render(v, c)}</span>
+        ))}
+        {rest.length > 0 && (
+          <span className="font-sans text-[11px] font-medium text-text-muted" title={rest.map(([v, c]) => `${c} ${v}`).join(", ")}>
+            +{rest.length} lain
+          </span>
+        )}
+      </span>
+    );
+  };
+  return aggregateTally;
+}
+
 export type FilterDef<T> = {
   label: string;
   options: string[];
