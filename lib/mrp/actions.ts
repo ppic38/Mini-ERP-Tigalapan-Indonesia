@@ -1213,13 +1213,13 @@ async function bookInvoiceImpl(poId: string, input: BookInvoiceInput): Promise<v
       const k = `${c.warna}|${c.lengan}`;
       wanted.set(k, (wanted.get(k) ?? 0) + c.rolls.length);
     }
-    for (const [k, qty] of wanted) {
-      if (qty <= 0) continue;
     // Jatah PECAHAN (owner 2026-12-01, W46_NEW_COLOUR: 0,5 Pendek + 0,5 Panjang = 1 roll nyata): roll fisik tidak bisa dipecah, jadi satu lengan boleh menampung
     // roll UTUH di atas jatahnya asalkan kelebihannya kurang dari 1 roll (`rollCap` membulatkan sisa jatah ke atas) DAN total roll warna itu tidak melebihi
     // total jatah warna (dibulatkan ke atas). Kelebihan sungguhan (mis. 8 Pendek untuk jatah 4) tetap ditolak. Sesudah tersimpan, kelebihan dipindah ke lengan
     // yang masih kurang (`rebalanceInvoiced`, di bawah) supaya jatah per lengan tetap sama dengan pesanan.
     const wantedByWarna = new Map<string, number>();
+    for (const [k, qty] of wanted) {
+      if (qty <= 0) continue;
       const [warna, lengan] = k.split("|");
       const row = (breakdown ?? []).find((b) => b.warna === warna && b.lengan === lengan);
       if (!row) throw new Error(`Warna ${warna} · ${lengan} tidak ada di PO ${poId}. Periksa lengan roll di invoice ini.`);
@@ -1232,8 +1232,6 @@ async function bookInvoiceImpl(poId: string, input: BookInvoiceInput): Promise<v
             `Pindahkan kelebihannya ke lengan lain yang masih punya sisa jatah, lalu simpan ulang.`
         );
       }
-    }
-  }
       wantedByWarna.set(warna, (wantedByWarna.get(warna) ?? 0) + qty);
     }
     for (const [warna, qty] of wantedByWarna) {
@@ -1242,6 +1240,8 @@ async function bookInvoiceImpl(poId: string, input: BookInvoiceInput): Promise<v
       if (qty > rollCap(remainingW)) {
         throw new Error(`Jatah PO ${poId} untuk warna ${warna} hanya tersisa ${Math.max(0, remainingW)} roll, tetapi invoice ini mengisi ${qty} roll.`);
       }
+    }
+  }
 
   const qtyReady = input.colorEntries.reduce((a, c) => a + c.rolls.length, 0);
   const materialTotal = input.colorEntries.reduce((a, c) => a + c.hargaPerRoll * c.rolls.reduce((s, w) => s + w, 0), 0);
@@ -1348,8 +1348,6 @@ async function bookInvoiceImpl(poId: string, input: BookInvoiceInput): Promise<v
     const prior = existingInvoiced?.find((r) => r.color_key === colorKey)?.invoiced_rolls ?? 0;
     await db.from("material_po_invoiced_by_color").upsert({ material_po_id: poId, color_key: colorKey, invoiced_rolls: prior + addRolls });
   }
-  const newInvoicedRolls = Number(po.invoiced_rolls) + qtyReady;
-  await db
   // Jatah pecahan (lihat pengaman di atas): roll utuh yang melebihi jatah satu lengan (< 1 roll) dipindahkan ke lengan lain warna yang sama yang masih kurang,
   // mis. 1 roll di Panjang dari jatah 0,5 + 0,5 menjadi tercatat 0,5 Panjang + 0,5 Pendek. Total ditagih tidak berubah; hanya dilakukan kalau ada pecahan.
   {
@@ -1368,6 +1366,8 @@ async function bookInvoiceImpl(poId: string, input: BookInvoiceInput): Promise<v
       }
     }
   }
+  const newInvoicedRolls = Number(po.invoiced_rolls) + qtyReady;
+  await db
     .from("material_pos")
     .update({ invoiced_rolls: newInvoicedRolls, status: newInvoicedRolls >= Number(po.roll_count) ? "INVOICE" : po.status })
     .eq("id", poId);
