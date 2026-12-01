@@ -88,15 +88,20 @@ function categoryFor(detail: MrpDetail | undefined, mrp: Mrp | undefined, warna:
 
 const sumQty = (q: Record<string, number> | undefined) => Object.values(q ?? {}).reduce((s, n) => s + (n > 0 ? n : 0), 0);
 
-/** Roll yang belum "Tutup Roll" tetapi SEMUA hasilnya sudah dikirim vendor (owner 2026-12-01: vendor sering lupa menutup roll, sehingga roll terlihat WIP
- *  padahal barangnya sudah terkirim). Kirim = koli sudah di-set dikirim (`deliveredAt`), ikut dihitung koli lama level-koli. Pcs yang harus terkirim = FG yang
- *  sudah dibuat kalau FG >= 99% hasil cutting (susut kecil, batas yang sama dengan Yield Alert), selain itu seluruh hasil cutting. Roll yang belum dicutting
- *  atau belum terkirim sama sekali tidak pernah dianggap selesai. */
-function shippedInFull(b: ProductionBatch, shipped: number): boolean {
+/** Roll yang belum "Tutup Roll" tetapi sudah selesai dikerjakan (owner 2026-12-01: vendor sering lupa menutup roll, sehingga roll terlihat WIP padahal sudah selesai).
+ *  Dianggap selesai kalau salah satu terpenuhi:
+ *   1. FG yang tercatat sudah mencapai sedikitnya 99% hasil cutting (selisih <= 1% dari target dianggap tercapai; batas yang sama dengan Yield Alert), atau
+ *   2. SEMUA FG yang sudah dibuat sudah dikirim (koli sudah di-set dikirim, `deliveredAt`; koli lama level-koli ikut dihitung), berapa pun susutnya.
+ *  Roll yang belum dicutting, belum punya FG, atau belum terkirim sama sekali tidak dianggap selesai lewat syarat 2. Konsekuensi yang diterima owner: roll yang
+ *  baru sebagian FG-nya dikirim lalu masih dilanjutkan vendor ikut terhitung selesai sampai FG berikutnya tercatat. */
+function finishedWithoutClose(b: ProductionBatch, shipped: number): boolean {
   const cutting = sumQty(b.sizeQty);
   const fg = sumQty(b.fgSizeQty);
-  if (cutting <= 0 || shipped <= 0) return false;
-  const need = fg > 0 && fg >= cutting * 0.99 ? Math.min(fg, cutting) : cutting;
+  if (cutting <= 0) return false;
+  if (fg > 0 && fg >= cutting * 0.99) return true;
+  if (shipped <= 0) return false;
+  // Tanpa catatan FG (data lama level-koli): pakai hasil cutting sebagai pembanding.
+  const need = fg > 0 ? Math.min(fg, cutting) : cutting;
   return shipped >= need;
 }
 
@@ -176,7 +181,7 @@ export function rawMaterialLines(invoices: RawMaterialInvoice[], batches: Produc
         if (arrivals[idx]) line.rollDiterima += 1;
         const code = arrivals[idx]?.codeRoll || receipts[idx]?.codeRoll;
         const batch = code ? batchByCode.get(code) : undefined;
-        if (batch && (batch.closedAt || shippedInFull(batch, shipping.get(batch.id)?.shipped ?? 0))) {
+        if (batch && (batch.closedAt || finishedWithoutClose(batch, shipping.get(batch.id)?.shipped ?? 0))) {
           line.rollSelesai += 1;
           line.nilaiSelesai += after;
           addPool(c.warna, c.lengan, "selesai");
