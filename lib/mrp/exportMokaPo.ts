@@ -114,9 +114,11 @@ export function parseCsv(text: string): string[][] {
 
 const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 const norm = (s: string) => s.trim().replace(/\s+/g, " ").toUpperCase();
-/** Pencocokan NAMA item tidak peduli tanda strip (owner 2026-12-01): Moka menamai sebagian item "HITAM-24S-PDK 2XL" / "HITAM-KID-24S-PDK XS",
- *  sedangkan format Item (MOKA) di ERP "HITAM 24S PDK 2XL". Strip dianggap spasi di kedua sisi. Kode SKU tetap memakai `norm` (strip di kode SKU berarti). */
-const normName = (s: string) => norm(s).replace(/\s*-\s*/g, " ");
+/** Kunci longgar: strip dan spasi dianggap sama. HANYA dipakai kalau tepat satu baris template yang cocok (lihat `buildMokaPoCsv`), karena Moka punya
+ *  "HITAM 24S PDK L" (hitam reguler) DAN "HITAM-24S-PDK L" (hitam MLS) sebagai item berbeda; menyamakan keduanya secara membabi buta salah sasaran. */
+const looseName = (s: string) => norm(s).replace(/\s*-\s*/g, " ");
+/** Ejaan Moka untuk item berstrip: "HITAM-24S PDK L" -> "HITAM-24S-PDK L" (strip juga di depan PDK/PJG). */
+const dashedLengan = (s: string) => norm(s).replace(/ (PDK|PJG) /, "-$1 ");
 
 const HEADER = {
   supplier: "Supplier Email",
@@ -143,13 +145,20 @@ export function buildMokaPoCsv(templateText: string, supplierEmail: string, item
   }
 
   const byName = new Map<string, number>();
+  const byLoose = new Map<string, number>();
+  const looseDup = new Set<string>();
   const bySku = new Map<string, number>();
   const skuDup = new Set<string>();
   for (let r = 1; r < rows.length; r++) {
     const row = rows[r];
     if (row.length < head.length && row.every((c) => c.trim() === "")) continue;
-    const n = normName(row[iName] ?? "");
+    const n = norm(row[iName] ?? "");
     if (n && !byName.has(n)) byName.set(n, r);
+    const ln = looseName(row[iName] ?? "");
+    if (ln) {
+      if (byLoose.has(ln)) looseDup.add(ln);
+      else byLoose.set(ln, r);
+    }
     const s = iSku >= 0 ? norm(row[iSku] ?? "") : "";
     if (s) {
       if (bySku.has(s)) skuDup.add(s);
@@ -162,9 +171,19 @@ export function buildMokaPoCsv(templateText: string, supplierEmail: string, item
   const filled = new Map<number, { qty: number; nilai: number; qtyCost: number; lengan?: string; size?: string }>();
   for (const it of items) {
     if (!(it.qty > 0)) continue;
-    let r = byName.get(normName(it.itemMoka));
-    if (r === undefined && it.itemName) r = byName.get(normName(it.itemName));
-    for (const a of it.alt ?? []) if (r === undefined) r = byName.get(normName(a));
+    // Urutan: nama persis (semua kandidat), lalu ejaan berstrip Moka, lalu kunci longgar HANYA kalau tidak ambigu.
+    const names = [it.itemMoka, ...(it.itemName ? [it.itemName] : []), ...(it.alt ?? [])];
+    let r: number | undefined;
+    // Per nama (itemMoka dulu): persis, lalu ejaan berstrip, sebelum nama cadangan (nama Master SKU) dicoba.
+    for (const nm of names) {
+      if (r !== undefined) break;
+      r = byName.get(norm(nm)) ?? byName.get(dashedLengan(nm));
+    }
+    for (const nm of names) {
+      if (r !== undefined) break;
+      const ln = looseName(nm);
+      if (!looseDup.has(ln)) r = byLoose.get(ln);
+    }
     if (r === undefined && it.sku) {
       const s = norm(it.sku);
       if (!skuDup.has(s)) r = bySku.get(s);
