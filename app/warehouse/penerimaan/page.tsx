@@ -282,7 +282,7 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#CFE6D6] bg-[#F3FAF5] px-3 py-2 font-sans text-[11.5px] text-success-fg">
           <span className="font-semibold">
             ✓ Good Receive {doneKolis.length === group.kolis.length ? "seluruh koli" : `${doneKolis.length} dari ${group.kolis.length} koli`}
-            {group.grAt ? ` · ${formatDate(group.grAt)}` : ""}
+            {group.grAt ? ` · ${formatDate(group.grAt.slice(0, 10))}` : ""}
           </span>
           <button type="button" disabled={grBusy} onClick={() => void handleUndoGoodReceive()} className="font-sans text-[11px] font-semibold text-danger-fg underline disabled:opacity-50">
             Batalkan Good Receive
@@ -455,7 +455,7 @@ export default function WarehousePenerimaanPage() {
       default: true,
       render: (g) =>
         g.grStatus === "SUDAH" ? (
-          <span className="font-sans text-[11px] font-semibold text-success-fg">✓ {g.grAt ? formatDate(g.grAt) : "Sudah"}</span>
+          <span className="font-sans text-[11px] font-semibold text-success-fg">✓ {g.grAt ? formatDate(g.grAt.slice(0, 10)) : "Sudah"}</span>
         ) : g.grStatus === "SEBAGIAN" ? (
           <span className="font-sans text-[11px] font-semibold text-warning-fg" title="Sebagian koli saja yang sudah Good Receive">{g.grKoliCount}/{g.kolis.length} koli</span>
         ) : (
