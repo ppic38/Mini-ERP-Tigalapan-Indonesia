@@ -105,6 +105,14 @@ export const mrpWeek = (id: string) => {
 const PO_CODE: Record<string, string> = { BAYU: "BY", CE: "CC" };
 export const poLabel = (vendor: string, mrpId: string) => `${PO_CODE[vendor] ?? vendor} ${mrpId.replace(/_/g, " ")}`;
 
+/** Cost amount dibulatkan ke rupiah (owner 2026-12-02, tanpa dua digit di belakang). Total persediaan = stok x cost yang sudah dibulatkan (angka sel = hasil rumus Excel);
+ *  kalau sebagian qty belum punya HPP, total memakai Σ qty x HPP item yang punya HPP, dibulatkan. Dipakai export dan ringkasan di popup supaya total keduanya sama. */
+export const costRound = (r: PersediaanRow): number | null => (r.costPerPcs != null ? Math.round(r.costPerPcs) : null);
+export const totalRound = (r: PersediaanRow): number => {
+  const c = costRound(r);
+  return c != null && r.qtyTanpaHpp === 0 ? r.stok * c : Math.round(r.total);
+};
+
 function summarize(rows: PersediaanRow[]): PersediaanResult {
   const qtyOngkir: Record<OngkirStatus, number> = { Aktual: 0, Master: 0, Campuran: 0, "Tanpa ongkir": 0 };
   let qtyEstimasi = 0;
@@ -116,7 +124,7 @@ function summarize(rows: PersediaanRow[]): PersediaanResult {
     qtyEstimasi += r.qtyEstimasi;
     qtyTanpaHpp += r.qtyTanpaHpp;
   }
-  return { rows, totalStok: rows.reduce((s, r) => s + r.stok, 0), totalNilai: rows.reduce((s, r) => s + r.total, 0), qtyOngkir, qtyEstimasi, qtyTanpaHpp };
+  return { rows, totalStok: rows.reduce((s, r) => s + r.stok, 0), totalNilai: rows.reduce((s, r) => s + totalRound(r), 0), qtyOngkir, qtyEstimasi, qtyTanpaHpp };
 }
 
 /** Saring hasil menurut rentang minggu MRP dan vendor; ringkasan dihitung ulang dari baris yang lolos. */

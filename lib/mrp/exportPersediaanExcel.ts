@@ -1,5 +1,5 @@
 import type { Workbook, Worksheet } from "exceljs";
-import type { PersediaanResult, PersediaanRow } from "./persediaanDeliveryFg";
+import { costRound, totalRound, type PersediaanResult, type PersediaanRow } from "./persediaanDeliveryFg";
 import { VENDOR_PRODUKSI } from "./seed";
 
 // Export persediaan barang jadi terkirim (Delivery FG) dengan HPP riil (owner 2026-12-02). Format MENGIKUTI sheet "OD VENDOR ..." di DASHBOARD PERSEDIAAN FAT:
@@ -20,7 +20,11 @@ const FONT = "Calibri";
 const thin = { style: "thin" as const, color: { argb: LINE } };
 const BORDER = { top: thin, left: thin, bottom: thin, right: thin };
 const FMT_INT = "#,##0";
-const FMT_RP = "#,##0.00";
+const FMT_RP = "#,##0";
+
+// Cost amount dibulatkan ke rupiah (owner 2026-12-02: tanpa dua digit di belakang); TOTAL PERSEDIAAN = stok x cost yang sudah dibulatkan (costRound / totalRound).
+const costR = costRound;
+const totalR = totalRound;
 
 const vendorName = (id: string) => VENDOR_PRODUKSI[id]?.name ?? id;
 
@@ -52,7 +56,7 @@ function writeVendorSheet(wb: Workbook, name: string, vendor: string, rows: Pers
   const first = 3;
   const last = first + rows.length - 1;
   const stok = rows.reduce((s, r) => s + r.stok, 0);
-  const nilai = rows.reduce((s, r) => s + r.total, 0);
+  const nilai = rows.reduce((s, r) => s + totalR(r), 0);
 
   // Baris 1: total (SUBTOTAL, seperti template).
   ws.getCell(1, 1).value = `Delivery FG · ${vendorName(vendor)}`;
@@ -85,9 +89,9 @@ function writeVendorSheet(wb: Workbook, name: string, vendor: string, rows: Pers
 
   rows.forEach((r, i) => {
     const rowNo = first + i;
-    const cost = r.costPerPcs;
+    const cost = costR(r);
     // Total = rumus template bila semua qty punya HPP; kalau sebagian belum punya HPP, angka tetap dari qty yang punya HPP.
-    const totalCell = cost != null && r.qtyTanpaHpp === 0 ? { formula: `IF(A${rowNo}<>"",C${rowNo}*D${rowNo},"")`, result: r.total } : cost != null ? r.total : null;
+    const totalCell = cost != null && r.qtyTanpaHpp === 0 ? { formula: `IF(A${rowNo}<>"",C${rowNo}*D${rowNo},"")`, result: totalR(r) } : cost != null ? totalR(r) : null;
     const vals: (string | number | { formula: string; result: number } | null)[] = [
       r.itemName,
       r.category,
@@ -96,7 +100,7 @@ function writeVendorSheet(wb: Workbook, name: string, vendor: string, rows: Pers
       totalCell,
       r.po,
       null,
-      r.ongkirPerPcs > 0 ? r.ongkirPerPcs : null,
+      r.ongkirPerPcs > 0 ? Math.round(r.ongkirPerPcs) : null,
       r.ongkirStatus,
       r.hppStatus,
       r.namaDariSku ? "Ya" : "Tidak",
@@ -214,12 +218,12 @@ export async function exportPersediaanExcel(res: PersediaanResult, fileName: str
   };
   for (const v of vendors) {
     const list = byVendor.get(v) ?? [];
-    cellLine(`${vendorName(v)}`, list.reduce((s, r) => s + r.stok, 0), list.reduce((s, r) => s + r.total, 0), sheetOf.get(v) ?? "", true);
+    cellLine(`${vendorName(v)}`, list.reduce((s, r) => s + r.stok, 0), list.reduce((s, r) => s + totalR(r), 0), sheetOf.get(v) ?? "", true);
     const byPo = new Map<string, { stok: number; nilai: number }>();
     for (const r of list) {
       const cur = byPo.get(r.po) ?? { stok: 0, nilai: 0 };
       cur.stok += r.stok;
-      cur.nilai += r.total;
+      cur.nilai += totalR(r);
       byPo.set(r.po, cur);
     }
     for (const [po, x] of byPo) cellLine(`    ${po}`, x.stok, x.nilai, "", false);
@@ -228,7 +232,7 @@ export async function exportPersediaanExcel(res: PersediaanResult, fileName: str
   const notes = [
     "Format tiap sheet OD mengikuti template DASHBOARD PERSEDIAAN FAT: baris 1 total (SUBTOTAL), baris 2 judul, data dari baris 3 diurut dari MRP paling lama ke terbaru. Kolom kanan setelah PO adalah tambahan (tidak ada di template).",
     "Stok: qty item (finish good dan rework; reject tidak dihitung) pada resi yang semua kolinya sudah dikirim vendor dan belum diterima Warehouse. Sama dengan status Delivery FG di Tracking Item.",
-    "COST AMOUNT: HPP riil per pcs, rata-rata tertimbang qty. Bahan memakai harga invoice material asli (dengan diskon dan rib), maklon memakai nominal invoice vendor yang sudah diajukan (estimasi dari Master Data Harga Maklon bila belum ada invoice), ongkir memakai biaya koli.",
+    "COST AMOUNT: HPP riil per pcs, rata-rata tertimbang qty, dibulatkan ke rupiah; TOTAL PERSEDIAAN = stok x cost yang sudah dibulatkan. Bahan memakai harga invoice material asli (dengan diskon dan rib), maklon memakai nominal invoice vendor yang sudah diajukan (estimasi dari Master Data Harga Maklon bila belum ada invoice), ongkir memakai biaya koli.",
     "Ongkir: biaya aktual Invoice Ekspedisi bila resi sudah divalidasi Procurement; bila belum, tarif per kg Master Data Ekspedisi. Baris berstatus ongkir Master atau Campuran dapat berubah setelah resinya divalidasi; unduh ulang untuk angka terbaru.",
     "Sumber hitungan sama dengan HPP di Warehouse > Penerimaan (data yang dikirim ke WMS), bukan estimasi HPP perencanaan di Tracking Item.",
     "Sel kuning: angka belum final (HPP estimasi, ongkir tarif master, atau nama item belum ada di Master SKU sehingga dibentuk dari warna + PDK/PJG + size).",
