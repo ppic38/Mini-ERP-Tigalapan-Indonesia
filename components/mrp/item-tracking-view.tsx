@@ -14,6 +14,8 @@ import { getWosKoliStatusAction, type WosKoliStatusResult } from "@/lib/mrp/wosS
 import { TRACK_STAGES, TRACK_STATUSES, buildAduanTracking, buildItemTracking, buildTrackLines, expandLinesByKoli, type TrackLine, type TrackStage } from "@/lib/mrp/itemTracking";
 import { returnedRollKeys } from "@/lib/mrp/flowStatus";
 import { exportTrackLinesExcel } from "@/lib/mrp/exportTrackLinesExcel";
+import { buildPersediaanDeliveryFg } from "@/lib/mrp/persediaanDeliveryFg";
+import { exportPersediaanExcel } from "@/lib/mrp/exportPersediaanExcel";
 import { cn } from "@/lib/utils";
 
 const vendorLabel = (id: string) => (id ? VENDOR_PRODUKSI[id]?.name ?? id : "Belum dialokasikan");
@@ -237,6 +239,35 @@ export function ItemTrackingView() {
     }
   }
 
+  /** Export persediaan Delivery FG dengan HPP riil (owner 2026-12-02): barang terkirim vendor yang belum diterima Warehouse; sumber HPP sama dengan Warehouse > Penerimaan.
+   *  Dihitung saat tombol diklik (tidak ikut render) dan memakai seluruh data, bukan filter tabel. */
+  const [persediaanBusy, setPersediaanBusy] = useState(false);
+  async function exportPersediaan() {
+    setPersediaanBusy(true);
+    try {
+      const s = useMrpStore.getState();
+      const res = buildPersediaanDeliveryFg({
+        deliveryKolis: s.deliveryKolis,
+        vendorInvoices: s.vendorInvoices,
+        mrpDetails: s.mrpDetails,
+        staticMrps: s.staticMrps,
+        productionBatches: s.productionBatches,
+        productionResults: s.productionResults,
+        productionGroupMeta: s.productionGroupMeta,
+        rawInvoices: s.invoices,
+        warehouseReceipts: s.warehouseReceipts,
+        ekspedisiRates: s.ekspedisiRates,
+        itemSellingPrices: s.itemSellingPrices,
+        hargaMaklon: s.hargaMaklon,
+      });
+      await exportPersediaanExcel(res, `Persediaan-Delivery-FG-${today}.xlsx`, { trackingQty: sum(all.map((r) => qtyAt(r, ["Delivery FG"]))) });
+    } catch (e) {
+      await alertDialog({ title: "Gagal membuat Excel persediaan", message: e instanceof Error ? e.message : "Terjadi kesalahan saat membuat file Excel.", tone: "danger" });
+    } finally {
+      setPersediaanBusy(false);
+    }
+  }
+
   const dateCls = "rounded-md border border-border-subtle bg-white px-2 py-[5px] font-sans text-[11.5px] text-[#31414F]";
   return (
     <>
@@ -288,6 +319,9 @@ export function ItemTrackingView() {
             </Button>
             <Button onClick={() => void exportExcel()} disabled={shown.length === 0} variant="muted" size="xs" title="Excel WIP per roll (mengikuti baris yang tampil)">
               Export Excel
+            </Button>
+            <Button onClick={() => void exportPersediaan()} disabled={persediaanBusy} variant="muted" size="xs" title="Persediaan barang terkirim vendor yang belum diterima Warehouse (Delivery FG) dengan HPP riil per item">
+              {persediaanBusy ? "Menghitung…" : "Export Persediaan"}
             </Button>
           </>
         }
