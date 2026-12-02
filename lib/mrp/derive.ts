@@ -5558,6 +5558,15 @@ export type WarehouseReceivableGroup = {
    *  TIDAK memengaruhi gateReason/tombol "Bongkar" sama sekali -- 2 hal yang independen sengaja
    *  (owner 2026-09-16: gudang fisik vs pencatatan HPP/invoice ERP adalah proses yang berbeda). */
   wmsReceivedAt?: string;
+  /** Good Receive Warehouse (owner 2026-12-02, migration 0094): BELUM = belum ada koli resi ini yang dikonfirmasi tiba; SEBAGIAN = sebagian koli; SUDAH = semua koli.
+   *  "Bongkar Koli" hanya boleh kalau SUDAH (dicek lewat `gateReason`, juga di server). Status "GR DC" di Tracking Item mengikuti Good Receive, bukan Bongkar. */
+  grStatus: "BELUM" | "SEBAGIAN" | "SUDAH";
+  /** Jumlah koli grup ini yang sudah Good Receive. */
+  grKoliCount: number;
+  /** Tanggal Good Receive paling akhir di grup ini (hanya kalau SUDAH). */
+  grAt?: string;
+  /** Koli dalam grup dengan pcs (tanpa reject) dan tanggal Good Receive-nya, urut nomor koli. */
+  kolis: { id: string; noKoli: string; pcs: number; grAt?: string }[];
 };
 
 /** Baris HPP ini "kind"-nya REWORK kalau ditelusuri lewat reworkChunks (bukan roll chunk) --
@@ -5571,15 +5580,6 @@ function isReworkHppRow(r: HppRow): boolean {
 /** HPP ESTIMASI untuk item koli hasil tambahan sisa kain (owner 2026-11-13): item ini tidak punya roll asal (`sourceBatchId` kosong, `usia` terisi), jadi tidak punya baris HPP
  *  per roll dan dulu membuat gate Bongkar Warehouse menolak resi ("HPP item ini tidak bisa ditelusuri ke koli"). Nilainya = COGS bahan per pcs rata-rata tertimbang baris
  *  roll yang mencatat hasil tambahan itu (`extraResults`; cadangan: warna yang sama di MRP + vendor itu, lalu semua warna MRP itu), ditambah tarif maklon baris invoice vendor untuk kunci
-  /** Good Receive Warehouse (owner 2026-12-02, migration 0094): BELUM = belum ada koli resi ini yang dikonfirmasi tiba; SEBAGIAN = sebagian koli; SUDAH = semua koli.
-   *  "Bongkar Koli" hanya boleh kalau SUDAH (dicek lewat `gateReason`, juga di server). Status "GR DC" di Tracking Item mengikuti Good Receive, bukan Bongkar. */
-  grStatus: "BELUM" | "SEBAGIAN" | "SUDAH";
-  /** Jumlah koli grup ini yang sudah Good Receive. */
-  grKoliCount: number;
-  /** Tanggal Good Receive paling akhir di grup ini (hanya kalau SUDAH). */
-  grAt?: string;
-  /** Koli dalam grup dengan pcs (tanpa reject) dan tanggal Good Receive-nya, urut nomor koli. */
-  kolis: { id: string; noKoli: string; pcs: number; grAt?: string }[];
  *  MRP·warna·lengan·usia yang sama (cadangan: rata-rata maklon baris roll), ditambah ongkir per pcs koli. `sementara` (estimasi) = roll asal tidak ketemu, masih terbuka, atau HPP-nya
  *  dari invoice estimasi. `invoiceId` terisi kalau ada baris invoice vendor (bukan REVISION) untuk kunci itu; kosong = belum
  *  ada invoice, sehingga gate memberi alasan "Sebagian item resi ini belum ada invoice vendor". */
@@ -5798,6 +5798,14 @@ export function warehouseReceivableGroups(
       const ongkirReason = "Menunggu Procurement memvalidasi invoice ekspedisi resi ini";
       gateReason = gateReason ? `${gateReason}; ${ongkirReason}` : ongkirReason;
     }
+    // Good Receive Warehouse (owner 2026-12-02): Bongkar Koli baru boleh sesudah SEMUA koli resi dikonfirmasi tiba. Alasan ini ditaruh paling depan karena
+    // Good Receive tidak menunggu syarat apa pun (invoice vendor / ongkir), jadi itulah langkah pertama yang bisa dikerjakan Warehouse.
+    const grKolis = kolis.filter((k) => !!k.grAt);
+    const grStatus: "BELUM" | "SEBAGIAN" | "SUDAH" = grKolis.length === 0 ? "BELUM" : grKolis.length === kolis.length ? "SUDAH" : "SEBAGIAN";
+    if (grStatus !== "SUDAH") {
+      const grReason = grStatus === "BELUM" ? "Belum Good Receive" : `Good Receive baru ${grKolis.length} dari ${kolis.length} koli`;
+      gateReason = gateReason ? `${grReason}; ${gateReason}` : grReason;
+    }
 
     result.push({
       resiGroupId: resiKey,
@@ -5811,14 +5819,6 @@ export function warehouseReceivableGroups(
       mrpIds,
       ongkirValidasi: (() => {
         const berbiaya = kolis.filter((k) => isEkspedisiBerbiaya(k.ekspedisi));
-    // Good Receive Warehouse (owner 2026-12-02): Bongkar Koli baru boleh sesudah SEMUA koli resi dikonfirmasi tiba. Alasan ini ditaruh paling depan karena
-    // Good Receive tidak menunggu syarat apa pun (invoice vendor / ongkir), jadi itulah langkah pertama yang bisa dikerjakan Warehouse.
-    const grKolis = kolis.filter((k) => !!k.grAt);
-    const grStatus: "BELUM" | "SEBAGIAN" | "SUDAH" = grKolis.length === 0 ? "BELUM" : grKolis.length === kolis.length ? "SUDAH" : "SEBAGIAN";
-    if (grStatus !== "SUDAH") {
-      const grReason = grStatus === "BELUM" ? "Belum Good Receive" : `Good Receive baru ${grKolis.length} dari ${kolis.length} koli`;
-      gateReason = gateReason ? `${grReason}; ${gateReason}` : grReason;
-    }
         if (berbiaya.length === 0) return "NA" as const;
         return berbiaya.every((k) => ekspedisiActualBiaya(k) != null) ? ("VALIDATED" as const) : ("PENDING" as const);
       })(),
@@ -5834,14 +5834,14 @@ export function warehouseReceivableGroups(
       // toh terjadi (data lama/race), tampilkan sebagai belum lengkap (undefined) daripada klaim
       // status yang belum tentu benar untuk semua koli.
       wmsReceivedAt: kolis.every((k) => k.wmsReceivedAt) ? kolis.map((k) => k.wmsReceivedAt).sort().at(-1) : undefined,
-    });
-  }
-
-  return result.sort((a, b) => (a.deliveredAt ?? "").localeCompare(b.deliveredAt ?? ""));
-}
       grStatus,
       grKoliCount: grKolis.length,
       grAt: grStatus === "SUDAH" ? grKolis.map((k) => k.grAt as string).sort().at(-1) : undefined,
       kolis: kolis
         .map((k) => ({ id: k.id, noKoli: k.noKoli, pcs: k.items.filter(isBillableKoliItem).reduce((s, it) => s + it.qty, 0), grAt: k.grAt }))
         .sort((a, b) => compareNoKoli(a.noKoli, b.noKoli)),
+    });
+  }
+
+  return result.sort((a, b) => (a.deliveredAt ?? "").localeCompare(b.deliveredAt ?? ""));
+}
