@@ -1,6 +1,7 @@
 import type { MrpDetail } from "./store";
 import { invoiceAwaitingPayment, isBillableKoliItem, localDateString, mrpDetailFor, targetSizesForBatch } from "./derive";
 import { LT_CUTTING_KE_FG, LT_DEL_MAT_DEFAULT, LT_FG_KE_KIRIM, dayKey, ltDelMat, ltTiba } from "./itemEstimates";
+import { koliGrMap } from "./koliGr";
 import type { DeliveryKoli, Lengan, MaterialPO, ProductionBatch, RawMaterialInvoice, WarehouseReceipt } from "./types";
 
 /** Monitoring kendala operasional (owner 2026-11-16, SCM Monitoring dan Produksi): baris yang MELEWATI batas waktu (SLA) antar gate.
@@ -153,8 +154,8 @@ export function buildOpsIssues(input: {
     }
   }
 
-  // ---- Pengiriman: koli sudah dikirim, belum GR DC (Bongkar Warehouse) ----
-  const receivedKoli = new Set(input.receipts.flatMap((r) => r.koliIds));
+  // ---- Pengiriman: koli sudah dikirim, belum GR DC (Good Receive Warehouse; owner 2026-12-02, dulu Bongkar) ----
+  const receivedKoli = koliGrMap(input.kolis, input.receipts);
   for (const k of input.kolis) {
     const sent = dayKey(k.deliveredAt);
     if (!sent || receivedKoli.has(k.id)) continue;

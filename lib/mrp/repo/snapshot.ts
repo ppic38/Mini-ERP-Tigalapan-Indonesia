@@ -1056,6 +1056,9 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
     noResi: k.no_resi ?? undefined,
     resiInvoicedAt: k.resi_invoiced_at ?? undefined,
     wmsReceivedAt: k.wms_received_at ?? undefined,
+    grAt: k.gr_at ?? undefined,
+    grBy: k.gr_by ?? undefined,
+    grNote: k.gr_note ?? undefined,
     ekspedisiInvoice: k.ekspedisi_invoice ?? undefined,
   }));
 

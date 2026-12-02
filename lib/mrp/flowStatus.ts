@@ -1,5 +1,6 @@
 import type { MrpDetail } from "./store";
 import { invoiceAwaitingPayment, isBillableKoliItem, koliOngkirShare, sellingPriceFor } from "./derive";
+import { koliGrMap } from "./koliGr";
 import type {
   DeliveryKoli,
   MaklonPO,
@@ -25,8 +26,8 @@ import type { EkspedisiRateRow, ItemSellingPriceRow } from "./masterData";
  *   Finish Good        : Finish Good mulai diinput, roll belum ditutup
  *   Done FG            : roll ditutup / produksi selesai, belum masuk koli
  *   Packing            : hasilnya (sebagian) sudah di koli, belum semua dikirim
- *   Delivery FG        : barang jadi (FG) semua sudah dikirim vendor ke gudang (koli punya ekspedisi dan resi), belum dibongkar gudang. BEDA dari Delivery Material (kain dari supplier ke vendor).
- *   GR DC              : diterima gudang (Bongkar Koli Warehouse)
+ *   Delivery FG        : barang jadi (FG) semua sudah dikirim vendor ke gudang (koli punya ekspedisi dan resi), belum Good Receive gudang. BEDA dari Delivery Material (kain dari supplier ke vendor).
+ *   GR DC              : diterima gudang (Good Receive Warehouse, owner 2026-12-02; dulu Bongkar Koli. Bongkar Koli menyusul sesudah Good Receive)
  *  Status samping (di luar urutan): Ditolak, Dibatalkan, Diretur.
  *  Satu baris yang memuat banyak barang (mis. satu MRP) memakai tahap PALING AWAL yang masih memegang barang. */
 export const FLOW_STAGES = [
@@ -101,10 +102,10 @@ export function pvTone(s: PvStatus): "neutral" | "warning" | "info" | "success" 
 // ---------------------------------------------------------------- Roll ------------------------------------------------------------------------------------
 export type BatchShipping = { packed: number; shipped: number; received: number };
 
-/** Qty per roll (batch) yang sudah di koli, sudah dikirim, dan sudah dibongkar gudang. Reject tidak dihitung. Koli lama level-koli (`sourceBatchIds`)
- *  dianggap memuat roll itu utuh (Infinity, dibatasi basis di pemakai). */
+/** Qty per roll (batch) yang sudah di koli, sudah dikirim, dan sudah diterima DC (Good Receive Warehouse, owner 2026-12-02; resi yang dibongkar sebelum langkah
+ *  Good Receive ada ikut dianggap diterima). Reject tidak dihitung. Koli lama level-koli (`sourceBatchIds`) dianggap memuat roll itu utuh (Infinity, dibatasi basis di pemakai). */
 export function batchShippingMap(kolis: DeliveryKoli[], receipts: WarehouseReceipt[]): Map<string, BatchShipping> {
-  const receivedKoli = new Set(receipts.flatMap((r) => r.koliIds));
+  const receivedKoli = koliGrMap(kolis, receipts);
   const out = new Map<string, BatchShipping>();
   const add = (id: string, qty: number, shipped: boolean, received: boolean) => {
     const cur = out.get(id) ?? { packed: 0, shipped: 0, received: 0 };

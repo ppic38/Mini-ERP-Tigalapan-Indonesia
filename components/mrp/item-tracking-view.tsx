@@ -328,7 +328,7 @@ export function ItemTrackingView() {
 
       {urlView && <DataTable<TrackLine>
         title="Tracking per roll"
-        subtitle={wos && (!wos.configured || !wos.hasStatusColumn) ? "Status penerimaan DC dari WOS belum aktif; Diterima DC hanya dari penerimaan Warehouse ERP." : undefined}
+        subtitle={wos && (!wos.configured || !wos.hasStatusColumn) ? "Status penerimaan DC dari WOS belum aktif; Diterima DC (GR DC) hanya dari Good Receive Warehouse ERP." : undefined}
         headerActions={
           <>
             <span className="flex items-center gap-1.5 font-sans text-[11.5px] text-text-muted" title="Tampilkan baris yang punya pengiriman pada rentang tanggal ini">

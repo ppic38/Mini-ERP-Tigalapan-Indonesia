@@ -555,6 +555,12 @@ export type DeliveryKoli = {
    *  warehouseReceivableGroups/"Bongkar Koli" manapun (itu tetap terpisah, tetap manual, tetap
    *  mensyaratkan invoice vendor lunas seperti sebelumnya). */
   wmsReceivedAt?: string;
+  /** Migration 0094 -- Good Receive Warehouse (owner 2026-12-02): koli sudah dikonfirmasi tiba di Warehouse (tanggal tiba). Terpisah dari "Bongkar Koli"
+   *  (`WarehouseReceipt`): Bongkar hanya boleh sesudah semua koli resi Good Receive, dan status "GR DC" di Tracking Item mengikuti Good Receive. Resi yang
+   *  dibongkar sebelum langkah ini ada dianggap Good Receive pada tanggal bongkarnya (lib/mrp/koliGr.ts). */
+  grAt?: string;
+  grBy?: string;
+  grNote?: string;
   /** Migration 0088 -- Invoice Ekspedisi (validasi biaya ekspedisi aktual per resi oleh Procurement, lalu dibayar Finance). Nilainya IDENTIK di
    *  semua koli satu grup resi. Kosong = belum divalidasi: ongkir HPP memakai tarif per kg Master Data. Tidak dikirim ke browser vendor. */
   ekspedisiInvoice?: EkspedisiInvoice;

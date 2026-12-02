@@ -231,7 +231,7 @@ export async function exportPersediaanExcel(res: PersediaanResult, fileName: str
   row++;
   const notes = [
     "Format tiap sheet OD mengikuti template DASHBOARD PERSEDIAAN FAT: baris 1 total (SUBTOTAL), baris 2 judul, data dari baris 3 diurut dari MRP paling lama ke terbaru. Kolom kanan setelah PO adalah tambahan (tidak ada di template).",
-    "Stok: qty item (finish good dan rework; reject tidak dihitung) pada resi yang semua kolinya sudah dikirim vendor dan belum diterima Warehouse. Sama dengan status Delivery FG di Tracking Item.",
+    "Stok: qty item (finish good dan rework; reject tidak dihitung) pada koli yang sudah dikirim vendor dan belum Good Receive di Warehouse. Sama dengan status Delivery FG di Tracking Item; koli yang sudah Good Receive tidak ikut walau belum dibongkar.",
     "COST AMOUNT: HPP riil per pcs, rata-rata tertimbang qty, dibulatkan ke rupiah; TOTAL PERSEDIAAN = stok x cost yang sudah dibulatkan. Bahan memakai harga invoice material asli (dengan diskon dan rib), maklon memakai nominal invoice vendor yang sudah diajukan (estimasi dari Master Data Harga Maklon bila belum ada invoice), ongkir memakai biaya koli.",
     "Ongkir: biaya aktual Invoice Ekspedisi bila resi sudah divalidasi Procurement; bila belum, tarif per kg Master Data Ekspedisi. Baris berstatus ongkir Master atau Campuran dapat berubah setelah resinya divalidasi; unduh ulang untuk angka terbaru.",
     "Sumber hitungan sama dengan HPP di Warehouse > Penerimaan (data yang dikirim ke WMS), bukan estimasi HPP perencanaan di Tracking Item.",

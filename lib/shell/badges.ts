@@ -432,9 +432,9 @@ const SHIPPABLE_SOURCES: ShippableKind[] = ["FG", "REWORK", "REJECT"];
  *  menjumlahkan PCS yang masih belum dikemas untuk SATU MRP, dipakai marker dropdown "pilih MRP"
  *  di app/vendor-maklon/pengiriman/page.tsx. Unit = pcs (beda dari counterpart-nya yang unitnya
  *  "MRP"), supaya marker-nya informatif ("berapa banyak" bukan cuma "MRP ini punya sisa"). */
-/** Spec Portal Warehouse, requirement 16 -- resi group yang LOLOS gate (invoice vendor ada dan tidak direvisi, ongkir tervalidasi; pembayaran invoice
- *  bukan syarat lagi sejak 2026-11-09) tapi belum dibongkar (konsisten dengan definisi "butuh aksi user" badge lain di file ini). Grup yang masih
- *  tertahan (gateReason terisi) TIDAK dihitung -- Warehouse belum bisa berbuat apa-apa untuk grup itu. */
+/** Spec Portal Warehouse, requirement 16 -- resi group yang butuh aksi Warehouse: belum Good Receive (owner 2026-12-02; konfirmasi tiba tidak menunggu syarat apa pun),
+ *  atau sudah Good Receive dan LOLOS gate Bongkar (invoice vendor ada dan tidak direvisi, ongkir tervalidasi; pembayaran invoice bukan syarat lagi sejak 2026-11-09).
+ *  Grup yang sudah Good Receive tetapi masih tertahan syarat Bongkar (gateReason terisi) TIDAK dihitung -- Warehouse belum bisa berbuat apa-apa untuk grup itu. */
 export function countWarehousePendingReceipt(
   deliveryKolis: DeliveryKoli[],
   vendorInvoices: VendorInvoice[],
@@ -460,7 +460,7 @@ export function countWarehousePendingReceipt(
     warehouseReceipts,
     ekspedisiRates,
     itemSellingPrices
-  ).filter((g) => !g.gateReason).length;
+  ).filter((g) => g.grStatus !== "SUDAH" || !g.gateReason).length;
 }
 
 export function countPengirimanPendingForMrp(

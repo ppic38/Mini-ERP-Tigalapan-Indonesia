@@ -37,7 +37,10 @@ export function scopeStateToVendor<T extends FlowState>(state: T, vendorId: stri
   const productionResults = state.productionResults.filter((r) => isMine(r.vendorProduksi));
   const productionGroupMeta = state.productionGroupMeta.filter((m) => isMine(m.vendorProduksi));
   // Invoice Ekspedisi (migration 0088) bersifat internal (biaya aktual dan status pembayaran): tidak dikirim ke browser vendor.
-  const deliveryKolis = state.deliveryKolis.filter((k) => isMine(k.vendorProduksi)).map((k) => (k.ekspedisiInvoice ? { ...k, ekspedisiInvoice: undefined } : k));
+  // Nama pelaku dan catatan Good Receive Warehouse (migration 0094) juga internal; tanggal Good Receive (`grAt`) boleh terlihat vendor.
+  const deliveryKolis = state.deliveryKolis
+    .filter((k) => isMine(k.vendorProduksi))
+    .map((k) => (k.ekspedisiInvoice || k.grBy || k.grNote ? { ...k, ekspedisiInvoice: undefined, grBy: undefined, grNote: undefined } : k));
   // Proposal Pembayaran dan PIC Finance (migration 0082) bersifat internal: tidak dikirim ke browser vendor.
   const vendorInvoices = state.vendorInvoices.filter((i) => isMine(i.vendorProduksi)).map((i) => ({ ...i, proposal: undefined, paidBy: undefined, approvedBy: undefined, txnCreatedAt: undefined, txnCreatedBy: undefined }));
   const warehouseReceipts = state.warehouseReceipts.filter((r) => isMine(r.vendorProduksi));

@@ -6952,6 +6952,91 @@ export async function markAllNotificationsReadAction(ids: string[]): Promise<voi
   await requireSession();
   if (ids.length === 0) return;
   const { error } = await supabaseServer().from("notifications").update({ read: true }).in("id", ids);
+/** Good Receive Warehouse (owner 2026-12-02, migration 0094): Warehouse mengonfirmasi koli SUDAH TIBA fisik di gudang, terpisah dari "Bongkar Koli".
+ *  Sesudah itu koli dianggap diterima DC (status "GR DC" di Tracking Item mengikuti ini) dan resinya baru boleh dibongkar (gate di warehouseReceivableGroups).
+ *  Per koli (resi kadang tidak datang utuh), boleh tanggal tiba yang sudah lewat (barang sering sudah lama tiba sebelum sempat dicatat) tetapi tidak sebelum
+ *  tanggal kirim koli dan tidak di masa depan. Idempotent: koli yang sudah Good Receive (atau sudah dibongkar) dilewati. Dibungkus ActionResult supaya alasan
+ *  penolakan sampai ke layar di production. */
+export async function goodReceiveKolisAction(input: { koliIds: string[]; receivedOn: string; note?: string }): Promise<ActionResult<{ received: number; alreadyDone: number; resi: number }>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("warehouse");
+    const db = supabaseServer();
+    const ids = Array.from(new Set((input.koliIds ?? []).filter(Boolean)));
+    if (ids.length === 0) throw new Error("Pilih minimal satu koli.");
+    if (ids.length > 3000) throw new Error("Terlalu banyak koli dalam satu kali Good Receive (maksimal 3000).");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.receivedOn ?? "")) throw new Error("Tanggal tiba tidak valid.");
+    if (input.receivedOn > today()) throw new Error("Tanggal tiba tidak boleh di masa depan.");
+
+    const parts: string[][] = [];
+    for (let i = 0; i < ids.length; i += 100) parts.push(ids.slice(i, i + 100));
+    type KoliRow = { id: string; no_koli: string | null; delivered_at: string | null; gr_at: string | null; resi_group_id: string | null };
+    const rows: KoliRow[] = [];
+    for (const part of parts) {
+      const { data, error } = await db.from("delivery_kolis").select("id,no_koli,delivered_at,gr_at,resi_group_id").in("id", part);
+      if (error) throw new Error(error.message.includes("gr_at") ? "Kolom Good Receive belum ada di database (migration 0094 belum dijalankan)." : error.message);
+      rows.push(...((data ?? []) as KoliRow[]));
+    }
+    if (rows.length !== ids.length) throw new Error("Sebagian koli tidak ditemukan.");
+    const label = (r: KoliRow) => r.no_koli ?? r.id;
+    const notShipped = rows.filter((r) => !r.delivered_at);
+    if (notShipped.length > 0) throw new Error(`Koli ${notShipped.slice(0, 5).map(label).join(", ")}${notShipped.length > 5 ? " dst." : ""} belum dikirim vendor, belum bisa Good Receive.`);
+
+    // Koli yang sudah dibongkar (ada di warehouse_receipt_kolis) dianggap sudah Good Receive.
+    const inReceipt = new Set<string>();
+    for (const part of parts) {
+      const { data, error } = await db.from("warehouse_receipt_kolis").select("delivery_koli_id").in("delivery_koli_id", part);
+      if (error) throw new Error(error.message);
+      for (const r of data ?? []) inReceipt.add(r.delivery_koli_id as string);
+    }
+    const todo = rows.filter((r) => !r.gr_at && !inReceipt.has(r.id));
+    if (todo.length === 0) return { received: 0, alreadyDone: rows.length, resi: 0 };
+    const early = todo.filter((r) => String(r.delivered_at).slice(0, 10) > input.receivedOn);
+    if (early.length > 0) throw new Error(`Tanggal tiba ${input.receivedOn} lebih awal dari tanggal kirim koli ${early.slice(0, 5).map(label).join(", ")}${early.length > 5 ? " dst." : ""}. Barang tidak bisa tiba sebelum dikirim.`);
+
+    const grAt = `${input.receivedOn}T12:00:00Z`;
+    const note = input.note?.trim() || null;
+    const todoIds = todo.map((r) => r.id);
+    for (let i = 0; i < todoIds.length; i += 100) {
+      const { error } = await db.from("delivery_kolis").update({ gr_at: grAt, gr_by: actor.actorName, gr_note: note }).in("id", todoIds.slice(i, i + 100)).is("gr_at", null);
+      if (error) throw new Error(`Gagal menyimpan Good Receive: ${error.message}`);
+    }
+    const resi = new Set(todo.map((r) => r.resi_group_id ?? r.id)).size;
+    await logInternalAction(actor, `Good Receive ${todo.length} koli (${resi} resi), tanggal tiba ${input.receivedOn}${note ? ` — ${note}` : ""}`, "delivery_kolis", todoIds[0]);
+    return { received: todo.length, alreadyDone: rows.length - todo.length, resi };
+  });
+}
+
+/** Batalkan Good Receive (salah klik / salah tanggal) selama koli belum dibongkar. Koli yang sudah dibongkar tidak bisa: batalkan Bongkar Koli dulu (Sysadmin). */
+export async function undoGoodReceiveKolisAction(koliIds: string[]): Promise<ActionResult<{ undone: number }>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("warehouse");
+    const db = supabaseServer();
+    const ids = Array.from(new Set((koliIds ?? []).filter(Boolean)));
+    if (ids.length === 0) throw new Error("Pilih minimal satu koli.");
+    const parts: string[][] = [];
+    for (let i = 0; i < ids.length; i += 100) parts.push(ids.slice(i, i + 100));
+    const rows: { id: string; no_koli: string | null; gr_at: string | null }[] = [];
+    const bongkar = new Set<string>();
+    for (const part of parts) {
+      const { data, error } = await db.from("delivery_kolis").select("id,no_koli,gr_at").in("id", part);
+      if (error) throw new Error(error.message.includes("gr_at") ? "Kolom Good Receive belum ada di database (migration 0094 belum dijalankan)." : error.message);
+      rows.push(...((data ?? []) as { id: string; no_koli: string | null; gr_at: string | null }[]));
+      const { data: rk, error: rkErr } = await db.from("warehouse_receipt_kolis").select("delivery_koli_id").in("delivery_koli_id", part);
+      if (rkErr) throw new Error(rkErr.message);
+      for (const r of rk ?? []) bongkar.add(r.delivery_koli_id as string);
+    }
+    const blocked = rows.filter((r) => bongkar.has(r.id));
+    if (blocked.length > 0) throw new Error(`Koli ${blocked.slice(0, 5).map((r) => r.no_koli ?? r.id).join(", ")}${blocked.length > 5 ? " dst." : ""} sudah dibongkar; batalkan Bongkar Koli dulu (Sysadmin) sebelum membatalkan Good Receive.`);
+    const todo = rows.filter((r) => !!r.gr_at).map((r) => r.id);
+    for (let i = 0; i < todo.length; i += 100) {
+      const { error } = await db.from("delivery_kolis").update({ gr_at: null, gr_by: null, gr_note: null }).in("id", todo.slice(i, i + 100));
+      if (error) throw new Error(`Gagal membatalkan Good Receive: ${error.message}`);
+    }
+    if (todo.length > 0) await logInternalAction(actor, `Batalkan Good Receive ${todo.length} koli`, "delivery_kolis", todo[0]);
+    return { undone: todo.length };
+  });
+}
+
   if (error) throw new Error(error.message);
 }
 

@@ -1,4 +1,5 @@
-// Persediaan barang jadi yang SUDAH DIKIRIM vendor tetapi BELUM diterima Warehouse (status "Delivery FG" di Tracking Item), dengan HPP RIIL per item (owner 2026-12-02).
+// Persediaan barang jadi yang SUDAH DIKIRIM vendor tetapi BELUM Good Receive di Warehouse (status "Delivery FG" di Tracking Item), dengan HPP RIIL per item (owner 2026-12-02).
+// Sejak ada langkah Good Receive (migration 0094), koli yang sudah Good Receive tidak ikut walau belum dibongkar.
 //
 // Satu sumber HPP: `warehouseReceivableGroups` (derive.ts), fungsi yang SAMA dengan halaman Warehouse > Penerimaan dan data HPP yang dikirim ke WMS. Tidak ada rumus baru di sini.
 // HPP per pcs item = bahan (harga invoice bahan asli per roll, diskon, rib) + maklon (baris invoice vendor yang sudah diajukan; kalau belum ada invoice, estimasi dari Master Data
@@ -180,7 +181,8 @@ export function buildPersediaanDeliveryFg(d: PersediaanInput): PersediaanResult 
     for (const it of g.items) {
       if (it.kind === "REJECT" || !(it.qty > 0)) continue;
       const koli = koliById.get(it.deliveryKoliId);
-      if (!koli) continue;
+      // Delivery FG = belum Good Receive (owner 2026-12-02): koli yang sudah dikonfirmasi tiba di Warehouse bukan lagi barang dalam pengiriman.
+      if (!koli || koli.grAt) continue;
       const warna = warnaWithUsia(it.warna, it.usia);
       const skuWarna = skuWarnaFor(it.warna, it.usia);
       const itemMoka = `${skuWarna} ${it.lengan === "PENDEK" ? "PDK" : "PJG"} ${it.size}`;

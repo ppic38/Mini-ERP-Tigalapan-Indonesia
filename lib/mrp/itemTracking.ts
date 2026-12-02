@@ -1,6 +1,7 @@
 import type { MrpDetail } from "./store";
 import { SIZE_ORDER, compareNoKoli, invoiceAwaitingPayment, targetSizesForBatch } from "./derive";
 import { LT_CUTTING_KE_FG, LT_DEL_MAT_DEFAULT, LT_FG_KE_KIRIM, dayKey, ltDelMat, ltTiba, maxDay, minDay, parseLooseDay, plusDays } from "./itemEstimates";
+import { koliGrMap } from "./koliGr";
 import type { WosKoliStatus } from "./wosStatusMap";
 import type { AduanPolaRow, DeliveryKoli, Lengan, MaterialPO, ProductionBatch, ProductionResult, RawMaterialInvoice, WarehouseReceipt } from "./types";
 
@@ -11,7 +12,7 @@ import type { AduanPolaRow, DeliveryKoli, Lengan, MaterialPO, ProductionBatch, P
  *   - Cutting       : hasil cutting aktual roll yang sudah dicutting (`production_batches.sizeQty`).
  *   - Finish Good   : akumulasi hasil FG per size (sudah termasuk koreksi dan hasil rework); Reject: akumulasi reject.
  *   - Di koli       : sudah masuk koli tetapi belum dikirim; Dikirim: koli yang sudah punya resi/terkirim (reject tidak dihitung).
- *   - Diterima DC   : koli yang sudah diterima di DC = penerimaan Warehouse ERP ATAU status "Diterima" dari WOS (tab ERP_INCOMING), tanpa hitung ganda.
+ *   - Diterima DC   : koli yang sudah diterima di DC = Good Receive Warehouse ERP (owner 2026-12-02; resi yang dibongkar lebih dulu ikut) ATAU status "Diterima" dari WOS (tab ERP_INCOMING), tanpa hitung ganda.
  *
  *  Angka KUMULATIF di atas (cutting, fg, dikirim, ...) tetap disimpan. Selain itu tiap sel punya qty POSISI SAAT INI (owner 2026-11-07: "qty harus beralih
  *  dari satu proses ke proses berikutnya"): barang hanya dihitung di SATU tahap, jadi cutting 100 dan FG 90 berarti 10 pcs di Cutting dan 90 pcs di FG:
@@ -250,16 +251,10 @@ export function buildItemTracking(
     }
   }
 
-  // Penerimaan Warehouse ERP: qty dari item penerimaan (angka yang dihitung gudang), dan tanggal terima per koli.
+  // Penerimaan Warehouse ERP (owner 2026-12-02): koli yang sudah Good Receive (atau sudah dibongkar sebelum langkah Good Receive ada) = Diterima DC. Tanggal terima per koli
+  // dari Good Receive; qty dari item koli itu sendiri (di bawah), bukan dari Bongkar Koli, supaya barang yang sudah tiba tidak menunggu Bongkar.
   const erpReceivedAt = new Map<string, string | undefined>();
-  for (const rc of receipts) {
-    if (!activeIds.has(rc.mrpId)) continue;
-    for (const id of rc.koliIds) erpReceivedAt.set(id, dayKey(rc.receivedAt));
-    for (const it of rc.items) {
-      if (it.kind === "REJECT") continue;
-      cell(rc.mrpId, rc.vendorProduksi, it.warna, it.lengan, it.size).diterima += it.qty;
-    }
-  }
+  for (const [id, at] of koliGrMap(kolis, receipts)) erpReceivedAt.set(id, dayKey(at));
 
   const wos = extra.wosByKoli ?? {};
   const shipByCell = new Map<string, Map<string, { qty: number; koli: Set<string> }>>();
@@ -290,7 +285,7 @@ export function buildItemTracking(
         shipByCell.set(c.key, byDate);
       }
       if (erpAt) {
-        // qty sudah dihitung dari item penerimaan ERP di atas.
+        c.diterima += it.qty;
         if (!c.receivedKoli.includes(koliNo)) c.receivedKoli.push(koliNo);
         c.receivedAt = maxDay(c.receivedAt, erpReceivedAt.get(k.id));
       } else if (wosReceived) {
@@ -386,15 +381,14 @@ export type ItemKoliRow = {
   ekspedisi?: string;
   noResi?: string;
   deliveredAt?: string;
-  /** Tanggal penerimaan Warehouse (koli dibongkar); kosong = belum diterima. */
+  /** Tanggal penerimaan Warehouse (Good Receive; cadangan tanggal Bongkar Koli); kosong = belum diterima. */
   receivedAt?: string;
 };
 
 /** Koli yang memuat item (warna·lengan·size) pada pasangan MRP+vendor yang tampil di rincian item (mengikuti filter aktif). */
 export function koliRowsForItem(item: ItemTrackRow, kolis: DeliveryKoli[], receipts: WarehouseReceipt[]): ItemKoliRow[] {
   const scope = new Set(item.breakdown.map((b) => b.mrpId + "|" + b.vendorProduksi));
-  const receivedAt = new Map<string, string>();
-  for (const rc of receipts) for (const id of rc.koliIds) receivedAt.set(id, rc.receivedAt);
+  const receivedAt = koliGrMap(kolis, receipts);
   const out: ItemKoliRow[] = [];
   for (const k of kolis) {
     if (!scope.has(k.mrpId + "|" + k.vendorProduksi)) continue;
@@ -602,8 +596,7 @@ export function buildAduanTracking(
   }
 
   // Koli: item yang roll asalnya roll itu.
-  const erpReceived = new Set<string>();
-  for (const rc of receipts) if (activeIds.has(rc.mrpId)) for (const id of rc.koliIds) erpReceived.add(id);
+  const erpReceived = new Set(koliGrMap(kolis, receipts).keys());
   const wos = extra.wosByKoli ?? {};
   for (const k of kolis) {
     if (!activeIds.has(k.mrpId)) continue;
@@ -756,7 +749,7 @@ function rowStatus(r: AduanTrackRow, b?: ProductionBatch): AduanStage {
   if (r.cuttingWip > 0) return "Cutting";
   if (r.fgWip > 0) return b ? "Done FG" : "Finish Good";
   if (r.diKoli > 0) return "Packing";
-  // Tiba DC (WOS, belum divalidasi) masih Delivery; GR DC = sudah dibongkar / diterima gudang.
+  // Tiba DC (WOS, belum divalidasi) masih Delivery; GR DC = sudah Good Receive (atau dibongkar) / diterima gudang.
   if (r.perjalanan > 0 || r.tibaDc > 0) return "Delivery FG";
   return "GR DC";
 }

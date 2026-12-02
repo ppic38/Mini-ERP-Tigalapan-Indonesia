@@ -132,6 +132,7 @@ export function koliShipmentCorrections(kolis: DeliveryKoli[], warehouseReceipts
   let block: string | undefined;
   if (kolis.some((k) => k.resiInvoicedAt)) block = "Sudah diajukan invoice — kembalikan/revisi invoice vendornya dulu di Procurement";
   else if (warehouseReceipts.some((r) => r.koliIds.some((id) => ids.has(id)))) block = "Sudah dibongkar Warehouse — Batalkan bongkar koli dulu";
+  else if (kolis.some((k) => k.grAt)) block = "Sudah Good Receive di Warehouse — batalkan Good Receive dulu (Warehouse > Penerimaan)";
   else if (kolis.some((k) => k.wmsReceivedAt)) block = "Sudah dikonfirmasi diterima di WMS";
   const label = kolis.map((k) => k.noKoli || k.id).join(", ");
   return [

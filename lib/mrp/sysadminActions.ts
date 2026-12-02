@@ -989,6 +989,10 @@ export async function sysadminUndoKoliShipmentAction(koliId: string, reason: str
     const { count: receiptCount, error: rcErr } = await db.from("warehouse_receipt_kolis").select("id", { count: "exact", head: true }).in("delivery_koli_id", ids);
     if (rcErr) throw new Error(rcErr.message);
     if ((receiptCount ?? 0) > 0) throw new Error("Koli di grup ini sudah dibongkar Warehouse -- Batalkan bongkar koli dulu (Warehouse -> Riwayat Penerimaan).");
+    // Good Receive Warehouse (migration 0094): barang yang sudah dikonfirmasi tiba di gudang tidak bisa "dibatalkan pengirimannya". Error baca (kolom belum ada) diabaikan.
+    const { data: grRows, error: grErr } = await db.from("delivery_kolis").select("id,no_koli,gr_at").in("id", ids);
+    const grDone = grErr ? undefined : (grRows ?? []).find((r) => r.gr_at);
+    if (grDone) throw new Error(`Koli ${grDone.no_koli ?? grDone.id} sudah Good Receive di Warehouse -- batalkan Good Receive dulu (Warehouse -> Penerimaan) sebelum pengiriman dibatalkan.`);
 
     // Invoice Ekspedisi (migration 0088): yang sudah diajukan/dibayar harus dikembalikan dulu; yang masih tervalidasi dibuang bersama pengirimannya (HPP kembali ke tarif master).
     const { data: eksRows, error: eksErr } = await db.from("delivery_kolis").select("id,ekspedisi_invoice").in("id", ids);

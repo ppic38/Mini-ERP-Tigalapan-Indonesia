@@ -9,7 +9,8 @@ import { MokaPoDialog, MOKA_PO_NOTE, useMokaPoForm } from "@/components/warehous
 import { KoliDownloadDialog } from "@/components/warehouse/koli-download-dialog";
 import { runMokaPoDownload } from "@/components/warehouse/moka-po-download";
 import type { ItemSellingPriceRow } from "@/lib/mrp/masterData";
-import { alertDialog } from "@/components/ui/confirm-dialog";
+import { alertDialog, confirmDialog } from "@/components/ui/confirm-dialog";
+import { GoodReceiveDialog } from "@/components/warehouse/good-receive-dialog";
 import { AppShell } from "@/components/shell/app-shell";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,19 @@ function PoKoliDialog({ group, itemSellingPrices, onClose }: { group: WarehouseR
  *  seluruhnya dibaca dari data yang sudah dihitung server-side (`warehouseReceivableGroups`). */
 function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
   const receiveWarehouseResiGroup = useMrpStore((s) => s.receiveWarehouseResiGroup);
+  const goodReceiveKolis = useMrpStore((s) => s.goodReceiveKolis);
+  const undoGoodReceiveKolis = useMrpStore((s) => s.undoGoodReceiveKolis);
+  // Good Receive (owner 2026-12-02): konfirmasi koli tiba di gudang, langkah sebelum Bongkar Koli. Koli yang tidak ikut (belum datang) dilepas dari centang.
+  const todayStr = localDateString(new Date());
+  const todoKolis = group.kolis.filter((k) => !k.grAt);
+  const doneKolis = group.kolis.filter((k) => !!k.grAt);
+  const [grOff, setGrOff] = useState<Set<string>>(() => new Set());
+  const [grDate, setGrDate] = useState(todayStr);
+  const [grNote, setGrNote] = useState("");
+  const [grBusy, setGrBusy] = useState(false);
+  const grPick = todoKolis.filter((k) => !grOff.has(k.id));
+  const sentDay = (group.deliveredAt ?? "").slice(0, 10);
+  const grDateProblem = !grDate ? "Isi tanggal tiba." : grDate > todayStr ? "Tanggal tiba tidak boleh di masa depan." : sentDay && grDate < sentDay ? `Tanggal tiba tidak boleh sebelum tanggal kirim (${formatDate(sentDay)}).` : "";
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -76,6 +90,40 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
       await exportResiExcel(group, `Resi-${safe}${koliPart}.xlsx`, { kategoriOf: skuKategoriLookup(itemSellingPrices), koli: kolis ?? undefined });
     } catch (err) {
       setError("Gagal membuat file Excel: " + (err instanceof Error ? err.message : String(err)));
+    }
+  }
+
+  async function handleGoodReceive() {
+    if (grPick.length === 0 || grDateProblem) return;
+    setGrBusy(true);
+    setError("");
+    try {
+      await goodReceiveKolis(grPick.map((k) => k.id), grDate, grNote.trim() || undefined);
+      setGrOff(new Set());
+      setGrNote("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGrBusy(false);
+    }
+  }
+
+  async function handleUndoGoodReceive() {
+    const ok = await confirmDialog({
+      title: "Batalkan Good Receive?",
+      message: `Good Receive ${doneKolis.length} koli resi ${group.noResi ?? group.resiGroupId} dibatalkan. Barangnya kembali berstatus Delivery FG di Tracking Item dan resi belum bisa dibongkar.`,
+      confirmLabel: "Batalkan Good Receive",
+      tone: "danger",
+    });
+    if (!ok) return;
+    setGrBusy(true);
+    setError("");
+    try {
+      await undoGoodReceiveKolis(doneKolis.map((k) => k.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGrBusy(false);
     }
   }
 
@@ -183,6 +231,65 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
         <div className="font-sans text-[10.5px] text-text-muted">Estimasi = roll bahan belum ditutup Finance, jadi angka HPP masih bisa berubah sampai roll final. HPP dihitung dari data yang sama dengan Laporan HPP Finance.</div>
       )}
 
+      {/* Langkah 1: Good Receive (barang tiba di gudang). Langkah 2: Bongkar Koli, hanya boleh sesudah semua koli Good Receive. */}
+      {todoKolis.length > 0 && (
+        <div className="rounded-md border border-[#CFE0F0] bg-[#F4F8FC] px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-sans text-[11.5px] font-semibold text-info-fg">Good Receive: konfirmasi barang sudah tiba di gudang</span>
+            <span className="font-sans text-[10.5px] text-text-muted">
+              {group.grKoliCount > 0 ? `${group.grKoliCount} dari ${group.kolis.length} koli sudah Good Receive` : `${group.kolis.length} koli belum Good Receive`}
+            </span>
+          </div>
+          {todoKolis.length > 1 && (
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+              {todoKolis.map((k) => (
+                <label key={k.id} className="flex cursor-pointer items-center gap-1.5 font-sans text-[11.5px] text-[#31414F]">
+                  <input
+                    type="checkbox"
+                    checked={!grOff.has(k.id)}
+                    onChange={() =>
+                      setGrOff((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(k.id)) next.delete(k.id);
+                        else next.add(k.id);
+                        return next;
+                      })
+                    }
+                    className="accent-[#1F5FA8]"
+                  />
+                  Koli {k.noKoli} <span className="font-mono text-[10.5px] text-text-muted">{formatPcs(k.pcs)} pcs</span>
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="mt-2 flex flex-wrap items-end gap-2.5">
+            <div>
+              <div className="font-sans text-[9.5px] font-medium uppercase tracking-wider text-text-muted">Tanggal tiba</div>
+              <input type="date" value={grDate} min={sentDay || undefined} max={todayStr} onChange={(e) => setGrDate(e.target.value)} className="input mt-1 !w-[150px] !py-1.5 !text-[11.5px]" />
+            </div>
+            <div className="min-w-[180px] flex-1">
+              <div className="font-sans text-[9.5px] font-medium uppercase tracking-wider text-text-muted">Catatan (opsional)</div>
+              <input value={grNote} onChange={(e) => setGrNote(e.target.value)} className="input mt-1 !py-1.5 !text-[11.5px]" placeholder="Mis. diterima lengkap…" />
+            </div>
+            <Button variant="primary" size="sm" disabled={grBusy || grPick.length === 0 || !!grDateProblem} onClick={() => void handleGoodReceive()}>
+              {grBusy ? "Memproses…" : `Good Receive (${grPick.length} koli)`}
+            </Button>
+          </div>
+          {grDateProblem && <div className="mt-1.5 font-sans text-[10.5px] font-medium text-danger-fg">{grDateProblem}</div>}
+        </div>
+      )}
+      {doneKolis.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#CFE6D6] bg-[#F3FAF5] px-3 py-2 font-sans text-[11.5px] text-success-fg">
+          <span className="font-semibold">
+            ✓ Good Receive {doneKolis.length === group.kolis.length ? "seluruh koli" : `${doneKolis.length} dari ${group.kolis.length} koli`}
+            {group.grAt ? ` · ${formatDate(group.grAt)}` : ""}
+          </span>
+          <button type="button" disabled={grBusy} onClick={() => void handleUndoGoodReceive()} className="font-sans text-[11px] font-semibold text-danger-fg underline disabled:opacity-50">
+            Batalkan Good Receive
+          </button>
+        </div>
+      )}
+
       {group.gateReason ? (
         <div className="rounded-md border border-[#EFC9C4] bg-[#FCF3F1] px-3 py-2 font-sans text-[11.5px] font-medium text-danger-fg">{group.gateReason}</div>
       ) : (
@@ -220,6 +327,8 @@ export default function WarehousePenerimaanPage() {
   const itemSellingPrices = useMrpStore((s) => s.itemSellingPrices);
   const hargaMaklon = useMrpStore((s) => s.hargaMaklon);
   const maklonPOs = useMrpStore((s) => s.maklonPOs);
+  const goodReceiveKolisStore = useMrpStore((s) => s.goodReceiveKolis);
+  const [grOpen, setGrOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [poOpen, setPoOpen] = useState(false);
 
@@ -313,9 +422,12 @@ export default function WarehousePenerimaanPage() {
   /** Download PO dari kepala tabel (pilih resi): isi template Moka, logikanya di `runMokaPoDownload`. */
   const downloadMokaPo = (selected: WarehouseReceivableGroup[], supplierEmail: string, templateText: string) => runMokaPoDownload(itemSellingPrices, selected, supplierEmail, templateText);
 
+  // Dua langkah (owner 2026-12-02): Good Receive (barang tiba) lalu Bongkar Koli. Siap dibongkar = sudah Good Receive dan lolos syarat invoice / ongkir.
+  const belumGrGroups = groups.filter((g) => g.grStatus !== "SUDAH");
+  const sudahGrCount = groups.length - belumGrGroups.length;
   const readyCount = groups.filter((g) => !g.gateReason).length;
-  const waitingCount = groups.length - readyCount;
   const totalNilaiReady = groups.filter((g) => !g.gateReason).reduce((s, g) => s + g.totalNilai, 0);
+  const GR_LABEL = { BELUM: "Belum", SEBAGIAN: "Sebagian", SUDAH: "Sudah" } as const;
 
   // Tampilan tabel (owner 2026-11-09): No MRP (W39, W40, tanpa kategori), Jumlah Koli, Ekspedisi, No Resi (kolom pertama), Tanggal Kirim, Total Qty, Total HPP, dan Status
   // = apakah resi sudah divalidasi Procurement (Invoice Ekspedisi), BUKAN lagi status pembayaran invoice vendor. Syarat Bongkar (invoice vendor ada dan tidak direvisi, ongkir tervalidasi)
@@ -336,6 +448,20 @@ export default function WarehousePenerimaanPage() {
       render: (g) => (g.ekspedisi ? <span title={g.ekspedisi} className="inline-block max-w-[170px] truncate align-bottom">{g.ekspedisi}</span> : "—"),
     },
     { key: "tanggalKirim", label: "Tanggal Kirim", default: true, render: (g) => formatDate(g.deliveredAt) },
+    {
+      // Good Receive (langkah 1, owner 2026-12-02): barang sudah tiba di gudang atau belum. Bongkar Koli baru boleh sesudah semua koli Good Receive.
+      key: "goodReceive",
+      label: "Good Receive",
+      default: true,
+      render: (g) =>
+        g.grStatus === "SUDAH" ? (
+          <span className="font-sans text-[11px] font-semibold text-success-fg">✓ {g.grAt ? formatDate(g.grAt) : "Sudah"}</span>
+        ) : g.grStatus === "SEBAGIAN" ? (
+          <span className="font-sans text-[11px] font-semibold text-warning-fg" title="Sebagian koli saja yang sudah Good Receive">{g.grKoliCount}/{g.kolis.length} koli</span>
+        ) : (
+          <span className="font-sans text-[11px] font-semibold text-danger-fg">Belum</span>
+        ),
+    },
     { key: "qty", aggregate: aggSum((g) => g.totalQty, (n) => <span className="font-semibold">{formatPcs(n)}</span>), label: "Qty", default: true, align: "right", render: (g) => <span className="font-mono">{formatPcs(g.totalQty)}</span> },
     {
       // HPP resi ini = Σ qty x HPP/item (mesin HPP yang sama dengan Laporan HPP Finance), tampil walau invoice belum dibayar.
@@ -399,17 +525,21 @@ export default function WarehousePenerimaanPage() {
       breadcrumb={["Warehouse", "Penerimaan"]}
       title="Penerimaan"
     >
-      <div className="grid grid-cols-3 gap-3.5">
-        <KpiCard label="Siap dibongkar" value={formatPcs(readyCount)} sub="invoice vendor ada dan ongkir tervalidasi" accent="success" />
-        <KpiCard label="Menunggu invoice" value={formatPcs(waitingCount)} sub="resi belum lolos syarat" accent="orange" />
+      <div className="grid grid-cols-4 gap-3.5 max-lg:grid-cols-2">
+        <KpiCard label="Belum Good Receive" value={formatPcs(belumGrGroups.length)} sub="resi menunggu konfirmasi tiba di gudang" accent="orange" />
+        <KpiCard label="Sudah Good Receive" value={formatPcs(sudahGrCount)} sub="resi sudah tiba, menunggu Bongkar" accent="blue" />
+        <KpiCard label="Siap dibongkar" value={formatPcs(readyCount)} sub="sudah Good Receive, invoice vendor ada, ongkir tervalidasi" accent="success" />
         <KpiCard label="Nilai siap dibongkar" value={formatRupiah(totalNilaiReady)} accent="blue" />
       </div>
 
       <DataTable
         title="Batch Pengiriman (Resi)"
-        subtitle="Klik baris untuk lihat rincian item & tombol Bongkar"
+        subtitle="Langkah 1 Good Receive (barang tiba), langkah 2 Bongkar Koli. Klik baris untuk rincian item dan tombolnya"
         headerActions={
           <div className="flex items-center gap-2">
+            <Button onClick={() => setGrOpen(true)} variant="primary" size="md" disabled={belumGrGroups.length === 0} title="Konfirmasi beberapa resi sekaligus sudah tiba di gudang (tanggal tiba boleh yang sudah lewat)">
+              Good Receive{belumGrGroups.length > 0 ? ` (${belumGrGroups.length})` : ""}
+            </Button>
             <Button onClick={() => setPoOpen(true)} variant="ghost" size="md" disabled={groups.length === 0} title="Isi template Import PO Moka (supplier, order = qty, unit cost = HPP) dari resi yang dipilih">
               Download PO
             </Button>
@@ -433,6 +563,7 @@ export default function WarehousePenerimaanPage() {
         filterDefs={[
           { label: "No MRP", options: uniqSorted(groups.flatMap((g) => g.mrpIds)).reverse(), test: (g, v) => g.mrpIds.includes(v) },
           { label: "Vendor", options: uniqSorted(groups.map(vendorName)), test: (g, v) => vendorName(g) === v },
+          { label: "Good Receive", options: (["BELUM", "SEBAGIAN", "SUDAH"] as const).filter((s) => groups.some((g) => g.grStatus === s)).map((s) => GR_LABEL[s]), test: (g, v) => GR_LABEL[g.grStatus] === v },
           { label: "Status Resi", options: STATUS_RESI.filter((o) => groups.some((g) => ongkirLabelOf(g) === o)), test: (g, v) => ongkirLabelOf(g) === v },
           { label: "Ekspedisi", options: uniqSorted(groups.map((g) => g.ekspedisi)), test: (g, v) => g.ekspedisi === v },
         ]}
@@ -441,6 +572,7 @@ export default function WarehousePenerimaanPage() {
         renderExpanded={(g) => <ReceivableGroupPanel group={g} />}
         emptyText="Belum ada koli yang siap/menunggu diterima."
       />
+      {grOpen && <GoodReceiveDialog groups={belumGrGroups} vendorName={vendorName} onSubmit={goodReceiveKolisStore} onClose={() => setGrOpen(false)} />}
       {poOpen && <MokaPoDialog groups={groups} vendorName={vendorName} onDownload={downloadMokaPo} onClose={() => setPoOpen(false)} />}
       {downloadOpen && <ResiDownloadDialog groups={groups} vendorName={vendorName} onDownload={downloadResiSheets} onClose={() => setDownloadOpen(false)} pickKoli />}
     </AppShell>

@@ -489,6 +489,10 @@ type FlowActions = {
   /** Spec Portal Warehouse — "Bongkar Koli", SELALU per resi group & SELALU utuh (Q5). Lihat
    *  receiveWarehouseResiGroupAction di actions.ts — qty TIDAK dipercaya dari client. */
   receiveWarehouseResiGroup: (resiGroupId: string, note?: string) => Promise<void>;
+  /** Good Receive Warehouse (migration 0094): konfirmasi koli tiba di gudang (per koli, tanggal tiba boleh yang sudah lewat), langkah sebelum Bongkar Koli.
+   *  Mengembalikan jumlah koli yang baru di-Good Receive. */
+  goodReceiveKolis: (koliIds: string[], receivedOn: string, note?: string) => Promise<{ received: number; alreadyDone: number; resi: number }>;
+  undoGoodReceiveKolis: (koliIds: string[]) => Promise<number>;
   markNotificationRead: (id: string) => Promise<void>;
   markAllNotificationsRead: (ids: string[]) => Promise<void>;
   dismissNotification: (id: string) => Promise<void>;
@@ -1867,6 +1871,17 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
   receiveWarehouseResiGroup: async (resiGroupId, note) => {
     await actions.receiveWarehouseResiGroupAction(resiGroupId, note);
     backgroundRefresh();
+  },
+  // Good Receive: tidak optimistic (server memvalidasi tanggal dan status bongkar); data diambil ulang sesudahnya supaya GR DC di Tracking Item ikut berubah.
+  goodReceiveKolis: async (koliIds, receivedOn, note) => {
+    const res = unwrapAction(await actions.goodReceiveKolisAction({ koliIds, receivedOn, note }));
+    backgroundRefresh();
+    return res;
+  },
+  undoGoodReceiveKolis: async (koliIds) => {
+    const res = unwrapAction(await actions.undoGoodReceiveKolisAction(koliIds));
+    backgroundRefresh();
+    return res.undone;
   },
   // PERFORMA (revisi 2026-09-06): "semua tombol aksi harus terasa instan, jangan sampai user
   // menunggu beberapa detik baru lihat hasilnya" -- diterapkan ke semua action DI BAWAH INI yang
