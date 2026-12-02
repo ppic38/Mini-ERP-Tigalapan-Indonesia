@@ -26,7 +26,10 @@ export async function runMokaPoDownload(
         if (it.kind === "REJECT") continue;
         const warna = warnaWithUsia(it.warna, it.usia);
         const skuWarna = skuWarnaFor(it.warna, it.usia);
-        const itemMoka = `${skuWarna} ${it.lengan === "PENDEK" ? "PDK" : "PJG"} ${it.size}`;
+        // Warna MLS (mis. HITAM MLS 24S) memakai item berstrip di Moka ("HITAM-24S-PDK L", "HITAM-KID-24S-PDK XS"), terpisah dari item hitam reguler ("HITAM 24S PDK L").
+        // Mapping Warna tetap mengarah ke warna dasar (dipakai harga jual / kategori Master SKU), jadi ejaan berstrip dibentuk khusus di unduhan ini.
+        const mokaWarna = /\bMLS\b/i.test(it.warna) && skuWarna !== it.warna ? skuWarna.replace(/ +/g, "-") : skuWarna;
+        const itemMoka = `${mokaWarna} ${it.lengan === "PENDEK" ? "PDK" : "PJG"} ${it.size}`;
         const master = skuByKey.get(`${warna}|${it.lengan}|${it.size}`) ?? skuByKey.get(`${skuWarna}|${it.lengan}|${it.size}`);
         // Item RIB di Moka tidak memuat PDK/PJG ("BENHUR KID + RIB XS", "HITAM + RIB L"): cadangan pencocokan tanpa lengan.
         const alt = skuWarna.includes("+ RIB") ? [`${skuWarna} ${it.size}`] : undefined;
