@@ -14,8 +14,9 @@ import { getWosKoliStatusAction, type WosKoliStatusResult } from "@/lib/mrp/wosS
 import { TRACK_STAGES, TRACK_STATUSES, buildAduanTracking, buildItemTracking, buildTrackLines, expandLinesByKoli, type TrackLine, type TrackStage } from "@/lib/mrp/itemTracking";
 import { returnedRollKeys } from "@/lib/mrp/flowStatus";
 import { exportTrackLinesExcel } from "@/lib/mrp/exportTrackLinesExcel";
-import { buildPersediaanDeliveryFg } from "@/lib/mrp/persediaanDeliveryFg";
+import { buildPersediaanDeliveryFg, filterPersediaan, mrpWeek, type PersediaanFilter, type PersediaanResult } from "@/lib/mrp/persediaanDeliveryFg";
 import { exportPersediaanExcel } from "@/lib/mrp/exportPersediaanExcel";
+import { PersediaanExportDialog } from "@/components/mrp/persediaan-export-dialog";
 import { cn } from "@/lib/utils";
 
 const vendorLabel = (id: string) => (id ? VENDOR_PRODUKSI[id]?.name ?? id : "Belum dialokasikan");
@@ -240,10 +241,13 @@ export function ItemTrackingView() {
   }
 
   /** Export persediaan Delivery FG dengan HPP riil (owner 2026-12-02): barang terkirim vendor yang belum diterima Warehouse; sumber HPP sama dengan Warehouse > Penerimaan.
-   *  Dihitung saat tombol diklik (tidak ikut render) dan memakai seluruh data, bukan filter tabel. */
+   *  HPP dihitung SEKALI saat tombol diklik (tidak ikut render, memakai seluruh data bukan filter tabel); popup lalu memilih rentang MRP dan vendor dari hasil itu. */
   const [persediaanBusy, setPersediaanBusy] = useState(false);
-  async function exportPersediaan() {
+  const [persediaan, setPersediaan] = useState<PersediaanResult | null>(null);
+  async function openPersediaan() {
     setPersediaanBusy(true);
+    // Beri kesempatan label "Menghitung…" tampil sebelum hitungan berat dimulai.
+    await new Promise((resolve) => setTimeout(resolve, 30));
     try {
       const s = useMrpStore.getState();
       const res = buildPersediaanDeliveryFg({
@@ -260,12 +264,31 @@ export function ItemTrackingView() {
         itemSellingPrices: s.itemSellingPrices,
         hargaMaklon: s.hargaMaklon,
       });
-      await exportPersediaanExcel(res, `Persediaan-Delivery-FG-${today}.xlsx`, { trackingQty: sum(all.map((r) => qtyAt(r, ["Delivery FG"]))) });
+      setPersediaan(res);
     } catch (e) {
-      await alertDialog({ title: "Gagal membuat Excel persediaan", message: e instanceof Error ? e.message : "Terjadi kesalahan saat membuat file Excel.", tone: "danger" });
+      await alertDialog({ title: "Gagal menghitung persediaan", message: e instanceof Error ? e.message : "Terjadi kesalahan saat menghitung HPP persediaan.", tone: "danger" });
     } finally {
       setPersediaanBusy(false);
     }
+  }
+  async function downloadPersediaan(filter: PersediaanFilter) {
+    if (!persediaan) return;
+    const res = filterPersediaan(persediaan, filter);
+    // Pembanding: qty Delivery FG di Tracking Item untuk rentang MRP dan vendor yang sama (id MRP bukan pola W<angka> selalu ikut, seperti di filterPersediaan).
+    const trackingQty = sum(
+      all
+        .filter((r) => {
+          if (r.stage !== "Delivery FG") return false;
+          if (filter.vendors && !filter.vendors.has(r.vendorProduksi)) return false;
+          const w = mrpWeek(r.mrpId);
+          return w === Number.MAX_SAFE_INTEGER || ((filter.weekFrom == null || w >= filter.weekFrom) && (filter.weekTo == null || w <= filter.weekTo));
+        })
+        .map((r) => r.qty)
+    );
+    const vendorIds = Array.from(new Set(persediaan.rows.map((r) => r.vendor)));
+    const vendorPart = filter.vendors && filter.vendors.size < vendorIds.length ? `vendor: ${Array.from(filter.vendors).map(vendorLabel).join(", ")}` : "semua vendor";
+    const weekPart = filter.weekFrom != null && filter.weekTo != null ? `MRP W${filter.weekFrom} s/d W${filter.weekTo}` : "semua MRP";
+    await exportPersediaanExcel(res, `Persediaan-Delivery-FG-${today}.xlsx`, { trackingQty, filterLabel: `${weekPart} · ${vendorPart}` });
   }
 
   const dateCls = "rounded-md border border-border-subtle bg-white px-2 py-[5px] font-sans text-[11.5px] text-[#31414F]";
@@ -320,7 +343,7 @@ export function ItemTrackingView() {
             <Button onClick={() => void exportExcel()} disabled={shown.length === 0} variant="muted" size="xs" title="Excel WIP per roll (mengikuti baris yang tampil)">
               Export Excel
             </Button>
-            <Button onClick={() => void exportPersediaan()} disabled={persediaanBusy} variant="muted" size="xs" title="Persediaan barang terkirim vendor yang belum diterima Warehouse (Delivery FG) dengan HPP riil per item">
+            <Button onClick={() => void openPersediaan()} disabled={persediaanBusy} variant="muted" size="xs" title="Persediaan barang terkirim vendor yang belum diterima Warehouse (Delivery FG) dengan HPP riil per item">
               {persediaanBusy ? "Menghitung…" : "Export Persediaan"}
             </Button>
           </>
@@ -338,6 +361,7 @@ export function ItemTrackingView() {
         nowrap
         openView={urlView}
       />}
+      {persediaan && <PersediaanExportDialog result={persediaan} onDownload={downloadPersediaan} onClose={() => setPersediaan(null)} />}
     </>
   );
 }

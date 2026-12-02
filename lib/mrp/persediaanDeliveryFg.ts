@@ -6,6 +6,7 @@
 //
 // Stok = qty item koli (FG dan rework; reject tidak dihitung) pada resi yang semua kolinya sudah dikirim dan belum diterima Warehouse. Baris = vendor x MRP x nama item.
 // Cost Amount = HPP rata-rata tertimbang qty per pcs; Total Persediaan = jumlah (qty x HPP) item itu.
+// Revisi 2026-12-02: label PO mengikuti template owner ("BY W41", "GI-01 W40"), urutan MRP dari W paling lama ke terbaru, dan hasil bisa disaring per rentang minggu MRP dan vendor.
 
 import {
   ekspedisiActualBiaya,
@@ -40,7 +41,7 @@ export type OngkirStatus = "Aktual" | "Master" | "Campuran" | "Tanpa ongkir";
 export type PersediaanHppStatus = "Final" | "Estimasi" | "Sebagian belum ada HPP" | "Belum ada HPP";
 
 export type PersediaanRow = {
-  /** Kode vendor + No. MRP, mis. "GI-01 W40". */
+  /** Label PO seperti template owner: kode vendor + No. MRP, mis. "BY W41", "GI-01 W40", "GI-02 W42 HITAM MLS". */
   po: string;
   vendor: string;
   mrpId: string;
@@ -58,19 +59,25 @@ export type PersediaanRow = {
   ongkirPerPcs: number;
   ongkirStatus: OngkirStatus;
   hppStatus: PersediaanHppStatus;
+  /** Qty per jenis ongkir dan qty HPP estimasi, dasar ringkasan. */
+  qtyAktual: number;
+  qtyMaster: number;
+  qtyInternal: number;
+  qtyEstimasi: number;
 };
 
 export type PersediaanResult = {
   rows: PersediaanRow[];
   totalStok: number;
   totalNilai: number;
-  /** Jumlah resi (grup) yang masuk hitungan. */
-  jumlahResi: number;
   /** Qty per status ongkir (untuk ringkasan). */
   qtyOngkir: Record<OngkirStatus, number>;
   qtyEstimasi: number;
   qtyTanpaHpp: number;
 };
+
+/** Pilihan saringan export: rentang minggu MRP (dari W paling lama ke terbaru) dan vendor (kode vendor ERP). Kosong = tanpa batas / semua. */
+export type PersediaanFilter = { weekFrom?: number; weekTo?: number; vendors?: ReadonlySet<string> };
 
 type Acc = {
   vendor: string;
@@ -88,10 +95,40 @@ type Acc = {
   qtyInternal: number;
 };
 
-const mrpNo = (id: string) => {
+/** Nomor minggu dari id MRP ("W41" -> 41, "W42_HITAM_MLS" -> 42). Id yang bukan pola W<angka> = MAX (tidak ikut saringan rentang, selalu tampil). */
+export const mrpWeek = (id: string) => {
   const m = /^W(\d+)/.exec(id);
   return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
 };
+
+/** Kode vendor di label PO template owner: umumnya kode vendor ERP (GI-01, GI-02, KK, ...); BAYU ditulis BY dan CECEP (CE) ditulis CC. */
+const PO_CODE: Record<string, string> = { BAYU: "BY", CE: "CC" };
+export const poLabel = (vendor: string, mrpId: string) => `${PO_CODE[vendor] ?? vendor} ${mrpId.replace(/_/g, " ")}`;
+
+function summarize(rows: PersediaanRow[]): PersediaanResult {
+  const qtyOngkir: Record<OngkirStatus, number> = { Aktual: 0, Master: 0, Campuran: 0, "Tanpa ongkir": 0 };
+  let qtyEstimasi = 0;
+  let qtyTanpaHpp = 0;
+  for (const r of rows) {
+    qtyOngkir.Aktual += r.qtyAktual;
+    qtyOngkir.Master += r.qtyMaster;
+    qtyOngkir["Tanpa ongkir"] += r.qtyInternal;
+    qtyEstimasi += r.qtyEstimasi;
+    qtyTanpaHpp += r.qtyTanpaHpp;
+  }
+  return { rows, totalStok: rows.reduce((s, r) => s + r.stok, 0), totalNilai: rows.reduce((s, r) => s + r.total, 0), qtyOngkir, qtyEstimasi, qtyTanpaHpp };
+}
+
+/** Saring hasil menurut rentang minggu MRP dan vendor; ringkasan dihitung ulang dari baris yang lolos. */
+export function filterPersediaan(res: PersediaanResult, f: PersediaanFilter): PersediaanResult {
+  const rows = res.rows.filter((r) => {
+    if (f.vendors && !f.vendors.has(r.vendor)) return false;
+    const w = mrpWeek(r.mrpId);
+    if (w === Number.MAX_SAFE_INTEGER) return true;
+    return (f.weekFrom == null || w >= f.weekFrom) && (f.weekTo == null || w <= f.weekTo);
+  });
+  return summarize(rows);
+}
 
 export function buildPersediaanDeliveryFg(d: PersediaanInput): PersediaanResult {
   const groups = warehouseReceivableGroups(
@@ -175,22 +212,13 @@ export function buildPersediaanDeliveryFg(d: PersediaanInput): PersediaanResult 
     }
   }
 
-  const qtyOngkir: Record<OngkirStatus, number> = { Aktual: 0, Master: 0, Campuran: 0, "Tanpa ongkir": 0 };
-  let qtyEstimasi = 0;
-  let qtyTanpaHpp = 0;
   const rows: PersediaanRow[] = [];
   for (const a of acc.values()) {
     const qtyTanpa = a.qty - a.hppQty;
     const ongkirStatus: OngkirStatus = a.qtyAktual > 0 && a.qtyMaster > 0 ? "Campuran" : a.qtyAktual > 0 ? "Aktual" : a.qtyMaster > 0 ? "Master" : "Tanpa ongkir";
     const hppStatus: PersediaanHppStatus = a.hppQty === 0 ? "Belum ada HPP" : qtyTanpa > 0 ? "Sebagian belum ada HPP" : a.qtyEstimasi > 0 ? "Estimasi" : "Final";
-    // Qty item campuran dihitung ke kelompok status ongkirnya masing-masing untuk ringkasan.
-    qtyOngkir.Aktual += a.qtyAktual;
-    qtyOngkir.Master += a.qtyMaster;
-    qtyOngkir["Tanpa ongkir"] += a.qtyInternal;
-    qtyEstimasi += a.qtyEstimasi;
-    qtyTanpaHpp += qtyTanpa;
     rows.push({
-      po: `${a.vendor} ${a.mrpId}`,
+      po: poLabel(a.vendor, a.mrpId),
       vendor: a.vendor,
       mrpId: a.mrpId,
       itemName: a.itemName,
@@ -203,16 +231,13 @@ export function buildPersediaanDeliveryFg(d: PersediaanInput): PersediaanResult 
       ongkirPerPcs: a.qty > 0 ? a.ongkirNilai / a.qty : 0,
       ongkirStatus,
       hppStatus,
+      qtyAktual: a.qtyAktual,
+      qtyMaster: a.qtyMaster,
+      qtyInternal: a.qtyInternal,
+      qtyEstimasi: a.qtyEstimasi,
     });
   }
-  rows.sort((x, y) => x.vendor.localeCompare(y.vendor, undefined, { numeric: true }) || mrpNo(x.mrpId) - mrpNo(y.mrpId) || x.mrpId.localeCompare(y.mrpId) || x.itemName.localeCompare(y.itemName, undefined, { numeric: true }));
-  return {
-    rows,
-    totalStok: rows.reduce((s, r) => s + r.stok, 0),
-    totalNilai: rows.reduce((s, r) => s + r.total, 0),
-    jumlahResi: groups.length,
-    qtyOngkir,
-    qtyEstimasi,
-    qtyTanpaHpp,
-  };
+  // Urut: vendor, lalu MRP dari W paling lama ke terbaru (id yang bukan W<angka> paling akhir), lalu nama item.
+  rows.sort((x, y) => x.vendor.localeCompare(y.vendor, undefined, { numeric: true }) || mrpWeek(x.mrpId) - mrpWeek(y.mrpId) || x.mrpId.localeCompare(y.mrpId, undefined, { numeric: true }) || x.itemName.localeCompare(y.itemName, undefined, { numeric: true }));
+  return summarize(rows);
 }
