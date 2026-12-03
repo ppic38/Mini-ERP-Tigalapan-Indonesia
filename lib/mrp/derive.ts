@@ -1833,6 +1833,11 @@ export function outstandingAmountForInvoice(invoice: RawMaterialInvoice, entries
   return Math.max(0, invoice.totalBiaya - applied);
 }
 
+/** Downpayment yang tercatat di PV ini (baris DEBIT otomatis dari kolom Downpayment saat PV dibuat). Hanya untuk label; sisa tagihan tetap dari outstandingAmountForInvoice. */
+export function downpaymentForInvoice(invoiceId: string, entries: VendorDepositEntry[]): number {
+  return entries.filter((e) => e.kind === "DEBIT" && e.sourceInvoiceId === invoiceId && /downpayment/i.test(e.note ?? "")).reduce((a, e) => a + e.amount, 0);
+}
+
 export function receivedRollCountForColor(mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan, invoices: RawMaterialInvoice[]): number {
   const key = warna + "|" + lengan;
   let count = 0;

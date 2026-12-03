@@ -9,7 +9,7 @@ import { PayingVoucherWizard } from "@/components/mrp/paying-voucher-wizard";
 import { SetDeliveryInvoiceModal } from "@/components/procurement/set-delivery-invoice-modal";
 import { Button } from "@/components/ui/button";
 import { StatusPill, type PillTone } from "@/components/ui/status-pill";
-import { formatDateTime, formatRupiah, invoiceAwaitingPayment, materialSupplierNamesForWarna, poDisplayNo } from "@/lib/mrp/derive";
+import { downpaymentForInvoice, formatDate, formatDateTime, formatRupiah, invoiceAwaitingPayment, materialSupplierNamesForWarna, outstandingAmountForInvoice, poDisplayNo } from "@/lib/mrp/derive";
 import { pvStatusMaterial, type PvStatus } from "@/lib/mrp/flowStatus";
 import { useMrpStore } from "@/lib/mrp/store";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
@@ -63,6 +63,7 @@ export function PayingVoucherMaterialPanel() {
   const closePoWithReason = useMrpStore((s) => s.closePoWithReason);
   const reassignMaterialToSupplier = useMrpStore((s) => s.reassignMaterialToSupplier);
   const hargaKain = useMrpStore((s) => s.hargaKain);
+  const vendorDeposits = useMrpStore((s) => s.vendorDeposits);
 
   const [selectedPoId, setSelectedPoId] = useState<string | null>(null);
   const [afterSubmitPoId, setAfterSubmitPoId] = useState<string | null>(null);
@@ -168,6 +169,35 @@ export function PayingVoucherMaterialPanel() {
     );
   }
 
+  function unpaidAmountText(inv: RawMaterialInvoice) {
+    const dp = downpaymentForInvoice(inv.id, vendorDeposits);
+    return (dp > 0 ? "DP " + formatRupiah(dp) + ", sisa " : "Sisa ") + "yang harus dibayar " + formatRupiah(outstandingAmountForInvoice(inv, vendorDeposits)) + ".";
+  }
+
+  /** Invoice belum dibayar: tawaran Set Delivery sebelum lunas, atau alasan kenapa belum bisa (aturan sama dengan setInvoiceEarlyDeliveryAction). */
+  function earlyDeliveryBox(inv: RawMaterialInvoice) {
+    const blocked = inv.sourceClaimId
+      ? "PV pengganti klaim harus dibayar dulu."
+      : !inv.destinationVendor
+        ? "Invoice belum punya vendor tujuan."
+        : !materialPOs.find((p) => p.id === inv.poId)?.approved
+          ? "PO Material belum disetujui penuh."
+          : "";
+    return (
+      <div className="flex items-center justify-between gap-3 rounded-md border border-[#E4E8EE] bg-[#FAFBFC] px-3.5 py-2.5">
+        <span className="font-sans text-[11.5px] text-text-muted">
+          Belum dibayar Finance. {unpaidAmountText(inv)}{" "}
+          {blocked ? "Set Delivery belum bisa: " + blocked : "Kalau supplier sudah mengantar material (mis. sudah DP), Set Delivery bisa dilakukan sekarang."}
+        </span>
+        {!blocked && (
+          <Button variant="primary" size="md" className="whitespace-nowrap" onClick={() => setDeliverInvoice(inv)}>
+            Set Delivery sebelum lunas
+          </Button>
+        )}
+      </div>
+    );
+  }
+
   const selectedPo = openPOs.find((p) => p.id === selectedPoId) ?? null;
   const afterSubmitPo = afterSubmitPoId ? materialPOs.find((p) => p.id === afterSubmitPoId) : null;
   const closingPo = closingPoId ? materialPOs.find((p) => p.id === closingPoId) : null;
@@ -184,7 +214,8 @@ export function PayingVoucherMaterialPanel() {
     { label: "Vendor", options: uniqSorted(openPOs.map((p) => vendorName(p.vendorProduksi))), test: (p, v) => vendorName(p.vendorProduksi) === v },
   ];
   const openColumns: ColumnDef<MaterialPO>[] = [
-    { key: "mrp", label: "No. MRP", default: true, aggregate: aggDistinct((p) => p.mrpId, "MRP"), render: (p) => <span className="font-mono">{p.mrpId}</span> },
+    // Owner 2026-12-03: No. MRP disembunyikan bawaan (sudah jadi kelompok), tetap bisa dinyalakan dari menu Kolom.
+    { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((p) => p.mrpId, "MRP"), render: (p) => <span className="font-mono">{p.mrpId}</span> },
     { key: "supplier", label: "Supplier", default: true, aggregate: aggDistinct((p) => supplierOf(p.supplier), "supplier"), render: (p) => supplierOf(p.supplier) },
     { key: "vendor", label: "Vendor", default: true, aggregate: aggDistinct((p) => vendorName(p.vendorProduksi), "vendor"), render: (p) => vendorName(p.vendorProduksi) },
     { key: "sisa", label: "Roll sisa", default: true, align: "right", aggregate: aggSum((p) => p.rollCount - p.invoicedRolls, (n) => bold(fmtRoll(n))), render: (p) => <span className="font-mono">{fmtRoll(p.rollCount - p.invoicedRolls)}</span> },
@@ -220,7 +251,10 @@ export function PayingVoucherMaterialPanel() {
     const label = pvLabel(pvStatusMaterial(inv));
     return { label, tone: pvChipTone(label) };
   };
+  // Sudah diantar sebelum lunas (Set Delivery dari sini atau "terima lebih awal" Sysadmin).
+  const deliveredUnpaid = (i: RawMaterialInvoice) => i.status !== "INVOICED" && invoiceAwaitingPayment(i);
   const invFilters: FilterDef<RawMaterialInvoice>[] = [
+    { label: "Pengiriman", options: ["Sudah diantar, belum lunas"], test: (i) => deliveredUnpaid(i) },
     { label: "No. MRP", options: uniqSorted(invoices.map((i) => i.mrpId)).reverse(), test: (i, v) => i.mrpId === v },
     { label: "Supplier", options: uniqSorted(invoices.map((i) => supplierOf(i.supplier))), test: (i, v) => supplierOf(i.supplier) === v },
     { label: "Vendor", options: uniqSorted(invoices.map((i) => vendorName(i.destinationVendor))), test: (i, v) => vendorName(i.destinationVendor) === v },
@@ -229,7 +263,7 @@ export function PayingVoucherMaterialPanel() {
   ];
   const invColumns: ColumnDef<RawMaterialInvoice>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (inv) => <SysadminActionsBar compact actions={materialInvoiceVoidCorrections(inv)} /> },
-    { key: "mrp", label: "No. MRP", default: true, aggregate: aggDistinct((i) => i.mrpId, "MRP"), render: (i) => <span className="font-mono">{i.mrpId}</span> },
+    { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((i) => i.mrpId, "MRP"), render: (i) => <span className="font-mono">{i.mrpId}</span> },
     { key: "supplier", label: "Supplier", default: true, aggregate: aggDistinct((i) => supplierOf(i.supplier), "supplier"), render: (i) => supplierOf(i.supplier) },
     { key: "vendor", label: "Vendor", default: true, aggregate: aggDistinct((i) => vendorName(i.destinationVendor), "vendor"), render: (i) => vendorName(i.destinationVendor) },
     { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((i) => i.totalBiaya, (n) => bold(formatRupiah(n))), render: (i) => <span className="font-mono">{formatRupiah(i.totalBiaya)}</span> },
@@ -241,9 +275,9 @@ export function PayingVoucherMaterialPanel() {
       render: (inv) => (
         <span className="flex flex-col items-start gap-1">
           <StatusPill tone={invStatus(inv).tone}>{invStatus(inv).label}</StatusPill>
-          {inv.status !== "INVOICED" && invoiceAwaitingPayment(inv) && (
-            <span title="Material sudah diterima vendor lebih awal (dispensasi Sysadmin), tagihan belum dibayar Finance">
-              <StatusPill tone="warning">Terima awal</StatusPill>
+          {deliveredUnpaid(inv) && (
+            <span title="Material sudah diantar sebelum lunas; tagihan belum dibayar Finance">
+              <StatusPill tone="warning">Sudah diantar</StatusPill>
             </span>
           )}
         </span>
@@ -358,6 +392,13 @@ export function PayingVoucherMaterialPanel() {
                 </Button>
               </div>
             )}
+            {inv.status === "INVOICED" && earlyDeliveryBox(inv)}
+            {deliveredUnpaid(inv) && (
+              <div className="rounded-md border border-[#F0DFC2] bg-warning-bg px-3.5 py-2.5 font-sans text-[11.5px] text-warning-fg">
+                <span className="font-semibold">Sudah diantar {inv.deliveredAt ? formatDate(inv.deliveredAt) : ""}, belum lunas.</span> {unpaidAmountText(inv)} Finance tetap membayar dan mengunggah bukti bayar; sesudah dibayar tidak perlu Set
+                Delivery lagi.
+              </div>
+            )}
             {invoiceColorBreakdown(inv)}
           </div>
         )}
@@ -426,7 +467,7 @@ export function PayingVoucherMaterialPanel() {
         )}
       </SidePanel>
 
-      {deliverInvoice && <SetDeliveryInvoiceModal invoice={deliverInvoice} onClose={() => setDeliverInvoice(null)} />}
+      {deliverInvoice && <SetDeliveryInvoiceModal invoice={deliverInvoice} beforePayment={deliverInvoice.status === "INVOICED"} onClose={() => setDeliverInvoice(null)} />}
 
       {closingPo && (
         <ClosePoReasonModal

@@ -396,6 +396,7 @@ type FlowActions = {
   // komponen (lihat payment-panel.tsx / paying-voucher-material-panel.tsx).
   setInvoicePaymentProof: (invoiceIds: string[], dataUrl: string, fileName?: string) => Promise<void>;
   setInvoicesDelivery: (invoiceIds: string[], deliveryDate: string) => Promise<void>;
+  setInvoiceEarlyDelivery: (invoiceId: string, deliveryDate: string, reason: string) => Promise<void>;
   markRollArrived: (invoiceId: string, warna: string, lengan: Lengan, rollIndex: number, codeRoll?: string, codeLot?: string) => Promise<void>;
   /** "Terima semua": roll (1 warna·lengan) + item tambahan (add buy) 1 invoice sekaligus, optimistic
    *  penuh, 1 tulisan server (lihat receiveMaterialBatchAction). */
@@ -744,6 +745,7 @@ const BUSY_TRACKED_ACTIONS = new Set<string>([
   "setInvoicesPaid",
   "setInvoicePaymentProof",
   "setInvoicesDelivery",
+  "setInvoiceEarlyDelivery",
   "approveMaklonInvoice",
   "payMaklonInvoice",
   "createVendorInvoice",
@@ -1219,6 +1221,11 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
   setInvoicePaymentProof: async (invoiceIds, dataUrl, fileName) => {
     await actions.setInvoicePaymentProofAction(invoiceIds, dataUrl, fileName);
     backgroundRefresh();
+  },
+  // Tanpa patch optimistic: server bisa menolak (status berubah, PO belum disetujui), jadi layar menunggu data asli.
+  setInvoiceEarlyDelivery: async (invoiceId, deliveryDate, reason) => {
+    unwrapAction(await actions.setInvoiceEarlyDeliveryAction(invoiceId, deliveryDate, reason));
+    await get().refresh();
   },
   setInvoicesDelivery: async (invoiceIds, deliveryDate) => {
     const idSet = new Set(invoiceIds);

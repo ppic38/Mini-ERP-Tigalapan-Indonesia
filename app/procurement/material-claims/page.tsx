@@ -11,7 +11,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { ClaimReplacementModal } from "@/components/mrp/claim-replacement-modal";
 import { ClaimReplacementBundleModal } from "@/components/mrp/claim-replacement-bundle-modal";
 import { useMrpStore } from "@/lib/mrp/store";
-import { formatDate, formatDecimal, getWeightTolerancePct, materialClaimsList, materialClaimStage, type MaterialClaimRow, type MaterialClaimStage } from "@/lib/mrp/derive";
+import { formatDate, formatDecimal, getWeightTolerancePct, invoiceAwaitingPayment, materialClaimsList, materialClaimStage, type MaterialClaimRow, type MaterialClaimStage } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import type { MaterialClaimHistory } from "@/lib/mrp/types";
 // Item 2.4: getMaterialClaimPhotoAction DIPANGGIL LANGSUNG dari halaman ini (bukan lewat store) --
@@ -134,6 +134,12 @@ export default function MaterialClaimsPage() {
       return next;
     });
   }
+  // Invoice asal belum dibayar (diantar sebelum lunas): PV pengganti ditahan, sama dengan pengaman server (assertClaimSourcePaid).
+  const sourceUnpaid = (invoiceId: string) => {
+    const inv = invoices.find((i) => i.id === invoiceId);
+    return !!inv && invoiceAwaitingPayment(inv);
+  };
+  const UNPAID_NOTE = "Invoice asal belum dibayar Finance";
   // Begitu ada 1 row tercentang, semua row dari invoice LAIN jadi disabled (cakupan gabung cuma
   // 1 invoice asal yang sama, lihat "Keputusan" di spec).
   const selectedInvoiceId = selectedKeys.size > 0 ? rows.find((r) => selectedKeys.has(r.key))?.invoiceId ?? null : null;
@@ -145,7 +151,7 @@ export default function MaterialClaimsPage() {
       default: true,
       render: (r) => {
         const s = stage(r.key);
-        if (!checkboxEligible(s)) return null;
+        if (!checkboxEligible(s) || sourceUnpaid(r.invoiceId)) return null;
         const disabled = selectedInvoiceId !== null && r.invoiceId !== selectedInvoiceId;
         return (
           <input
@@ -252,9 +258,10 @@ export default function MaterialClaimsPage() {
         if (s === "KLAIM_DITERIMA") {
           return (
             <div className="flex flex-col items-start gap-1">
-              <button onClick={() => setReplacingKey(r.key)} className="rounded-md bg-action-primary px-2.5 py-[6px] font-sans text-[11px] font-semibold text-white">
+              <button onClick={() => setReplacingKey(r.key)} disabled={sourceUnpaid(r.invoiceId)} className="rounded-md bg-action-primary px-2.5 py-[6px] font-sans text-[11px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
                 Buat PV Pengganti
               </button>
+              {sourceUnpaid(r.invoiceId) && <span className="font-sans text-[10.5px] text-warning-fg">{UNPAID_NOTE}</span>}
               <button onClick={() => cancelMaterialClaimReturRequest(r.key)} className="font-sans text-[10.5px] font-semibold text-action-primary underline">
                 Batalkan
               </button>
@@ -290,9 +297,10 @@ export default function MaterialClaimsPage() {
         // action itu sendiri tidak pernah mewajibkan retur fisik selesai dulu.
         return (
           <div className="flex flex-col items-start gap-1">
-            <button onClick={() => setReplacingKey(r.key)} className="rounded-md bg-action-primary px-2.5 py-[6px] font-sans text-[11px] font-semibold text-white">
+            <button onClick={() => setReplacingKey(r.key)} disabled={sourceUnpaid(r.invoiceId)} className="rounded-md bg-action-primary px-2.5 py-[6px] font-sans text-[11px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
               Buat PV Pengganti
             </button>
+            {sourceUnpaid(r.invoiceId) && <span className="font-sans text-[10.5px] text-warning-fg">{UNPAID_NOTE}</span>}
             <div className="flex flex-wrap items-center gap-x-2 font-sans text-[10.5px] text-text-muted">
               {s === "RETUR_DIMINTA" && (
                 <button onClick={() => markMaterialClaimReturDelivered(r.key)} className="font-semibold text-action-primary underline">

@@ -10,6 +10,7 @@ import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
 import { useMrpStore } from "@/lib/mrp/store";
 import {
   claimKeySourceInvoiceId,
+  downpaymentForInvoice,
   formatDate,
   formatDateTime,
   formatDecimal,
@@ -330,13 +331,18 @@ export function PaymentPanel() {
     { key: "nilai", aggregate: aggSum((i) => i.totalBiaya, (n) => <span className="font-semibold">{formatRupiah(n)}</span>), label: "Harga", default: true, align: "right", render: (i) => {
       // Invoice dengan downpayment/kredit deposit yang sudah diterapkan: Harga = nilai PV penuh, yang dibayar hanya sisanya.
       const sisa = outstandingAmountForInvoice(i, vendorDeposits);
-      return sisa < i.totalBiaya && invoiceAwaitingPayment(i) ? (
+      if (!invoiceAwaitingPayment(i)) return formatRupiah(i.totalBiaya);
+      const dp = downpaymentForInvoice(i.id, vendorDeposits);
+      return (
         <span>
           {formatRupiah(i.totalBiaya)}
-          <span className="block font-sans text-[10px] font-semibold text-warning-fg">bayar sisa {formatRupiah(sisa)}</span>
+          {sisa < i.totalBiaya && (
+            <span className="block font-sans text-[10px] font-semibold text-warning-fg">
+              {dp > 0 ? "DP " + formatRupiah(dp) + " · " : ""}bayar sisa {formatRupiah(sisa)}
+            </span>
+          )}
+          {i.status !== "INVOICED" && <span className="block font-sans text-[10px] font-semibold text-danger-fg">Sudah diantar {i.deliveredAt ? formatDate(i.deliveredAt) : ""} · belum lunas</span>}
         </span>
-      ) : (
-        formatRupiah(i.totalBiaya)
       );
     } },
     {
@@ -377,8 +383,8 @@ export function PaymentPanel() {
           <div className="flex flex-col items-start gap-1">
             <StatusPill tone={pvTone(pvStatusMaterial(i))}>{pvStatusMaterial(i)}</StatusPill>
             {i.status !== "INVOICED" && invoiceAwaitingPayment(i) && (
-              <span title="Material sudah diterima vendor lebih awal (dispensasi Sysadmin), tagihan belum dibayar">
-                <StatusPill tone="warning">Terima awal</StatusPill>
+              <span title="Material sudah diantar sebelum lunas; tagihan belum dibayar">
+                <StatusPill tone="warning">Sudah diantar</StatusPill>
               </span>
             )}
             {invoiceAwaitingPayment(i) && poNotApproved(i) && (
@@ -501,9 +507,11 @@ export function PaymentPanel() {
               <button onClick={() => viewPaymentProof(i.id)} className="font-sans text-[11px] font-semibold text-action-primary underline">
                 Lihat / Download
               </button>
-              <button onClick={() => openRowUpload(i.id)} className="font-sans text-[11px] text-text-muted underline">
-                Ganti
-              </button>
+              {!invoiceAwaitingPayment(i) && (
+                <button onClick={() => openRowUpload(i.id)} className="font-sans text-[11px] text-text-muted underline">
+                  Ganti
+                </button>
+              )}
               {i.supportFileName && (
                 <button onClick={() => viewSupportFile(i.id)} className="font-sans text-[11px] font-semibold text-action-primary underline" title={i.supportFileName}>
                   Nota pendukung
@@ -514,7 +522,8 @@ export function PaymentPanel() {
         }
         // "PAID atau setelahnya" -- sebelum PAID belum ada apapun yang dibayar jadi belum relevan
         // untuk upload bukti pembayaran.
-        if (i.status !== "WAITING_INVOICE" && i.status !== "INVOICED") {
+        // Yang belum dibayar (termasuk yang sudah diantar sebelum lunas) melampirkan bukti lewat tombol Bayar, bukan dari kolom ini.
+        if (i.status !== "WAITING_INVOICE" && !invoiceAwaitingPayment(i)) {
           return (
             <button onClick={() => openRowUpload(i.id)} className="font-sans text-[11px] font-semibold text-action-primary underline">
               Upload
@@ -553,6 +562,11 @@ export function PaymentPanel() {
     const creditAlreadyAppliedForRow = i.totalBiaya - outstandingForRow;
     return (
       <div className="flex flex-col gap-3">
+        {i.status !== "INVOICED" && invoiceAwaitingPayment(i) && (
+          <div className="rounded-md border border-[#F0DFC2] bg-warning-bg px-3.5 py-2.5 font-sans text-[11.5px] text-warning-fg">
+            <span className="font-semibold">Material sudah diantar {i.deliveredAt ? formatDate(i.deliveredAt) : ""} sebelum lunas.</span> Yang perlu dibayar {formatRupiah(outstandingForRow)}; unggah bukti lewat tombol Bayar.
+          </div>
+        )}
         {i.sourceClaimId && (
           <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white">
             <div className="bg-[#F2F4F7] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted">Detail Klaim (PV Pengganti)</div>
@@ -663,7 +677,7 @@ export function PaymentPanel() {
               sudah diterapkan, kalau tidak ada dua baris ini akan sama persis. */}
           {creditAlreadyAppliedForRow > 0.5 && (
             <div className="grid grid-cols-5 gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-success-fg">
-              <span>Sudah ditutup kredit retur PV lama</span>
+              <span>{downpaymentForInvoice(i.id, vendorDeposits) > 0 ? "Downpayment / kredit yang sudah dipotong" : "Sudah ditutup kredit retur PV lama"}</span>
               <span />
               <span />
               <span />
@@ -725,6 +739,7 @@ export function PaymentPanel() {
             {readyMrpIds.map((id) => (
               <option key={id} value={id}>
                 {id} · {readyInvoices.filter((i) => i.mrpId === id).length} invoice siap bayar
+                {readyInvoices.some((i) => i.mrpId === id && i.status !== "INVOICED") ? " · " + readyInvoices.filter((i) => i.mrpId === id && i.status !== "INVOICED").length + " sudah diantar" : ""}
               </option>
             ))}
           </select>
@@ -758,6 +773,7 @@ export function PaymentPanel() {
             { label: "Vendor Produksi", options: Array.from(new Set(scopedReadyInvoices.map(vendorProduksiName))), test: (i, v) => vendorProduksiName(i) === v },
             { label: "Entitas", options: Array.from(new Set(scopedReadyInvoices.map((i) => i.entity))), test: (i, v) => i.entity === v },
             { label: "Kode Cabang", options: Array.from(new Set(scopedReadyInvoices.map(cabangFilterLabel))), test: (i, v) => cabangFilterLabel(i) === v },
+            { label: "Pengiriman", options: ["Sudah diantar", "Belum diantar"], test: (i, v) => (v === "Sudah diantar" ? i.status !== "INVOICED" : i.status === "INVOICED") },
             { label: "Transaksi", options: ["Sudah dibuat", "Belum dibuat"], test: (i, v) => (v === "Sudah dibuat" ? !!i.txnCreatedAt : !i.txnCreatedAt) },
           ]}
           emptyText="Tidak ada invoice siap dibayar untuk MRP ini."

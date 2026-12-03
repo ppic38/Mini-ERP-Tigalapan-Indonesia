@@ -93,6 +93,7 @@ import {
   isSyntheticSupplier,
   DEFAULT_WEIGHT_TOLERANCE_PCT,
   setWarnaAliasesForPricing,
+  invoiceAwaitingPayment,
 } from "./derive";
 import { buildHppContext, liveMaterialPoLines, toFrozenLine } from "./poHppEstimate";
 import { ENTITAS_LIST, RESTING_TARGET_MINUTES, VENDOR_PRODUKSI } from "./seed";
@@ -305,6 +306,16 @@ async function insertNotification(n: Omit<Notification, "id"> & { id?: string })
 
 function notif(text: string, audience: NotificationAudience[], vendorId?: string): Omit<Notification, "id"> {
   return { text, time: nowClock(), audience, vendorId, read: false };
+}
+
+/** PV pengganti klaim mencatat nilai roll lama sebagai KREDIT supplier (uang yang dianggap sudah dibayar). Invoice asal yang belum dibayar (diantar sebelum lunas)
+ *  tidak boleh dipakai, supaya tidak muncul saldo deposit dari uang yang belum keluar. */
+async function assertClaimSourcePaid(db: ReturnType<typeof supabaseServer>, invoiceId: string) {
+  const { data, error } = await db.from("raw_material_invoices").select("*").eq("id", invoiceId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (data && invoiceAwaitingPayment({ status: data.status, earlyRelease: !!data.early_release, paidAt: data.paid_at ?? undefined })) {
+    throw new Error("Invoice asal klaim belum dibayar Finance. Bayar dulu, baru buat PV pengganti.");
+  }
 }
 
 /** Sama seperti checkPoApproved di lib/mrp/store.ts lama -- kalau semua PO material & maklon
@@ -1872,7 +1883,15 @@ export async function setInvoicesPaidAction(
 
   for (const inv of invoices ?? []) {
     if (paid && (inv.status === "INVOICED" || isEarlyUnpaid(inv))) {
-      await db.from("raw_material_invoices").update(inv.status === "INVOICED" ? { status: "PAID", paid_at: today() } : { paid_at: today() }).eq("id", inv.id);
+      if (inv.status === "INVOICED") {
+        // Bersyarat: Procurement bisa "Set Delivery sebelum lunas" tepat di sela pembacaan dan penulisan ini. Kalau status sudah pindah, cukup isi tanggal
+        // bayar, jangan mundurkan DELIVERY menjadi PAID (material akan hilang dari Good Receive).
+        const { data: moved, error: payErr } = await db.from("raw_material_invoices").update({ status: "PAID", paid_at: today() }).eq("id", inv.id).eq("status", "INVOICED").select("id");
+        if (payErr) throw new Error(payErr.message);
+        if (!moved?.length) await db.from("raw_material_invoices").update({ paid_at: today() }).eq("id", inv.id).is("paid_at", null);
+      } else {
+        await db.from("raw_material_invoices").update({ paid_at: today() }).eq("id", inv.id);
+      }
       // PIC pembayaran (migration 0082): best-effort, terpisah dari status PAID.
       await stampActor(db, "raw_material_invoices", [inv.id], { paid_by: actor.actorName });
       if (proof) {
@@ -1921,6 +1940,12 @@ export async function setInvoicePaymentProofAction(invoiceIds: string[], dataUrl
   await requireInternalRole(await requireSession(), "finance");
   const db = supabaseServer();
   const uploadedAt = nowIso();
+  // Invoice yang belum dibayar (termasuk yang sudah diantar sebelum lunas) tidak boleh punya bukti bayar lewat jalur ini: bukti masuk bersama tombol Bayar.
+  const { data: targets, error: targetErr } = await db.from("raw_material_invoices").select("*").in("id", invoiceIds);
+  if (targetErr) throw new Error(targetErr.message);
+  if ((targets ?? []).some((t) => invoiceAwaitingPayment({ status: t.status, earlyRelease: !!t.early_release, paidAt: t.paid_at ?? undefined }))) {
+    throw new Error("Invoice ini belum dibayar. Lampirkan bukti lewat tombol Bayar.");
+  }
   for (const invoiceId of invoiceIds) {
     const { error: proofErr } = await db.from("invoice_payment_proofs").upsert({
       invoice_id: invoiceId,
@@ -1975,6 +2000,46 @@ export async function setInvoicesDeliveryAction(invoiceIds: string[], deliveryDa
   for (const inv of invoices ?? []) {
     if (inv.status === "PAID") await db.from("raw_material_invoices").update({ status: "DELIVERY", delivered_at: deliveryDate }).eq("id", inv.id);
   }
+}
+
+/** Set Delivery SEBELUM lunas (owner 2026-12-03): supplier sudah mengantar material (mis. baru dibayar DP) tetapi Finance belum memproses pelunasan, sehingga vendor
+ *  tidak bisa Good Receive. Mekanismenya sama dengan "terima lebih awal" Sysadmin (migration 0089): INVOICED -> DELIVERY dengan `early_release`. Invoice TETAP ada di
+ *  antrean bayar Finance (invoiceAwaitingPayment); saat dibayar hanya tanggal bayar + bukti yang terisi, status tidak mundur, jadi tidak perlu Set Delivery lagi.
+ *  Pengaman: hanya invoice INVOICED, PO Material sudah disetujui penuh, bukan PV pengganti klaim, alasan wajib. Salah klik dibatalkan lewat Sysadmin (Kembalikan Delivery). */
+export async function setInvoiceEarlyDeliveryAction(invoiceId: string, deliveryDate: string, reason: string): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("procurement");
+    const alasan = reason.trim();
+    if (!alasan) throw new Error("Alasan wajib diisi.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) throw new Error("Tanggal delivery tidak valid.");
+    const db = supabaseServer();
+    const { data: inv, error } = await db.from("raw_material_invoices").select("id,status,po_id,mrp_id,supplier,destination_vendor,no_invoice_vendor,total_biaya,source_claim_id").eq("id", invoiceId).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!inv) throw new Error("Invoice tidak ditemukan.");
+    if (inv.status !== "INVOICED") throw new Error("Status invoice sudah berubah (sudah dibayar atau sudah dikirim). Muat ulang halaman.");
+    if (inv.source_claim_id) throw new Error("PV pengganti klaim harus dibayar dulu; kirimnya ditandai dari halaman Klaim Material.");
+    if (!inv.destination_vendor) throw new Error("Invoice ini belum punya vendor tujuan.");
+    const { data: po, error: poErr } = await db.from("material_pos").select("id,approved").eq("id", inv.po_id).maybeSingle();
+    if (poErr) throw new Error(poErr.message);
+    if (!po?.approved) throw new Error("PO Material invoice ini belum disetujui penuh.");
+    const { data: moved, error: updErr } = await db
+      .from("raw_material_invoices")
+      .update({ status: "DELIVERY", delivered_at: deliveryDate, early_release: true })
+      .eq("id", inv.id)
+      .eq("status", "INVOICED")
+      .select("id");
+    if (updErr) throw new Error(updErr.message.includes("early_release") ? "Jalankan migration 0089 (kolom early_release) di Supabase dulu." : updErr.message);
+    if (!moved?.length) throw new Error("Status invoice sudah berubah. Muat ulang halaman.");
+
+    const ref = inv.no_invoice_vendor || inv.id;
+    const { data: debits } = await db.from("vendor_deposits").select("amount").eq("kind", "DEBIT").eq("source_invoice_id", inv.id);
+    const sisa = Math.max(0, Number(inv.total_biaya) - (debits ?? []).reduce((s, r) => s + Number(r.amount), 0));
+    await logInternalAction(actor, `Set Delivery sebelum lunas invoice ${ref} (tanggal ${deliveryDate}): ${alasan}`, "raw_material_invoices", inv.id);
+    await insertNotification(
+      notif(`Material invoice ${ref} (${inv.mrp_id}, ${inv.supplier}) sudah diantar ${deliveryDate} SEBELUM lunas. Sisa yang harus dibayar Rp ${Math.round(sisa).toLocaleString("id-ID")}. Alasan: ${alasan} (${actor.actorName}).`, ["finance"])
+    );
+    await insertNotification(notif(`Material ${inv.mrp_id} (invoice ${ref}) sudah dikirim dan bisa Anda terima di Good Receive.`, ["vendorMaklon"], inv.destination_vendor));
+  });
 }
 
 /** Surat jalan supplier (KNITTO "Bukti Keluar Barang", owner 2026-11-19): Procurement mengunggahnya SETELAH invoice dibayar; isinya (code roll + bruto per roll) dicocokkan ke roll invoice di browser
@@ -3832,6 +3897,7 @@ export async function createClaimReplacementInvoiceAction(
     throw new Error("Klaim ini belum diterima Procurement — klik 'Terima Klaim' dulu.");
   }
 
+  await assertClaimSourcePaid(db, parsed.invoiceId);
   const openId = await findOpenClaimHistoryId(db, parsed.invoiceId, parsed.warna, parsed.lengan, parsed.rollIndex);
   if (!openId) throw new Error("Klaim ini tidak ditemukan di arsip atau sudah selesai -- tidak bisa dibuat PV pengganti.");
   const { data: claimRow, error: claimErr } = await db.from("material_claim_history").select("*").eq("id", openId).single();
@@ -4012,6 +4078,7 @@ export async function createClaimReplacementInvoiceBundleAction(
   }
 
   const db = supabaseServer();
+  await assertClaimSourcePaid(db, invoiceId);
 
   // Per key: gate "sudah diterima Procurement" (sama persis gate versi single) + cari openId arsip
   // + validasi rate/berat > 0 dari client.

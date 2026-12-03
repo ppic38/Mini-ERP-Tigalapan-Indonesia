@@ -1,5 +1,14 @@
 # Migrasi Project — Status & Riwayat
 
+## Procurement: Set Delivery sebelum lunas dari Paying Voucher (2026-12-03, tanpa migration) [antar-sebelum-lunas]
+Owner: supplier sudah mengantar material (sudah DP) tetapi Finance hanya memproses pelunasan hari tertentu, sehingga vendor tidak bisa Good Receive.
+- Riwayat Paying Voucher, panel rincian invoice belum dibayar: tombol **Set Delivery sebelum lunas** (tanggal, alasan wajib, surat jalan opsional). Aksi `setInvoiceEarlyDeliveryAction`: INVOICED -> DELIVERY + `early_release` (mekanisme migration 0089 yang sama dengan "terima lebih awal" Sysadmin). Syarat: PO Material disetujui penuh, ada vendor tujuan, bukan PV pengganti klaim. Tercatat di log aksi internal; notifikasi ke Finance dan vendor.
+- Invoice tetap di antrean bayar Finance dengan keterangan DP, sisa, dan "Sudah diantar"; filter Pengiriman; jumlah "sudah diantar" di pilihan MRP. Sesudah dibayar status tidak mundur, tidak perlu Set Delivery lagi. Batal: Sysadmin Kembalikan Delivery (selama belum diterima vendor) -> INVOICED.
+- Pengaman: PV pengganti klaim ditolak kalau invoice asal belum dibayar (kredit supplier tidak boleh dari uang yang belum keluar); bukti bayar tidak bisa diunggah dari kolom untuk invoice belum dibayar; tombol Bayar tidak lagi bisa menimpa status DELIVERY bila Set Delivery terjadi di sela proses.
+- Selama belum dibayar, material ini belum masuk Raw Material / Posisi Stok (aturan lama: hanya yang sudah dibayar) dan status tahapnya masih "PV Material" / "Not Paid".
+- Paying Voucher: kolom No. MRP di dua tabel Invoice Material tersembunyi bawaan (ada di menu Kolom).
+- Mundur: `git revert` commit [antar-sebelum-lunas]; invoice yang terlanjur diantar tetap ditangani aturan "terima lebih awal" yang sudah ada.
+
 ## Target dari bruto hanya untuk MRP W46 ke atas (2026-12-03, tanpa migration) [target-bruto]
 Owner: fitur target by bruto diterapkan mulai W46, dibaca dari nomor di nama MRP; PPIC wajib mencantumkan nomor minggu (dikoordinasikan owner).
 - `brutoTargetActiveForMrp` (`lib/mrp/rollTarget.ts`, `BRUTO_TARGET_FROM_WEEK = 46`): terbaca `W46`, `W_46`, `W-46`, `W 46` (W di awal nama atau setelah pemisah). Nama tanpa W + angka, `MRPW46`, atau `46_...` = TIDAK memakai bruto (tetap target PPIC). Berlaku di List roll Resting, Cutting, Yield Alert, dan hitungan target di server (`loadBatchTargetSizes`).
