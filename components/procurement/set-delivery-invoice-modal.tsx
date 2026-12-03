@@ -75,8 +75,8 @@ export function SetDeliveryInvoiceModal({ invoice, onClose }: { invoice: RawMate
             <div className="mt-5 rounded-md border border-[#E4E9EE] bg-[#FAFBFC] px-3.5 py-3">
               <div className="font-sans text-[11px] font-medium uppercase tracking-wider text-text-muted">Surat jalan (opsional)</div>
               <p className="mt-1 text-text-muted">
-                Unggah PDF &quot;Bukti Keluar Barang&quot; {invoice.supplier} kalau sudah ada: ERP memasang code roll-nya ke roll invoice ini sehingga vendor tidak perlu mengetik. Belum ada? Lewati saja, bisa diunggah
-                nanti dari kolom Surat Jalan.
+                Unggah PDF &quot;Bukti Keluar Barang&quot; {invoice.supplier} kalau sudah ada: ERP memasang code roll-nya ke roll invoice ini sehingga vendor tidak perlu mengetik. Belum ada? Langsung Set Delivery saja: vendor
+                WAJIB mengisi code roll sendiri di Good Receive. Surat jalan tetap bisa diunggah nanti dari kolom Surat Jalan.
               </p>
               <div className="mt-2.5 flex items-center gap-2">
                 <input ref={inputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => void sj.pick(e.target.files?.[0])} />

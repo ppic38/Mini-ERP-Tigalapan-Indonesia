@@ -337,8 +337,10 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
   // Mulai MRP W45 saja (owner 2026-11-19); W44 ke bawah tetap alur lama (vendor mengisi/mengubah code roll).
   const sjFlow = !!selectedInvoice && suratJalanActiveForMrp(selectedInvoice.mrpId);
   const viaSj = !!selectedInvoice && invoiceUsesSuratJalan(selectedInvoice.supplier, selectedInvoice.mrpId);
-  // Roll di SELURUH invoice (semua warna) yang belum punya code roll: dasar tombol scan surat jalan per invoice.
-  const sjRollsNoCode = selectedInvoice && viaSj ? invoiceForSuratJalan(selectedInvoice).colorEntries.reduce((s, c) => s + (c.codeRolls ?? []).filter((x) => !x).length, 0) : 0;
+  // Roll di SELURUH invoice (semua warna) yang belum diterima dan belum punya code roll (tidak ada dari invoice supplier / surat jalan): vendor WAJIB mengisinya (catatan di baris invoice dan di rincian).
+  const uncodedRollCount = (inv: Parameters<typeof invoiceForSuratJalan>[0]) =>
+    invoiceForSuratJalan(inv).colorEntries.reduce((s, c) => s + (c.codeRolls ?? []).filter((x, idx) => !x && !inv.rollArrivals?.[c.warna + "|" + c.lengan]?.[idx]).length, 0);
+  const selectedNoCode = selectedInvoice ? uncodedRollCount(selectedInvoice) : 0;
   const rollsWithCodeConflict = pendingRolls.filter((r) => codeConflictFor(r.lengan, r.idx, draftOf(r.lengan, r.idx).codeRoll));
   function receiveAllRolls() {
     if (!selectedInvoice || pendingRolls.length === 0 || rollsMissingCode.length > 0 || rollsWithCodeConflict.length > 0) return;
@@ -497,14 +499,17 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
               {selectedInvoice.supplier} · No. invoice supplier: {selectedInvoice.noInvoiceVendor || "—"}
             </div>
             {/* Scan surat jalan per INVOICE (owner 2026-11-23): surat jalan cetak KNITTO satu lembar per invoice dan mencakup semua warna, jadi tombolnya di level invoice, bukan per warna. */}
-            {viaSj && sjRollsNoCode > 0 && !sysadminMode && (
+            {selectedNoCode > 0 && !sysadminMode && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#F0DDB0] bg-[#FFF9EC] px-3 py-2 max-md:flex-col max-md:items-stretch">
-                <span className="font-sans text-[11.5px] text-warning-fg">
-                  {sjRollsNoCode} roll di invoice {selectedInvoice.noInvoiceVendor || selectedInvoice.id} belum punya code roll. Punya surat jalan dari supplier? Foto daftar code roll-nya atau unggah PDF-nya sekali untuk semua warna. Kalau belum siap atau tidak terbaca, code roll bisa diisi manual di tiap roll.
+                <span className="min-w-0 flex-1 font-sans text-[11.5px] text-warning-fg">
+                  <b>Wajib isi code roll.</b> {selectedNoCode} roll di invoice {selectedInvoice.noInvoiceVendor || selectedInvoice.id} belum punya code roll. Isi di tiap roll (lihat label pada roll fisik) sebelum diterima.
+                  {viaSj ? " Format: 1 huruf + 8-12 angka, mis. R2611101758. Kalau punya surat jalan dari supplier, boleh difoto atau diunggah sekali untuk semua warna." : ""}
                 </span>
-                <Button onClick={() => setScanOpen(true)} variant="primary" size="sm" className="max-md:min-h-11 max-md:rounded-full max-md:text-[13px]">
-                  Scan / unggah surat jalan
-                </Button>
+                {viaSj && (
+                  <Button onClick={() => setScanOpen(true)} variant="primary" size="sm" className="max-md:min-h-11 max-md:rounded-full max-md:text-[13px]">
+                    Scan / unggah surat jalan
+                  </Button>
+                )}
               </div>
             )}
             {colorGroups.length === 0 ? null : (
@@ -665,7 +670,10 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                 <span className="font-mono font-medium max-md:hidden">{i.poId}</span>
                 {/* Revisi 2026-09-20 (owner): nomor invoice supplier yang diinput Procurement di Paying Voucher
                     disematkan di daftar PO material ini. */}
-                <span data-label="No. invoice" className="break-all font-mono text-[11px] max-md:col-span-full">{i.noInvoiceVendor || "—"}</span>
+                <span data-label="No. invoice" className="break-all font-mono text-[11px] max-md:col-span-full">
+                  {i.noInvoiceVendor || "—"}
+                  {uncodedRollCount(i) > 0 && <span className="block break-normal font-sans text-[10px] font-semibold text-warning-fg">Wajib isi code roll ({uncodedRollCount(i)} roll)</span>}
+                </span>
                 <span data-label="Supplier">{i.supplier}</span>
                 {/* Item revisi 2026-09-06: sebelumnya 2 pill (status invoice + status kedatangan
                     roll) tampil berdampingan di baris yang sama — dobel & membingungkan menurut
