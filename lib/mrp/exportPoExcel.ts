@@ -2,7 +2,7 @@ import type { Workbook, Worksheet } from "exceljs";
 import { formatDate, localDateString, materialKgPerRollForGroup, mrpDetailFor, type AduanMaterialKind } from "./derive";
 import { ROLL_KG_ESTIMATE, VENDOR_PRODUKSI } from "./seed";
 import type { MrpDetail } from "./store";
-import type { AduanPolaRow, MaklonPO, MaterialPO } from "./types";
+import type { AduanPolaRow, MaklonPO, MaterialPO, ProductionBatch, RawMaterialInvoice } from "./types";
 import { poApprovalSignBoxes, type PoApprovalSignBox } from "./poApproval";
 import type { PoExportVariant } from "./exportPoPdf";
 import { poEntitasFinalized } from "./poApproval";
@@ -635,11 +635,14 @@ export function compareWarna(a: string, b: string): number {
 
 export function rasioSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[], parts: MaklonPO[] = [po]) {
   const multi = parts.length > 1;
+  const L = (n: number) => ws.getColumn(n).letter;
+  const headCols = RASIO_HEAD;
+  const widthCols = RASIO_WIDTHS;
   // Header (baris 4) dibekukan: topLeftCell/activeCell eksplisit supaya Excel menggambar baris header dengan benar saat digulir.
   ws.views = [{ showGridLines: false, state: "frozen", xSplit: 0, ySplit: 4, topLeftCell: "A5", activeCell: "A5" }];
   ws.pageSetup = { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
-  RASIO_WIDTHS.forEach((w, i) => (ws.getColumn(i + 1).width = w));
-  if (multi) ws.getColumn(RASIO_HEAD.length + 1).width = 26;
+  widthCols.forEach((w, i) => (ws.getColumn(i + 1).width = w));
+  if (multi) ws.getColumn(headCols.length + 1).width = 26;
   const vendorName = VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi;
   const detail = mrpDetailFor(po.mrpId, mrpDetails);
 
@@ -659,7 +662,7 @@ export function rasioSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[],
     note.font = { name: FONT, size: 10, italic: true, color: { argb: INK } };
   }
   const hr = 4;
-  (multi ? [...RASIO_HEAD, "PO"] : RASIO_HEAD).forEach((h, i) => {
+  (multi ? [...headCols, "PO"] : headCols).forEach((h, i) => {
     const c = ws.getCell(hr, i + 1);
     c.value = h;
     c.font = { name: FONT, size: 10, bold: true, color: { argb: INK } };
@@ -733,7 +736,7 @@ export function rasioSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[],
         put(r, 9, withSize.length > 0 ? withSize.map((a) => a.kode).join(", ") : "-", { align: "center", fill });
         put(r, 10, vendorName, { fill });
         put(r, 11, ribPerItem, { align: "right", fmt: "0.00", fill });
-        if (multi) put(r, RASIO_HEAD.length + 1, poPartLabel(parts, partIdx), { align: "center", bold: partIdx > 0, fill: partIdx > 0 ? SUSULAN_FILL : undefined });
+        if (multi) put(r, headCols.length + 1, poPartLabel(parts, partIdx), { align: "center", bold: partIdx > 0, fill: partIdx > 0 ? SUSULAN_FILL : undefined });
         sumRoll += rollPerItem;
         sumRib += ribPerItem;
         r++;
@@ -742,8 +745,8 @@ export function rasioSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[],
       const gEnd = r - 1;
       // Total, Total Roll, dan Rib Total berupa RUMUS (jumlah baris di atasnya), bukan angka mati -- ikut berubah kalau diedit.
       put(gStart, 6, { formula: `SUM(E${gStart}:E${gEnd})`, result: rows.reduce((t, x) => t + x.qty, 0) }, { align: "center", fmt: "#,##0", bold: true });
-      put(gStart, 8, { formula: `SUM(G${gStart}:G${gEnd})`, result: sumRoll }, { align: "center", fmt: "0.00", bold: true });
-      put(gStart, 12, { formula: `SUM(K${gStart}:K${gEnd})`, result: sumRib }, { align: "center", fmt: "0.00", bold: true });
+      put(gStart, 8, { formula: `SUM(${L(7)}${gStart}:${L(7)}${gEnd})`, result: sumRoll }, { align: "center", fmt: "0.00", bold: true });
+      put(gStart, 12, { formula: `SUM(${L(11)}${gStart}:${L(11)}${gEnd})`, result: sumRib }, { align: "center", fmt: "0.00", bold: true });
       for (const col of [6, 8, 12]) merge(gStart, gEnd, col);
       const kc = g.lengan === "PENDEK" ? [13, 14] : [15, 16];
       // Kerah/manset grup dibagi menurut porsi vendor ini (sama seperti rib per item).
@@ -760,8 +763,8 @@ export function rasioSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[],
       mansetTotal += mansetShare;
     }
     const warnaEnd = r - 1;
-    put(warnaStart, 17, { formula: `SUM(M${warnaStart}:M${warnaEnd},O${warnaStart}:O${warnaEnd})`, result: kerahTotal }, { align: "center", fmt: "0.00" });
-    put(warnaStart, 18, { formula: `SUM(N${warnaStart}:N${warnaEnd},P${warnaStart}:P${warnaEnd})`, result: mansetTotal }, { align: "center", fmt: "0.00" });
+    put(warnaStart, 17, { formula: `SUM(${L(13)}${warnaStart}:${L(13)}${warnaEnd},${L(15)}${warnaStart}:${L(15)}${warnaEnd})`, result: kerahTotal }, { align: "center", fmt: "0.00" });
+    put(warnaStart, 18, { formula: `SUM(${L(14)}${warnaStart}:${L(14)}${warnaEnd},${L(16)}${warnaStart}:${L(16)}${warnaEnd})`, result: mansetTotal }, { align: "center", fmt: "0.00" });
     for (const col of [17, 18]) {
       for (let rr = warnaStart; rr <= warnaEnd; rr++) if (rr !== warnaStart) put(rr, col, "", {});
       merge(warnaStart, warnaEnd, col);
@@ -848,7 +851,7 @@ function aduanSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[], parts:
     put(r, 2, a.warna);
     put(r, 3, a.lengan === "PENDEK" ? "Pendek" : "Panjang", { align: "center" });
     put(r, 4, a.kode, { align: "center" });
-    put(r, 5, a.qtyRoll, { align: "right", fmt: "#,##0.##" });
+    put(r, 5, a.qtyRoll, { align: "right", fmt: "General" });
     if (multi) {
       const pi = poPartIndexOfGroup(detail, parts, a.lenganGroupId);
       const c = put(r, 6, poPartLabel(parts, pi), { align: "center", bold: pi > 0 });
@@ -859,12 +862,12 @@ function aduanSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[], parts:
       const q = a.sizes.filter((x) => x.size === sz).reduce((s, x) => s + x.qty, 0);
       put(r, fixed + 1 + i, q || "", { align: "right", fmt: "#,##0" });
       // Rasio per roll = qty size / jumlah roll Aduan Pola itu (pola yang sama dipotong tiap roll).
-      put(r, perRollStart + i, q && a.qtyRoll > 0 ? q / a.qtyRoll : "", { align: "right", fmt: "0.##" });
+      put(r, perRollStart + i, q && a.qtyRoll > 0 ? q / a.qtyRoll : "", { align: "right", fmt: "#,##0" });
     });
     const first = ws.getCell(r, fixed + 1).address.replace(/\d+/, "");
     const lastSz = ws.getCell(r, fixed + nSize).address.replace(/\d+/, "");
     put(r, totalCol, nSize > 0 ? { formula: `SUM(${first}${r}:${lastSz}${r})`, result: total } : total, { align: "right", fmt: "#,##0", bold: true });
-    put(r, lastCol, a.qtyRoll > 0 ? total / a.qtyRoll : "", { align: "right", fmt: "0.##", bold: true });
+    put(r, lastCol, a.qtyRoll > 0 ? total / a.qtyRoll : "", { align: "right", fmt: "#,##0", bold: true });
     r++;
   });
   if (ordered.length === 0) {
@@ -883,14 +886,162 @@ function aduanSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[], parts:
   const sumCol = (c: number, fmt: string, result: number) =>
     put(r, c, { formula: `SUM(${colLetter(c)}6:${colLetter(c)}${r - 1})`, result }, { align: "right", fmt, bold: true });
   const sizeTotal = (sz: string) => ordered.reduce((s, a) => s + a.sizes.filter((x) => x.size === sz).reduce((q, x) => q + x.qty, 0), 0);
-  sumCol(5, "#,##0.##", ordered.reduce((s, a) => s + a.qtyRoll, 0));
+  sumCol(5, "General", ordered.reduce((s, a) => s + a.qtyRoll, 0));
   sizes.forEach((sz, i) => sumCol(fixed + 1 + i, "#,##0", sizeTotal(sz)));
   sumCol(totalCol, "#,##0", sizes.reduce((s, sz) => s + sizeTotal(sz), 0));
   for (let c = perRollStart; c <= lastCol; c++) put(r, c, "", {});
 }
 
-/** Form Rasio PO Produksi: 1 PO = 2 sheet (rasio + detail Aduan Pola per roll, landscape), banyak PO = banyak sheet dalam 1 file. No-op kalau `pos` kosong. */
-export async function exportMaklonPoRasioExcel(pos: MaklonPO[], mrpDetails: MrpDetail[], fileName: string, allPos: MaklonPO[] = pos) {
+/** Data roll untuk sheet "Roll" di Form Rasio: invoice material (bruto, penerimaan) dan batch produksi (resting, cutting). */
+export type RasioRollData = { invoices: RawMaterialInvoice[]; batches: ProductionBatch[] };
+
+export type RasioRollRow = {
+  warna: string;
+  lengan: string;
+  invoiceNo: string;
+  supplier: string;
+  codeRoll: string;
+  brutoKg: number;
+  nettoKg: number | null;
+  diterima: boolean;
+  tglTerima: string | null;
+  statusProduksi: string;
+  /** Kode aduan pola: hanya terisi kalau roll sudah di-Resting (kode aduan dipilih vendor saat Resting, roll boleh dipilih bebas dari warna itu). */
+  kodeAduan: string;
+  hasilCutting: number | null;
+  catatan: string;
+};
+
+/** Satu baris per roll kain di invoice material vendor+MRP PO ini: bruto, sudah/belum diterima, status produksi, dan (kalau sudah Resting) kode aduannya.
+ *  Target potong di Form Rasio tetap target PPIC; target dari bruto roll hanya dihitung di menu Cutting ERP (keputusan owner 2026-11-29). */
+export function buildRasioRollRows(po: MaklonPO, mrpDetails: MrpDetail[], data: RasioRollData): RasioRollRow[] {
+  const detail = mrpDetailFor(po.mrpId, mrpDetails);
+  const aduanRows = detail?.aduanRows ?? [];
+  const out: RasioRollRow[] = [];
+  for (const inv of data.invoices) {
+    if (inv.mrpId !== po.mrpId || inv.destinationVendor !== po.vendorProduksi) continue;
+    for (const c of inv.colorEntries) {
+      const key = c.warna + "|" + c.lengan;
+      c.rolls.forEach((gross, idx) => {
+        const arrival = inv.rollArrivals?.[key]?.[idx] ?? null;
+        const receipt = inv.rollReceipts?.[key]?.[idx] ?? null;
+        const codeRoll = arrival?.codeRoll || receipt?.codeRoll || c.codeRolls?.[idx] || "";
+        const batch = codeRoll
+          ? data.batches.find((b) => b.mrpId === po.mrpId && b.vendorProduksi === po.vendorProduksi && b.warna === c.warna && b.lengan === c.lengan && b.codeRoll === codeRoll)
+          : undefined;
+        const tglRaw = arrival?.arrivedAt ?? receipt?.receivedAt ?? null;
+        const tglDate = tglRaw ? new Date(tglRaw) : null;
+        out.push({
+          warna: c.warna,
+          lengan: c.lengan,
+          invoiceNo: inv.noInvoiceVendor || inv.id,
+          supplier: inv.supplier,
+          codeRoll,
+          brutoKg: gross,
+          nettoKg: receipt?.netKg ?? null,
+          diterima: !!(arrival || receipt),
+          tglTerima: tglDate && !Number.isNaN(tglDate.getTime()) ? formatDate(localDateString(tglDate)) : null,
+          statusProduksi: batch ? (batch.closedAt ? "Roll ditutup" : batch.cuttingAt ? "Sudah cutting" : "Resting") : "Belum resting",
+          kodeAduan: batch ? (aduanRows.find((a) => a.id === batch.aduanRowId)?.kode ?? batch.kode ?? "") : "",
+          hasilCutting: batch?.cuttingAt && batch.sizeQty ? Object.values(batch.sizeQty).reduce((a, q) => a + q, 0) : null,
+          catatan: batch ? "Sudah dipasang ke aduan saat Resting" : "",
+        });
+      });
+    }
+  }
+  return out.sort(
+    (a, b) =>
+      compareWarna(a.warna, b.warna) ||
+      (a.lengan === b.lengan ? 0 : a.lengan === "PENDEK" ? -1 : 1) ||
+      a.invoiceNo.localeCompare(b.invoiceNo, "id", { numeric: true }) ||
+      a.codeRoll.localeCompare(b.codeRoll, "id", { numeric: true })
+  );
+}
+
+/** Sheet "Roll": daftar roll di invoice material dengan bruto, status terima, status produksi, dan kode aduan (kalau sudah Resting). Tanpa target. */
+function rollSheet(ws: Worksheet, po: MaklonPO, rows: RasioRollRow[], parts: MaklonPO[]) {
+  const vendorName = VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi;
+  const HEAD = ["NO", "WARNA", "LENGAN", "INVOICE SUPPLIER", "CODE ROLL", "BRUTO (KG)", "NETTO (KG)", "STATUS TERIMA", "TGL TERIMA", "STATUS PRODUKSI", "KODE ADUAN", "HASIL CUTTING (PCS)", "CATATAN"];
+  [5, 22, 10, 18, 16, 11, 11, 16, 13, 16, 14, 14, 40].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+  ws.views = [{ showGridLines: false, state: "frozen", xSplit: 0, ySplit: 5, topLeftCell: "A6", activeCell: "A6" }];
+  ws.pageSetup = { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+
+  ws.mergeCells(1, 1, 1, 8);
+  const t = ws.getCell(1, 1);
+  t.value = "DETAIL ROLL (BRUTO DAN PENERIMAAN)  |  " + parts.map((p) => p.id).join(" + ") + "  |  " + po.mrpId;
+  t.font = { name: FONT, size: 13, bold: true, color: { argb: INK } };
+  ws.mergeCells(2, 1, 2, 12);
+  const sub = ws.getCell(2, 1);
+  sub.value = "Vendor: " + vendorName + "   |   Tanggal cetak: " + formatDate(localDateString(new Date()));
+  sub.font = { name: FONT, size: 10, color: { argb: GRAY } };
+  const diterima = rows.filter((r) => r.diterima).length;
+  const resting = rows.filter((r) => r.statusProduksi !== "Belum resting").length;
+  ws.mergeCells(3, 1, 3, 12);
+  const sum = ws.getCell(3, 1);
+  sum.value = `Roll di invoice: ${rows.length}   |   Sudah diterima vendor: ${diterima}   |   Belum diterima: ${rows.length - diterima}   |   Sudah resting: ${resting}`;
+  sum.font = { name: FONT, size: 10, bold: true, color: { argb: INK } };
+  ws.mergeCells(4, 1, 4, 13);
+  const note = ws.getCell(4, 1);
+  note.value = "Kode aduan dipilih saat Resting; roll boleh dipilih bebas dari warna yang sama. Target potong mengikuti rencana PPIC (sheet Rasio); target dari bruto roll yang dipilih ditampilkan di menu Cutting ERP.";
+  note.font = { name: FONT, size: 9.5, italic: true, color: { argb: GRAY } };
+
+  HEAD.forEach((h, i) => {
+    const c = ws.getCell(5, i + 1);
+    c.value = h;
+    c.font = { name: FONT, size: 10, bold: true, color: { argb: INK } };
+    c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: ORANGE } };
+    c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+    c.border = BORDER;
+  });
+  ws.getRow(5).height = 30;
+
+  if (rows.length === 0) {
+    const c = ws.getCell(6, 1);
+    c.value = "Belum ada roll di invoice material untuk vendor ini.";
+    c.font = { name: FONT, size: 10, italic: true, color: { argb: GRAY } };
+    return;
+  }
+  const put = (r: number, col: number, v: string | number | { formula: string; result?: number } | null, o: { align?: "left" | "right" | "center"; fmt?: string; bold?: boolean; fill?: string } = {}) => {
+    const c = ws.getCell(r, col);
+    c.value = v === null ? "" : v;
+    c.font = { name: FONT, size: 10, bold: o.bold ?? false, color: { argb: INK } };
+    c.alignment = { vertical: "middle", horizontal: o.align ?? "left", wrapText: col === 13 };
+    c.border = BORDER;
+    if (o.fmt) c.numFmt = o.fmt;
+    if (o.fill) c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: o.fill } };
+  };
+  const GREEN = "FFE2F0D9";
+  const RED = "FFFCE4D6";
+  rows.forEach((x, i) => {
+    const r = 6 + i;
+    put(r, 1, i + 1, { align: "center" });
+    put(r, 2, x.warna);
+    put(r, 3, x.lengan === "PENDEK" ? "Pendek" : "Panjang", { align: "center" });
+    put(r, 4, x.invoiceNo);
+    put(r, 5, x.codeRoll || "—", { align: "center" });
+    put(r, 6, x.brutoKg, { align: "right", fmt: "0.00" });
+    put(r, 7, x.nettoKg, { align: "right", fmt: "0.00" });
+    put(r, 8, x.diterima ? "Sudah diterima" : "Belum diterima", { align: "center", bold: true, fill: x.diterima ? GREEN : RED });
+    put(r, 9, x.tglTerima, { align: "center" });
+    put(r, 10, x.statusProduksi, { align: "center" });
+    put(r, 11, x.kodeAduan || "—", { align: "center" });
+    put(r, 12, x.hasilCutting, { align: "right", fmt: "#,##0" });
+    put(r, 13, x.catatan);
+  });
+  const last = 5 + rows.length;
+  const tr = last + 1;
+  put(tr, 1, "", {});
+  put(tr, 2, "TOTAL (mengikuti filter)", { bold: true });
+  for (let c = 3; c <= 13; c++) put(tr, c, "", {});
+  const st = (col: string, c: number, fmt: string, result: number) => put(tr, c, { formula: `SUBTOTAL(109,${col}6:${col}${last})`, result }, { align: "right", fmt, bold: true });
+  st("F", 6, "0.00", rows.reduce((a, x) => a + x.brutoKg, 0));
+  st("L", 12, "#,##0", rows.reduce((a, x) => a + (x.hasilCutting ?? 0), 0));
+  ws.autoFilter = { from: { row: 5, column: 1 }, to: { row: last, column: 13 } };
+}
+
+/** Form Rasio PO Produksi: 1 PO = 2 sheet (rasio + detail Aduan Pola per roll, landscape), banyak PO = banyak sheet dalam 1 file. Dengan `rollData`, ditambah sheet "Roll"
+ *  (bruto, sudah/belum diterima, status produksi, kode aduan setelah Resting). Target potong di sheet Rasio/Aduan tetap rencana PPIC; target dari bruto hanya di menu Cutting ERP. No-op kalau `pos` kosong. */
+export async function exportMaklonPoRasioExcel(pos: MaklonPO[], mrpDetails: MrpDetail[], fileName: string, allPos: MaklonPO[] = pos, rollData?: RasioRollData) {
   if (pos.length === 0) return;
   const { wb } = await newWorkbook();
   // PO awal + PO susulan vendor yang sama di MRP yang sama digabung jadi satu sheet (baris susulan ditandai).
@@ -903,6 +1054,7 @@ export async function exportMaklonPoRasioExcel(pos: MaklonPO[], mrpDetails: MrpD
     const tag = po.id.replace(/^PO-(MKL-)?/, "");
     rasioSheet(wb.addWorksheet(sheetName(wb, "Rasio " + tag)), po, mrpDetails, parts);
     aduanSheet(wb.addWorksheet(sheetName(wb, "Aduan " + tag)), po, mrpDetails, parts);
+    if (rollData && !po.isFob) rollSheet(wb.addWorksheet(sheetName(wb, "Roll " + tag)), po, buildRasioRollRows(po, mrpDetails, rollData), parts);
   }
   await download(wb, fileName);
 }

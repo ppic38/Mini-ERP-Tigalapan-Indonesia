@@ -51,6 +51,7 @@ import { rollCap, rebalanceInvoiced } from "./rollJatah";
 import { getFlowSnapshot, getFlowSnapshotWithMeta } from "./repo/snapshot";
 import { scopeStateToVendor, stripVendorActorNames } from "./vendorScope";
 import { loadWeightTolerancePct, WEIGHT_TOLERANCE_KEY } from "./weightToleranceServer";
+import { brutoTargetActiveForMrp, brutoTargetTotal, distributeByWeights, kategoriUsesBrutoTarget } from "./rollTarget";
 import { assertRollCodesUnique } from "./rollCodeServer";
 import { invoiceUsesSuratJalan, suratJalanActiveForMrp } from "../invoice-import/surat-jalan";
 import { normalizeProposal, validateProposal } from "./proposal";
@@ -2844,18 +2845,35 @@ type SizeShift = { from: string; to: string; qty: number };
 /** Validasi alih size sisa kain (owner 2026-10-04): hanya ke size LEBIH KECIL, qty bulat positif, pcs hasil
  *  alih harus benar-benar ada di hasil cutting size tujuan, dan total yang dialihkan dari satu size
  *  tidak boleh melebihi KEKURANGAN hasil cutting size itu terhadap targetnya (kain sisa, bukan tambahan). */
-/** Target hasil cutting per size untuk 1 roll (sama dengan targetSizesForBatch di derive.ts, versi server). */
+/** Target hasil cutting per size untuk 1 roll (sama dengan targetSizesForBatch di derive.ts, versi server): target awal dari Aduan Pola,
+ *  lalu -- untuk kategori yang memakai bruto (COMBED 24S, lihat lib/mrp/rollTarget.ts) -- disesuaikan bruto roll dari invoice material. */
 async function loadBatchTargetSizes(db: ReturnType<typeof supabaseServer>, batchId: string): Promise<Record<string, number>> {
-  const { data: batch } = await db.from("production_batches").select("aduan_row_id,qty_roll").eq("id", batchId).maybeSingle();
+  const { data: batch } = await db.from("production_batches").select("mrp_id,aduan_row_id,qty_roll,code_roll,vendor_produksi,warna,lengan").eq("id", batchId).maybeSingle();
   if (!batch) return {};
   const [{ data: row }, { data: rowSizes }] = await Promise.all([
-    db.from("aduan_pola_rows").select("qty_roll").eq("id", batch.aduan_row_id).maybeSingle(),
+    db.from("aduan_pola_rows").select("qty_roll,lengan_group_id").eq("id", batch.aduan_row_id).maybeSingle(),
     db.from("aduan_pola_sizes").select("size,qty").eq("aduan_row_id", batch.aduan_row_id),
   ]);
   const ratio = row && Number(row.qty_roll) > 0 ? Number(batch.qty_roll) / Number(row.qty_roll) : 0;
   const target: Record<string, number> = {};
   for (const s of rowSizes ?? []) target[s.size] = Math.round(Number(s.qty) * ratio);
-  return target;
+
+  // Penyesuaian bruto: hanya MRP W46 ke atas, 1 roll ber-code roll, grup kategori yang diterapkan, dan bruto ketemu di invoice material.
+  if (!brutoTargetActiveForMrp(batch.mrp_id) || !row || !batch.code_roll || Number(batch.qty_roll) !== 1 || Number(row.qty_roll) <= 0) return target;
+  const { data: grp } = await db.from("lengan_groups").select("kategori").eq("id", row.lengan_group_id).maybeSingle();
+  if (!kategoriUsesBrutoTarget(grp?.kategori)) return target;
+  const { data: rolls } = await db.from("raw_material_invoice_rolls").select("gross_kg,invoice_color_id").eq("code_roll", batch.code_roll);
+  if (!rolls || rolls.length === 0) return target;
+  const { data: colors } = await db.from("raw_material_invoice_colors").select("id,invoice_id,warna,lengan").in("id", rolls.map((r) => r.invoice_color_id));
+  const matchedColors = (colors ?? []).filter((c) => c.warna === batch.warna && c.lengan === batch.lengan);
+  if (matchedColors.length === 0) return target;
+  const { data: invs } = await db.from("raw_material_invoices").select("id,destination_vendor").in("id", matchedColors.map((c) => c.invoice_id));
+  const ownInvoiceIds = new Set((invs ?? []).filter((i) => i.destination_vendor === batch.vendor_produksi).map((i) => i.id));
+  const colorIds = new Set(matchedColors.filter((c) => ownInvoiceIds.has(c.invoice_id)).map((c) => c.id));
+  const gross = Number(rolls.find((r) => colorIds.has(r.invoice_color_id))?.gross_kg ?? 0);
+  const total = brutoTargetTotal(batch.lengan, gross);
+  if (total === null) return target;
+  return distributeByWeights((rowSizes ?? []).map((s) => ({ size: s.size, w: Number(s.qty) })), total);
 }
 
 /** Setting vendor: apakah hasil cutting yang kurang dari target wajib disetujui akun utama. Kolom belum ada (migration
@@ -4736,6 +4754,26 @@ async function startProductionBatchesImpl(input: {
     const { data: used } = await db.from("production_batches").select("code_roll").in("code_roll", rollCodes);
     if (used && used.length > 0) {
       throw new Error(`Roll ${used.map((u) => u.code_roll).join(", ")} sudah di-resting (kemungkinan oleh anggota tim lain barusan). Data terbaru sudah dimuat -- pilih roll lain.`);
+    }
+  }
+  // Jatah roll per baris aduan (2026-11-29, owner: "saling mengunci supaya tidak ada miss data"): roll belum terikat ke kode aduan mana pun sampai di-Resting,
+  // lalu terkunci ke kode itu. Jumlah roll yang sudah di-Resting ke satu baris aduan + yang baru masuk tidak boleh melebihi jumlah roll baris itu di Aduan Pola.
+  // Dicek SEBELUM ada batch yang dibuat. Sebelumnya batas ini hanya dijaga di layar.
+  const quotaRowIds = Array.from(new Set(input.lines.map((l) => l.aduanRowId)));
+  if (quotaRowIds.length > 0) {
+    const [{ data: quotaRows }, { data: quotaUsed }] = await Promise.all([
+      db.from("aduan_pola_rows").select("id,kode,warna,qty_roll").in("id", quotaRowIds),
+      db.from("production_batches").select("aduan_row_id,qty_roll").in("aduan_row_id", quotaRowIds),
+    ]);
+    for (const q of quotaRows ?? []) {
+      const quota = Math.ceil(Number(q.qty_roll) || 0);
+      const used = (quotaUsed ?? []).filter((b) => b.aduan_row_id === q.id).reduce((s, b) => s + (Number(b.qty_roll) || 0), 0);
+      const adding = input.lines.filter((l) => l.aduanRowId === q.id).length;
+      if (used + adding > quota) {
+        throw new Error(
+          `Jatah roll aduan ${q.kode} (${q.warna}) hanya ${quota} roll: sudah di-resting ${used}, tidak bisa menambah ${adding} roll lagi. Muat ulang halaman, lalu pilih kode aduan lain atau kurangi jumlah roll.`
+        );
+      }
     }
   }
   const rollbackCreated = async () => {

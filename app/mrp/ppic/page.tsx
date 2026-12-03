@@ -171,7 +171,8 @@ export default function MrpListPage() {
     if (pos.length === 0) return;
     setRasioBusy(true);
     try {
-      await exportMaklonPoRasioExcel(pos, mrpDetails, `Form-Rasio-${rasioMrpId}.xlsx`, maklonPOs);
+      const { invoices, productionBatches: batches } = useMrpStore.getState();
+      await exportMaklonPoRasioExcel(pos, mrpDetails, `Form-Rasio-${rasioMrpId}.xlsx`, maklonPOs, { invoices, batches });
       setRasioMrpId(null);
     } catch (err) {
       void alertDialog({ title: "Gagal membuat file", message: err instanceof Error ? err.message : String(err), tone: "danger" });
