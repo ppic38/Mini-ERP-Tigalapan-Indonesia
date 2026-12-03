@@ -29,7 +29,7 @@ import type {
 } from "./types";
 import type { ParsedMrpImport } from "./parseImport";
 import type { EkspedisiRateRow, EntitasRow, HargaFobRow, HargaKainPksRow, HargaKainRow, HargaKerahMansetRow, HargaMaklonRow, HargaRibRow, ItemSellingPriceRow, KerahMansetSettingRow, MaterialSupplierRow, SupplierRow, VendorProduksiMasterRow, WarnaAliasRow } from "./masterData";
-import { DEFAULT_WEIGHT_TOLERANCE_PCT, invoiceAwaitingPayment, localDateString, setWarnaAliasesForPricing, setWeightTolerancePct } from "./derive";
+import { DEFAULT_WEIGHT_TOLERANCE_PCT, invoiceAwaitingPayment, localDateString, registerRollTargetSource, setWarnaAliasesForPricing, setWeightTolerancePct } from "./derive";
 
 /** Pesan gagal aksi (dulu window.alert) -- dialog buatan sendiri, tidak memblokir alur kode. */
 function notifyError(message: string): void {
@@ -793,6 +793,12 @@ function withBusyTracking<T extends Record<string, unknown>>(set: Setter, obj: T
 type Setter = (partial: Partial<FlowState & FlowActions>) => void;
 
 export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
+  // Target cutting dari BRUTO roll (lib/mrp/rollTarget.ts): derive.ts membaca invoice material + grup lengan dari store ini,
+  // jadi semua turunan target (yield, monitoring, Tracking Item, form Cutting) otomatis memakainya tanpa mengubah tanda tangan fungsi.
+  registerRollTargetSource(() => {
+    const s = get();
+    return { invoices: s.invoices, mrpDetails: s.mrpDetails };
+  });
   // PERFORMA: dulu SETIAP action di bawah ini nge-`await get().refresh()` sebelum selesai -- itu
   // artinya klik user menunggu 2 round-trip server BERURUTAN (tulis data, LALU fetch ulang
   // SELURUH data app -- 32 tabel, ratusan KB -- via getFlowSnapshotAction) sebelum tombolnya

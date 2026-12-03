@@ -69,6 +69,15 @@ function YieldDetail({ row, detail, poId, kategori }: { row: ProductionYieldAler
               {row.gramasi > 0 ? ` · ${fmt(row.gramasi)} gsm` : ""}
             </div>
           </div>
+          {row.targetFromBruto && row.grossKg != null && (
+            <div>
+              <span className="text-text-muted">Bruto roll</span>
+              <div className="font-mono">
+                {row.grossKg.toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg
+                {row.grossOutOfRange ? <span className="ml-1.5 rounded bg-warning-bg px-1.5 py-[1px] font-sans text-[10px] text-warning-fg">di luar range tabel, perlu dicek</span> : null}
+              </div>
+            </div>
+          )}
           <div>
             <span className="text-text-muted">Tanggal cutting</span>
             <div className="font-mono">{formatDateTime(row.cuttingAt)}</div>
@@ -94,7 +103,12 @@ function YieldDetail({ row, detail, poId, kategori }: { row: ProductionYieldAler
           <thead>
             <tr className="bg-[#F2F4F7] text-[10px] font-medium uppercase tracking-wider text-text-muted">
               <th className="px-3 py-1.5 text-left">Size</th>
-              <th className="px-3 py-1.5 text-right" title="Rencana aduan diprorata jumlah roll batch ini">Target roll ini</th>
+              {row.targetFromBruto && (
+                <th className="px-3 py-1.5 text-right" title="Target awal dari PPIC (rencana aduan diprorata jumlah roll, asumsi 1 roll = 25 kg)">Target awal</th>
+              )}
+              <th className="px-3 py-1.5 text-right" title={row.targetFromBruto ? "Target yang berlaku: disesuaikan dengan bruto roll ini" : "Rencana aduan diprorata jumlah roll batch ini"}>
+                {row.targetFromBruto ? "Target (bruto)" : "Target roll ini"}
+              </th>
               <th className="px-3 py-1.5 text-right">Hasil cutting</th>
               <th className="px-3 py-1.5 text-right">Selisih</th>
               <th className="px-3 py-1.5 text-right">Yield</th>
@@ -109,6 +123,7 @@ function YieldDetail({ row, detail, poId, kategori }: { row: ProductionYieldAler
               return (
                 <tr key={sz} className="border-t border-[#F1F4F7]">
                   <td className="px-3 py-1.5 font-mono font-semibold">{sz}</td>
+                  {row.targetFromBruto && <td className="px-3 py-1.5 text-right font-mono text-text-muted">{fmt(row.targetAwalBySize?.[sz] ?? 0)}</td>}
                   <td className="px-3 py-1.5 text-right font-mono">{fmt(t)}</td>
                   <td className="px-3 py-1.5 text-right font-mono">{fmt(a)}</td>
                   <td className={"px-3 py-1.5 text-right font-mono font-semibold " + (d < 0 ? "text-danger-fg" : d > 0 ? "text-success-fg" : "text-text-muted")}>{d > 0 ? "+" + fmt(d) : fmt(d)}</td>
@@ -118,6 +133,7 @@ function YieldDetail({ row, detail, poId, kategori }: { row: ProductionYieldAler
             })}
             <tr className="border-t-2 border-[#CBD5DF] bg-[#FAFBFC] font-semibold">
               <td className="px-3 py-1.5">Total</td>
+              {row.targetFromBruto && <td className="px-3 py-1.5 text-right font-mono text-text-muted">{fmt(sum(row.targetAwalBySize ?? {}))}</td>}
               <td className="px-3 py-1.5 text-right font-mono">{fmt(sum(target))}</td>
               <td className="px-3 py-1.5 text-right font-mono">{fmt(sum(actual))}</td>
               <td className="px-3 py-1.5 text-right font-mono">{fmt(sum(actual) - sum(target))}</td>

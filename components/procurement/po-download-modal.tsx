@@ -34,7 +34,10 @@ export function PoDownloadModal({ request, mrpDetails, onClose }: { request: PoD
     setError(null);
     try {
       if (format === "rasio") {
-        if (request.kind === "maklon") await exportMaklonPoRasioExcel(request.pos, mrpDetails, `${request.baseName}-rasio.xlsx`, allMaklonPOs);
+        if (request.kind === "maklon") {
+          const { invoices, productionBatches: batches } = useMrpStore.getState();
+          await exportMaklonPoRasioExcel(request.pos, mrpDetails, `${request.baseName}-rasio.xlsx`, allMaklonPOs, { invoices, batches });
+        }
       } else if (format === "pdf") {
         if (request.kind === "material") {
           if (count === 1) exportMaterialPoPdf(request.pos[0], mrpDetails, variant);

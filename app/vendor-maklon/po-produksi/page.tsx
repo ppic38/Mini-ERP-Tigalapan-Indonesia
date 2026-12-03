@@ -446,7 +446,9 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
     setRasioBusyId(p.id);
     try {
       // Semua PO gabungan ikut: satu sheet, baris PO susulan ditandai.
-      await exportMaklonPoRasioExcel([p.parts[0]], mrpDetails, `Form-Rasio-${p.mrpId}-${p.vendorProduksi}.xlsx`, p.parts);
+      // Sheet "Roll": bruto, sudah/belum diterima, aduan, dan target per roll (data invoice material + batch produksi vendor ini).
+      const { invoices, productionBatches: batches } = useMrpStore.getState();
+      await exportMaklonPoRasioExcel([p.parts[0]], mrpDetails, `Form-Rasio-${p.mrpId}-${p.vendorProduksi}.xlsx`, p.parts, { invoices, batches });
     } catch (err) {
       void alertDialog({ title: "Gagal membuat file", message: err instanceof Error ? err.message : String(err), tone: "danger" });
     } finally {
