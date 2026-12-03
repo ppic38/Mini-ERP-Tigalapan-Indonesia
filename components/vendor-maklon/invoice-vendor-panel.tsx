@@ -3,6 +3,7 @@
 import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { EvidenceButton } from "@/components/mrp/adjustment-evidence";
 import { StatusPill } from "@/components/ui/status-pill";
 import { PicText } from "@/components/mrp/actor-tag";
 import { useMrpStore } from "@/lib/mrp/store";
@@ -26,6 +27,9 @@ import {
   resiGroupInvoiceLines,
   resiNumberKey,
   vendorCumulativeQtyByTipe,
+  adjustmentAmountText,
+  adjustmentKindClass,
+  adjustmentKindLabel,
   vendorInvoiceAdjustmentTotal,
   vendorInvoiceBadge,
   vendorInvoiceFinalAmount,
@@ -290,6 +294,7 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
               const payment = vendorInvoicePaymentStatus(inv);
               const finalAmount = vendorInvoiceFinalAmount(inv);
               const denda = vendorInvoiceAdjustmentTotal(inv, "DENDA");
+              const temuan = vendorInvoiceAdjustmentTotal(inv, "TEMUAN_REJECT");
               const reward = vendorInvoiceAdjustmentTotal(inv, "REWARD");
               const yieldSummary = invoiceYieldSummary(inv, mrpDetails, productionBatches, productionResults);
               const prodStatus = invoiceProductionStatus(inv, productionGroupMeta, rawInvoices);
@@ -360,14 +365,14 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
                         {inv.adjustments
                           ?.filter((a) => a.kind !== "TIDAK_ADA")
                           .map((a) => (
-                            <div key={a.id} className="vp-inv-sum-adj">
-                              <span className="min-w-0 truncate">
-                                <span className={a.kind === "DENDA" ? "text-danger-fg" : "text-success-fg"}>{a.kind === "DENDA" ? "Denda" : "Reward"}</span> · {a.label}
-                              </span>
-                              <span className={a.kind === "DENDA" ? "text-danger-fg" : "text-success-fg"}>
-                                {a.kind === "DENDA" ? "−" : "+"}
-                                {formatRupiah(a.amount)}
-                              </span>
+                            <div key={a.id}>
+                              <div className="vp-inv-sum-adj">
+                                <span className="min-w-0 truncate">
+                                  <span className={adjustmentKindClass(a.kind)}>{adjustmentKindLabel(a.kind)}</span> · {a.label}
+                                </span>
+                                <span className={adjustmentKindClass(a.kind)}>{adjustmentAmountText(a)}</span>
+                              </div>
+                              <EvidenceButton adjustment={a} />
                             </div>
                           ))}
                         <div className="vp-inv-sum-meta">
@@ -388,16 +393,16 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
                         <span className="md:hidden">Penyesuaian</span>
                       </div>
                       {inv.adjustments.map((a) => (
-                        <div key={a.id} className="mt-1.5 flex items-center justify-between font-sans text-[11.5px] text-[#31414F]">
+                        <div key={a.id} className="mt-1.5 flex items-center justify-between gap-2 font-sans text-[11.5px] text-[#31414F]">
                           <span>
-                            <span className={a.kind === "DENDA" ? "text-danger-fg" : "text-success-fg"}>{a.kind === "DENDA" ? "Denda" : "Reward"}</span>
+                            <span className={adjustmentKindClass(a.kind)}>{adjustmentKindLabel(a.kind)}</span>
                             {" — "}
                             {a.label}
                             {a.note && <span className="text-text-muted"> ({a.note})</span>}
                           </span>
-                          <span className="font-mono">
-                            {a.kind === "DENDA" ? "−" : "+"}
-                            {formatRupiah(a.amount)}
+                          <span className="flex items-center gap-2 font-mono">
+                            <EvidenceButton adjustment={a} />
+                            {adjustmentAmountText(a)}
                           </span>
                         </div>
                       ))}
@@ -407,6 +412,7 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
                       </div>
                       <div className="mt-0.5 font-sans text-[10px] text-text-muted max-md:hidden">
                         Net tagihan {formatRupiah(inv.netTagihan)} {denda > 0 && `− denda ${formatRupiah(denda)} `}
+                        {temuan > 0 && `− temuan reject ${formatRupiah(temuan)} `}
                         {reward > 0 && `+ reward ${formatRupiah(reward)}`}
                       </div>
                     </div>

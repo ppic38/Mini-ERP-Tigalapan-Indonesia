@@ -1,5 +1,14 @@
 # Migrasi Project — Status & Riwayat
 
+## Procurement > Invoice Vendor: jenis "Temuan Reject", bukti gambar/video, dan perbaikan ketik di panel samping (2026-12-03, MIGRATION 0095) [temuan-reject]
+Owner: tambah jenis "Temuan Reject"; isian Label/Nominal hanya menerima satu huruf per klik; denda/temuan bisa dilampiri gambar (maks 5) dan video tanpa memboroskan data (dibuka di tab lain).
+- **Bug ketik:** `components/ui/side-panel.tsx` menjalankan ulang efek (merebut fokus) tiap render karena `onClose` selalu fungsi baru. Kini efek hanya bergantung pada `open`. Berlaku untuk SEMUA form di panel samping.
+- **Temuan Reject** memotong tagihan seperti Denda (owner), nominal boleh 0. Dihitung lewat `vendorInvoiceNetAdjustment` (derive.ts): tagihan akhir, total dibayar, HPP maklon, pembayaran per kategori; tampil terpisah di layar, PDF Proposal, dan Excel invoice vendor (kolom baru "Temuan Reject").
+- **Bukti:** maks 5 gambar (dikompres di browser, disimpan di `attachment_files`) dan 2 video @50 MB (bucket Storage privat `adjustment-media`, diunggah langsung dari browser lewat URL bertanda tangan). Snapshot hanya memuat jumlahnya (`image_count`, `video_count`); file diambil saat "Lihat bukti" diklik, video tidak diunduh sebelum diputar. Procurement mengunggah (juga susulan lewat "+ Bukti" selama invoice menunggu review); Finance dan vendor pemilik invoice hanya melihat. Hapus item / invoice (Sysadmin, Reset MRP) ikut menghapus filenya.
+- Portal vendor: item "Tidak ada sanksi" yang dulu tertulis "Reward" kini berlabel benar.
+- **Urutan rilis:** (1) jalankan `supabase/migrations/0095_adjustment_temuan_reject.sql` di LIVE; (2) push kode. Kode tanpa migration: Denda/Reward tetap jalan, Temuan Reject dan unggah bukti menolak dengan pesan.
+- Diuji: tsc dan eslint tanpa temuan baru; perhitungan potongan; di browser (halaman uji): mengetik utuh, batas 5 gambar, halaman bukti dengan video `preload=none`. BELUM diuji: simpan ke database, unggah video ke Storage sungguhan, tampilan di halaman Procurement/Finance/vendor dengan data.
+
 ## Warehouse Download PO dan Download Excel: item MLS tidak lagi jatuh ke item hitam reguler (2026-12-03, tanpa migration) [moka-mls-excel]
 Kasus owner (CECEP, W42_HITAM_MLS, resi 12484 koli 35, XS size tambahan Kids): nama item di unduhan Warehouse menjadi item hitam reguler. Temuan dari kode: (1) Download Excel (per resi) dan Excel Pengiriman-per-Resi belum memakai ejaan berstrip MLS yang sudah dipakai Download PO; (2) di Download PO, item MLS yang tidak ada di template masih dicocokkan longgar atau lewat nama / SKU Master warna dasar, sehingga "HITAM-24S-PDK XS" masuk ke "HITAM 24S PDK XS" tanpa peringatan.
 - `mokaItemName` / `isMlsOnBaseWarna` (derive.ts) dipakai Download PO dan kedua Excel. MLS: hanya cocok persis / berstrip (`strictName`); yang tidak ada di template dilaporkan "tidak ditemukan". Warna yang sudah memuat KID tidak diberi KID dua kali.

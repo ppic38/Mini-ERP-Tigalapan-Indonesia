@@ -110,7 +110,7 @@ export async function exportVendorInvoiceExcel(invoices: VendorInvoice[], mrpDet
 
   // ---- Ringkasan Invoice
   const sum = wb.addWorksheet("Ringkasan Invoice", { views: [{ state: "frozen", xSplit: 1, ySplit: 3 }] });
-  const sHead = ["No Invoice", "Vendor Produksi", "No MRP", "Kategori Item", "Total Qty (pcs)", "Subtotal", "Denda", "Reward", "Total Tagihan", "Status Invoice", "Status Payment", "Tanggal Invoice", "Tanggal Disetujui", "PIC Menyetujui", "Tanggal Dibayar", "PIC Pembayaran"];
+  const sHead = ["No Invoice", "Vendor Produksi", "No MRP", "Kategori Item", "Total Qty (pcs)", "Subtotal", "Denda", "Temuan Reject", "Reward", "Total Tagihan", "Status Invoice", "Status Payment", "Tanggal Invoice", "Tanggal Disetujui", "PIC Menyetujui", "Tanggal Dibayar", "PIC Pembayaran"];
   titleRows(sum, "Laporan Invoice Vendor Produksi — Ringkasan per Invoice", note, sHead.length);
   sum.getRow(3).values = sHead;
   let sr = 3;
@@ -125,6 +125,7 @@ export async function exportVendorInvoiceExcel(invoices: VendorInvoice[], mrpDet
       inv.lines.reduce((n, l) => n + l.qty, 0),
       inv.totalTagihan,
       vendorInvoiceAdjustmentTotal(inv, "DENDA"),
+      vendorInvoiceAdjustmentTotal(inv, "TEMUAN_REJECT"),
       vendorInvoiceAdjustmentTotal(inv, "REWARD"),
       vendorInvoiceFinalAmount(inv),
       vendorInvoiceBadge(inv.status).label,
@@ -136,7 +137,7 @@ export async function exportVendorInvoiceExcel(invoices: VendorInvoice[], mrpDet
       inv.paidBy ?? "",
     ];
   }
-  styleSheet(sum, 3, sHead.length, sr, [], [5, 6, 7, 8, 9], [12, 13, 15], [14, 16, 12, 28, 12, 14, 12, 12, 15, 13, 14, 13, 14, 20, 13, 20]);
+  styleSheet(sum, 3, sHead.length, sr, [], [5, 6, 7, 8, 9, 10], [13, 14, 16], [14, 16, 12, 28, 12, 14, 12, 14, 12, 15, 13, 14, 13, 14, 20, 13, 20]);
 
   const buf = await wb.xlsx.writeBuffer();
   const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });

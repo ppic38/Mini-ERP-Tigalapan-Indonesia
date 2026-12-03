@@ -3,16 +3,19 @@
 import { useState } from "react";
 import { DataTable, aggSame, aggSum, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
 import { KpiCard } from "@/components/ui/kpi-card";
-import { alertDialog } from "@/components/ui/confirm-dialog";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
-import { NumberInput } from "@/components/mrp/number-input";
+import { EvidenceButton } from "@/components/mrp/adjustment-evidence";
+import { AddEvidenceButton, AdjustmentForm } from "@/components/procurement/adjustment-form";
 import { viewEkspedisiPhoto } from "@/components/mrp/koli-ekspedisi-card";
 import { InvoiceKoliTabs } from "@/components/mrp/invoice-koli-tabs";
 import { useMrpStore } from "@/lib/mrp/store";
 import { pvStatusVendor, pvTone } from "@/lib/mrp/flowStatus";
 import { exportVendorInvoiceExcel } from "@/lib/mrp/exportVendorInvoiceExcel";
 import {
+  adjustmentAmountText,
+  adjustmentKindClass,
+  adjustmentKindLabel,
   formatPcs,
   formatRupiah,
   invoiceCategoryLabel,
@@ -28,7 +31,7 @@ import {
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { invoiceAdjustmentCorrections, vendorInvoiceStatusCorrections, vendorInvoiceVoidCorrections } from "@/components/sysadmin/vendor-corrections";
-import type { VendorInvoice, VendorInvoiceAdjustmentKind } from "@/lib/mrp/types";
+import type { VendorInvoice } from "@/lib/mrp/types";
 
 /** Panel "Invoice Vendor" — konten dipindah dari halaman standalone /procurement/invoice-vendor
  *  (sekarang jadi tab di Paying Voucher (Invoice), bareng "Invoice Material") supaya sidebar
@@ -52,14 +55,10 @@ export function InvoiceVendorReviewPanel() {
   const deliveryKolis = useMrpStore((s) => s.deliveryKolis);
   const ekspedisiRates = useMrpStore((s) => s.ekspedisiRates);
   const itemSellingPrices = useMrpStore((s) => s.itemSellingPrices);
-  const addVendorInvoiceAdjustment = useMrpStore((s) => s.addVendorInvoiceAdjustment);
   const setVendorInvoiceStatus = useMrpStore((s) => s.setVendorInvoiceStatus);
 
   const [shownIds, setShownIds] = useState<Set<string> | null>(null);
   const [preset, setPreset] = useState<{ nonce: number; filters: Record<string, string[]>; card: string }>({ nonce: 0, filters: {}, card: "" });
-  const [adjKind, setAdjKind] = useState<VendorInvoiceAdjustmentKind>("TIDAK_ADA");
-  const [adjLabel, setAdjLabel] = useState("");
-  const [adjAmount, setAdjAmount] = useState(0);
 
   // Item revisi 2026-09-17 (owner: "Invoice Vendor buat konsep dan tampilannya seperti di Invoice
   // Material") -- tabel pohon No MRP -> Vendor Produksi (leaf = 1 invoice vendor), gaya visual
@@ -71,34 +70,6 @@ export function InvoiceVendorReviewPanel() {
   // (supaya tetap kelihatan dari MRP mana pun yang dibuka), bukan bug duplikasi data -- pola sama
   // dengan payment-maklon-panel.tsx.
   const sorted = [...vendorInvoices].sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : -1));
-
-  function resetAdjForm() {
-    setAdjLabel("");
-    setAdjAmount(0);
-  }
-
-  const [submittingAdj, setSubmittingAdj] = useState(false);
-
-  // BUG FIX 2026-09-12 (user-reported: pilih Denda/Reward tapi nilai invoice tidak berubah) --
-  // sebelumnya ini memanggil addVendorInvoiceAdjustment TANPA await lalu langsung reset form,
-  // jadi kalaupun penyimpanannya gagal di server (lihat fix di addVendorInvoiceAdjustmentAction),
-  // errornya tidak pernah terlihat -- form sudah kadung ke-reset seolah berhasil. Sekarang
-  // ditunggu, form baru direset kalau benar-benar sukses, dan kegagalan ditampilkan jelas.
-  async function submitAdjustment(invoiceId: string) {
-    if (!adjLabel.trim()) return;
-    // TIDAK_ADA murni catatan audit ("tepat waktu, tanpa sanksi") — amount-nya dipaksa 0 dan
-    // tidak disyaratkan diisi user, beda dari DENDA/REWARD yang butuh nominal > 0.
-    if (adjKind !== "TIDAK_ADA" && (!adjAmount || adjAmount <= 0)) return;
-    setSubmittingAdj(true);
-    try {
-      await addVendorInvoiceAdjustment(invoiceId, { kind: adjKind, label: adjLabel.trim(), amount: adjKind === "TIDAK_ADA" ? 0 : adjAmount });
-      resetAdjForm();
-    } catch (err) {
-      void alertDialog({ title: "Gagal menyimpan denda/reward", message: "Coba lagi. " + (err instanceof Error ? err.message : String(err)), tone: "danger" });
-    } finally {
-      setSubmittingAdj(false);
-    }
-  }
 
   // Pola PPIC (owner 2026-11-16): pohon No MRP -> Vendor -> Invoice diganti tabel bersama (kelompok bawaan No. MRP > Vendor),
   // rincian invoice (denda/reward, Setujui invoice, lampiran ekspedisi, isi koli, detail per MRP) di panel samping, kartu mengikuti filter.
@@ -134,6 +105,7 @@ export function InvoiceVendorReviewPanel() {
   function invoiceDetail(inv: VendorInvoice) {
     const finalAmount = vendorInvoiceFinalAmount(inv);
     const denda = vendorInvoiceAdjustmentTotal(inv, "DENDA");
+    const temuan = vendorInvoiceAdjustmentTotal(inv, "TEMUAN_REJECT");
     const reward = vendorInvoiceAdjustmentTotal(inv, "REWARD");
     // Hanya dihitung untuk invoice yang dibuka (alokasi FIFO per roll cukup berat).
     const koliBreakdown = invoiceKoliBreakdown(inv, vendorInvoices, mrpDetails, staticMrps, productionBatches, productionResults, productionGroupMeta, rawInvoices, deliveryKolis, ekspedisiRates, itemSellingPrices);
@@ -144,18 +116,18 @@ export function InvoiceVendorReviewPanel() {
                     {(inv.adjustments?.length ?? 0) > 0 && (
                       <div className="mt-2">
                         {inv.adjustments.map((a) => (
-                          <div key={a.id} className="mt-1 flex items-center justify-between font-sans text-[11.5px] text-[#31414F]">
+                          <div key={a.id} className="mt-1 flex items-center justify-between gap-2 font-sans text-[11.5px] text-[#31414F]">
                             <span>
-                              <span className={a.kind === "DENDA" ? "text-danger-fg" : a.kind === "REWARD" ? "text-success-fg" : "text-text-muted"}>
-                                {a.kind === "DENDA" ? "Denda" : a.kind === "REWARD" ? "Reward" : "Tidak ada sanksi"}
-                              </span>
+                              <span className={adjustmentKindClass(a.kind)}>{adjustmentKindLabel(a.kind)}</span>
                               {" — "}
                               {a.label}
                               {a.note && <span className="text-text-muted"> ({a.note})</span>}
                             </span>
                             <span className="flex items-center gap-2 font-mono">
+                              <EvidenceButton adjustment={a} />
+                              {inv.status === "SUBMITTED" && <AddEvidenceButton adjustment={a} />}
                               <SysadminActionsBar actions={invoiceAdjustmentCorrections(inv, a)} />
-                              {a.kind === "TIDAK_ADA" ? "—" : (a.kind === "DENDA" ? "−" : "+") + formatRupiah(a.amount)}
+                              {adjustmentAmountText(a)}
                             </span>
                           </div>
                         ))}
@@ -165,50 +137,15 @@ export function InvoiceVendorReviewPanel() {
                       <span>Total tagihan akhir</span>
                       <span className="font-mono">{formatRupiah(finalAmount)}</span>
                     </div>
-                    {(denda > 0 || reward > 0) && (
+                    {(denda > 0 || temuan > 0 || reward > 0) && (
                       <div className="mt-0.5 font-sans text-[10px] text-text-muted">
                         Net tagihan {formatRupiah(inv.netTagihan)} {denda > 0 && `− denda ${formatRupiah(denda)} `}
+                        {temuan > 0 && `− temuan reject ${formatRupiah(temuan)} `}
                         {reward > 0 && `+ reward ${formatRupiah(reward)}`}
                       </div>
                     )}
 
-                    {inv.status === "SUBMITTED" && (
-                      <div className="mt-3 grid grid-cols-4 gap-2 border-t border-[#F1F4F7] pt-3">
-                        <div>
-                          <div className="font-sans text-[10px] text-text-muted">Jenis</div>
-                          <select
-                            value={adjKind}
-                            onChange={(e) => setAdjKind(e.target.value as VendorInvoiceAdjustmentKind)}
-                            className="input mt-0.5"
-                          >
-                            <option value="DENDA">Denda</option>
-                            <option value="REWARD">Reward</option>
-                            <option value="TIDAK_ADA">Tidak ada (tepat waktu)</option>
-                          </select>
-                        </div>
-                        <div>
-                          <div className="font-sans text-[10px] text-text-muted">Label</div>
-                          <input value={adjLabel} onChange={(e) => setAdjLabel(e.target.value)} placeholder="Contoh: Keterlambatan 3 hari" className="input mt-0.5" />
-                        </div>
-                        <div>
-                          <div className="font-sans text-[10px] text-text-muted">Nominal (Rp)</div>
-                          {adjKind === "TIDAK_ADA" ? (
-                            <div className="input mt-0.5 flex items-center text-text-muted">— (tidak ada nominal)</div>
-                          ) : (
-                            <NumberInput value={adjAmount} onChange={setAdjAmount} currency startEmptyIfZero className="input mt-0.5" />
-                          )}
-                        </div>
-                        <div className="flex items-end">
-                          <button
-                            onClick={() => submitAdjustment(inv.id)}
-                            disabled={submittingAdj}
-                            className="rounded-md border border-dashed border-[#CBD5DF] px-2.5 py-[7px] font-sans text-[11px] font-semibold text-text-muted disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {submittingAdj ? "Menyimpan…" : "+ Tambah item"}
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                    {inv.status === "SUBMITTED" && <AdjustmentForm key={inv.id} invoiceId={inv.id} />}
 
                     {inv.status === "SUBMITTED" && (
                       <div className="mt-3 border-t border-[#F1F4F7] pt-3">

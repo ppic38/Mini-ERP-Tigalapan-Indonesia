@@ -614,6 +614,8 @@ function renderInvoiceProposalPage(doc: jsPDF, inv: VendorInvoice, proposal: Pay
   const body = inv.lines.map((l, i) => [String(i + 1), l.mrpId, kategoriOf(l.mrpId, l.warna, l.lengan), `${l.warna} · ${l.lengan}`, formatPcs(l.qty), formatRupiah(l.ratePerPc), formatRupiah(l.amount)]);
   const foot: string[][] = [["", "", "", "TOTAL", formatPcs(totalQty), "", formatRupiah(inv.totalTagihan)]];
   if (denda > 0) foot.push(["", "", "", "Denda", "", "", "- " + formatRupiah(denda)]);
+  const temuan = vendorInvoiceAdjustmentTotal(inv, "TEMUAN_REJECT");
+  if (temuan > 0) foot.push(["", "", "", "Temuan Reject", "", "", "- " + formatRupiah(temuan)]);
   if (reward > 0) foot.push(["", "", "", "Reward", "", "", "+ " + formatRupiah(reward)]);
   foot.push(["", "", "", "TOTAL TAGIHAN PRODUKSI", "", "", formatRupiah(vendorInvoiceFinalAmount(inv))]);
   autoTable(doc, {

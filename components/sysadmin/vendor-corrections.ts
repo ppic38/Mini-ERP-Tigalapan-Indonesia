@@ -9,6 +9,7 @@ import {
   sysadminUndoRollArrivalAction,
   sysadminVoidVendorInvoiceAction,
 } from "@/lib/mrp/sysadminActions";
+import { adjustmentKindLabel } from "@/lib/mrp/derive";
 import { sysadminReopenRollAction, sysadminUndoFgConfirmAction, sysadminUndoFinalAction } from "@/lib/mrp/actions";
 
 // Daftar koreksi Sysadmin untuk portal Vendor Produksi (owner 2026-09-30). Sama seperti modul lain:
@@ -229,7 +230,7 @@ export function vendorInvoiceStatusCorrections(inv: VendorInvoice): CorrectionAc
 
 /** Hapus 1 item denda/reward yang salah input -- hanya selagi invoice belum disetujui. */
 export function invoiceAdjustmentCorrections(inv: VendorInvoice, adj: VendorInvoiceAdjustment): CorrectionAction[] {
-  const label = adj.kind === "DENDA" ? "denda" : adj.kind === "REWARD" ? "reward" : "catatan";
+  const label = adj.kind === "TIDAK_ADA" ? "catatan" : adjustmentKindLabel(adj.kind).toLowerCase();
   return [
     {
       key: "delete-adjustment",

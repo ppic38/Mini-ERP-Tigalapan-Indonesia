@@ -3,7 +3,7 @@ import type { MrpDetail, PpicApprovalStatus } from "./store";
 import type { EkspedisiRateRow, HargaKainPksRow, HargaKainRow, HargaKerahMansetRow, HargaMaklonRow, HargaRibRow, ItemSellingPriceRow, KerahMansetSettingRow, SupplierRow, VendorProduksiMasterRow } from "./masterData";
 import { MIGRASI_SUPPLIER } from "./migrationTypes";
 import { buildRollTargetIndex, rollTargetInfo, standardTargetSizes, type RollTargetIndex, type RollTargetInfo } from "./rollTarget";
-import type { AduanPolaRow, ColorBreakdown, DeliveryItemKind, DeliveryKoli, DeliveryKoliItem, Lengan, LenganGroup, MaklonInvoice, MaklonPO, MaterialPO, MaterialRow, Mrp, ProductionBatch, ProductionGroupMeta, ProductionResult, ProductionResultKind, ProductionYieldResolution, RawMaterialInvoice, ShippableKind, Usia, VendorDepositEntry, VendorInvoice, VendorInvoiceLine, WarehouseReceipt } from "./types";
+import type { AduanPolaRow, ColorBreakdown, DeliveryItemKind, DeliveryKoli, DeliveryKoliItem, Lengan, LenganGroup, MaklonInvoice, MaklonPO, MaterialPO, MaterialRow, Mrp, ProductionBatch, ProductionGroupMeta, ProductionResult, ProductionResultKind, ProductionYieldResolution, RawMaterialInvoice, ShippableKind, Usia, VendorDepositEntry, VendorInvoice, VendorInvoiceAdjustmentKind, VendorInvoiceLine, WarehouseReceipt } from "./types";
 
 export function formatRupiah(n: number) {
   return "Rp " + Math.round(n).toLocaleString("id-ID");
@@ -3829,20 +3829,33 @@ export function invoiceCategoryLabel(mrp: Mrp | undefined, usia?: Usia): string 
   return rest ? `KIDS ${rest}` : `KIDS ${mrp.kategori}`;
 }
 
-export function vendorInvoiceAdjustmentTotal(inv: VendorInvoice, kind: "DENDA" | "REWARD"): number {
+export function adjustmentKindLabel(kind: VendorInvoiceAdjustmentKind): string {
+  return kind === "DENDA" ? "Denda" : kind === "REWARD" ? "Reward" : kind === "TEMUAN_REJECT" ? "Temuan Reject" : "Tidak ada sanksi";
+}
+export function adjustmentKindClass(kind: VendorInvoiceAdjustmentKind): string {
+  return kind === "REWARD" ? "text-success-fg" : kind === "TIDAK_ADA" ? "text-text-muted" : "text-danger-fg";
+}
+/** Nominal bertanda untuk tampilan: potongan (Denda, Temuan Reject) minus, Reward plus; tanpa nominal = "—". */
+export function adjustmentAmountText(a: { kind: VendorInvoiceAdjustmentKind; amount: number }): string {
+  if (a.kind === "TIDAK_ADA" || !a.amount) return "—";
+  return (a.kind === "REWARD" ? "+" : "−") + formatRupiah(a.amount);
+}
+
+export function vendorInvoiceAdjustmentTotal(inv: VendorInvoice, kind: "DENDA" | "REWARD" | "TEMUAN_REJECT"): number {
   return (inv.adjustments ?? []).filter((a) => a.kind === kind).reduce((s, a) => s + a.amount, 0);
 }
 
+/** Selisih tagihan karena denda / temuan reject (mengurangi) dan reward (menambah). */
+export function vendorInvoiceNetAdjustment(inv: VendorInvoice): number {
+  return vendorInvoiceAdjustmentTotal(inv, "REWARD") - vendorInvoiceAdjustmentTotal(inv, "DENDA") - vendorInvoiceAdjustmentTotal(inv, "TEMUAN_REJECT");
+}
+
 export function vendorInvoiceFinalAmount(inv: VendorInvoice): number {
-  const denda = vendorInvoiceAdjustmentTotal(inv, "DENDA");
-  const reward = vendorInvoiceAdjustmentTotal(inv, "REWARD");
-  return inv.netTagihan - denda + reward;
+  return inv.netTagihan + vendorInvoiceNetAdjustment(inv);
 }
 
 export function vendorInvoiceTotalPaid(inv: VendorInvoice): number {
-  const denda = vendorInvoiceAdjustmentTotal(inv, "DENDA");
-  const reward = vendorInvoiceAdjustmentTotal(inv, "REWARD");
-  return inv.totalTagihan - denda + reward;
+  return inv.totalTagihan + vendorInvoiceNetAdjustment(inv);
 }
 
 /** Kategori produk untuk tampilan pembayaran historis (Finance > Payment Maklon > Riwayat > Per Kategori Produk): tipe harga maklon
@@ -3922,7 +3935,7 @@ export function invoiceKategoriBreakdown(invoices: VendorInvoice[], mrpId: strin
       if (!row.invoiceIds.includes(inv.id)) row.invoiceIds.push(inv.id);
       byKat.set(kategori, row);
     }
-    const adj = vendorInvoiceAdjustmentTotal(inv, "REWARD") - vendorInvoiceAdjustmentTotal(inv, "DENDA");
+    const adj = vendorInvoiceNetAdjustment(inv);
     if (adj !== 0) {
       const mineAmount = mine.reduce((s, l) => s + l.amount, 0);
       const allAmount = inv.lines.reduce((s, l) => s + l.amount, 0);
@@ -4685,9 +4698,7 @@ export function hppRowsForInvoice(
     .flatMap((k) => k.items.filter(isBillableKoliItem))
     .reduce((s, it) => s + it.qty, 0);
 
-  const denda = vendorInvoiceAdjustmentTotal(inv, "DENDA");
-  const reward = vendorInvoiceAdjustmentTotal(inv, "REWARD");
-  const netAdjustment = reward - denda;
+  const netAdjustment = vendorInvoiceNetAdjustment(inv);
 
   type Draft = {
     mrpId: string;

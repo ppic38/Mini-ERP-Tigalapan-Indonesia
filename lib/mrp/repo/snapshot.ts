@@ -1086,6 +1086,8 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
       amount: Number(a.amount),
       note: a.note ?? undefined,
       addedAt: a.added_at,
+      imageCount: Number(a.image_count ?? 0),
+      videoCount: Number(a.video_count ?? 0),
     })),
     status: v.status,
     note: v.note ?? undefined,

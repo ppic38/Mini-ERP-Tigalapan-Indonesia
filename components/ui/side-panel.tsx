@@ -31,11 +31,17 @@ export function SidePanel({
   children: ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  // `onClose` disimpan di ref: pemanggil memberi fungsi baru tiap render, dan kalau ikut jadi dependency efek di bawah, panel merebut fokus
+  // setiap kali isinya berubah (mengetik di form dalam panel berhenti setelah satu huruf, bug 2026-12-03).
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     const prevOverflow = document.body.style.overflow;
@@ -45,7 +51,7 @@ export function SidePanel({
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

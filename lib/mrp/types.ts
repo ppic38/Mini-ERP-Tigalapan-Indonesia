@@ -656,9 +656,11 @@ export type VendorInvoiceStatus = "SUBMITTED" | "REVISION" | "APPROVED" | "PAID"
 // amount-nya selalu 0 dan sengaja TIDAK ikut kena filter "DENDA"/"REWARD" manapun (lihat
 // vendorInvoiceAdjustmentTotal di lib/mrp/derive.ts), jadi murni jejak audit, tidak memengaruhi
 // perhitungan tagihan.
-export type VendorInvoiceAdjustmentKind = "DENDA" | "REWARD" | "TIDAK_ADA";
+// TEMUAN_REJECT (migration 0095) = potongan karena temuan reject; memotong tagihan seperti DENDA, nominal boleh 0 (hanya mencatat temuan dan bukti).
+export type VendorInvoiceAdjustmentKind = "DENDA" | "REWARD" | "TIDAK_ADA" | "TEMUAN_REJECT";
 
-export type VendorInvoiceAdjustment = { id: string; kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string; addedAt: string };
+/** `imageCount` / `videoCount`: jumlah file bukti (penanda murah, migration 0095); filenya baru diambil saat "Lihat bukti" diklik. */
+export type VendorInvoiceAdjustment = { id: string; kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string; addedAt: string; imageCount?: number; videoCount?: number };
 
 /** Proposal Pembayaran (migration 0082) yang dibuat Procurement untuk invoice vendor produksi. Disimpan sebagai jsonb di
  *  vendor_invoices.proposal; satu proposal boleh menaungi beberapa invoice vendor yang sama (isi disalin, dibedakan `no`). */

@@ -94,7 +94,10 @@ import {
   DEFAULT_WEIGHT_TOLERANCE_PCT,
   setWarnaAliasesForPricing,
   invoiceAwaitingPayment,
+  adjustmentKindLabel,
 } from "./derive";
+import { ADJUSTMENT_IMAGE_KIND, ADJUSTMENT_IMAGE_MAX_ENCODED, ADJUSTMENT_MAX_IMAGES, ADJUSTMENT_MAX_VIDEOS, ADJUSTMENT_MAX_VIDEO_BYTES, ADJUSTMENT_VIDEO_BUCKET, ADJUSTMENT_VIDEO_KIND, ADJUSTMENT_VIDEO_TYPES } from "./adjustmentMedia";
+import { purgeAdjustmentEvidenceOfInvoices } from "./adjustmentPurge";
 import { buildHppContext, liveMaterialPoLines, toFrozenLine } from "./poHppEstimate";
 import { ENTITAS_LIST, RESTING_TARGET_MINUTES, VENDOR_PRODUKSI } from "./seed";
 import { planRollRoundingByWarna } from "./rollRounding";
@@ -7105,8 +7108,14 @@ export async function undoGoodReceiveKolisAction(koliIds: string[]): Promise<Act
   });
 }
 
-export async function addVendorInvoiceAdjustmentAction(invoiceId: string, input: { kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string }): Promise<void> {
+const ADJUSTMENT_MIGRATION_MISSING = "Jalankan migration 0095 (jenis Temuan Reject dan bukti gambar/video) di Supabase dulu.";
+
+export async function addVendorInvoiceAdjustmentAction(invoiceId: string, input: { kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string }): Promise<ActionResult<{ id: string }>> {
+  return toActionResult(async () => {
   await requireInternalRole(await requireSession(), "procurement");
+  if (!input.label.trim()) throw new Error("Label wajib diisi.");
+  if (!Number.isFinite(input.amount) || input.amount < 0) throw new Error("Nominal tidak valid.");
+  if ((input.kind === "DENDA" || input.kind === "REWARD") && input.amount <= 0) throw new Error("Nominal wajib lebih dari 0.");
   const db = supabaseServer();
   // BUG FIX 2026-09-12 (user-reported: pilih Denda/Reward tapi nilai invoice tidak berubah) --
   // dua panggilan Supabase di bawah ini SEBELUMNYA tidak pernah dicek errornya (pola bug yang
@@ -7120,12 +7129,121 @@ export async function addVendorInvoiceAdjustmentAction(invoiceId: string, input:
   if (!invoice) throw new Error(`Invoice ${invoiceId} tidak ditemukan.`);
   const id = await nextReadableId("ADJ");
   const { error } = await db.from("vendor_invoice_adjustments").insert({ id, vendor_invoice_id: invoiceId, kind: input.kind, label: input.label, amount: input.amount, note: input.note ?? null, added_at: today() });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(input.kind === "TEMUAN_REJECT" && error.message.includes("TEMUAN_REJECT") ? ADJUSTMENT_MIGRATION_MISSING : error.message);
   const text =
     input.kind === "TIDAK_ADA"
       ? `Catatan ditambahkan Procurement pada invoice ${invoice.id}: ${input.label} (tanpa sanksi)`
-      : `${input.kind === "DENDA" ? "Denda" : "Reward"} ditambahkan Procurement pada invoice ${invoice.id}: ${input.label} (Rp ${input.amount.toLocaleString("id-ID")})`;
+      : `${adjustmentKindLabel(input.kind)} ditambahkan Procurement pada invoice ${invoice.id}: ${input.label} (Rp ${input.amount.toLocaleString("id-ID")})`;
   await insertNotification(notif(text, ["vendorMaklon"], invoice.vendor_produksi));
+  return { id };
+  });
+}
+
+// ---- Bukti denda / temuan reject (migration 0095). Gambar = data URL di attachment_files; video = file di Storage (bucket privat),
+// diunggah browser langsung lewat URL bertanda tangan supaya tidak melewati batas ukuran Server Action. Jumlahnya disimpan di baris
+// adjustment (image_count / video_count) supaya snapshot tidak perlu memuat filenya.
+
+async function adjustmentForEvidence(db: ReturnType<typeof supabaseServer>, adjustmentId: string) {
+  const { data, error } = await db.from("vendor_invoice_adjustments").select("*").eq("id", adjustmentId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("Item denda/reward tidak ditemukan.");
+  if (data.image_count === undefined) throw new Error(ADJUSTMENT_MIGRATION_MISSING);
+  return data as { id: string; vendor_invoice_id: string; image_count: number; video_count: number };
+}
+
+/** Hitung ulang jumlah file bukti dari attachment_files (bukan +1, supaya dua unggahan bersamaan tidak saling menimpa). */
+async function syncEvidenceCounts(db: ReturnType<typeof supabaseServer>, adjustmentId: string): Promise<void> {
+  const count = async (kind: string) => {
+    const { count, error } = await db.from("attachment_files").select("id", { count: "exact", head: true }).eq("kind", kind).eq("ref_id", adjustmentId);
+    if (error) throw new Error(error.message);
+    return count ?? 0;
+  };
+  const { error } = await db
+    .from("vendor_invoice_adjustments")
+    .update({ image_count: await count(ADJUSTMENT_IMAGE_KIND), video_count: await count(ADJUSTMENT_VIDEO_KIND) })
+    .eq("id", adjustmentId);
+  if (error) throw new Error(error.message);
+}
+
+export async function addAdjustmentImageAction(adjustmentId: string, file: { dataUrl: string; fileName: string }): Promise<ActionResult<void>> {
+  return toActionResult(async () => {
+    await requireInternalRole(await requireSession(), "procurement");
+    const db = supabaseServer();
+    const adj = await adjustmentForEvidence(db, adjustmentId);
+    if (!/^data:image\/(jpeg|png|webp);base64,/.test(file.dataUrl)) throw new Error("Bukti gambar harus JPG, PNG, atau WEBP.");
+    if (file.dataUrl.length > ADJUSTMENT_IMAGE_MAX_ENCODED) throw new Error("Gambar terlalu besar -- kecilkan dulu ukurannya.");
+    if (adj.image_count >= ADJUSTMENT_MAX_IMAGES) throw new Error(`Gambar maksimal ${ADJUSTMENT_MAX_IMAGES}.`);
+    const { error } = await db.from("attachment_files").insert({ kind: ADJUSTMENT_IMAGE_KIND, ref_id: adjustmentId, data_url: file.dataUrl, file_name: file.fileName });
+    if (error) throw new Error(`Gagal menyimpan gambar: ${error.message.includes("attachment_files") ? ATTACHMENT_TABLE_MISSING : error.message}`);
+    await syncEvidenceCounts(db, adjustmentId);
+  });
+}
+
+/** Langkah 1 unggah video: server memeriksa, lalu memberi URL unggah sekali pakai. */
+export async function createAdjustmentVideoUploadAction(adjustmentId: string, file: { fileName: string; mime: string; size: number }): Promise<ActionResult<{ signedUrl: string; path: string }>> {
+  return toActionResult(async () => {
+    await requireInternalRole(await requireSession(), "procurement");
+    const db = supabaseServer();
+    const adj = await adjustmentForEvidence(db, adjustmentId);
+    if (!ADJUSTMENT_VIDEO_TYPES.includes(file.mime)) throw new Error("Video harus MP4, MOV, WEBM, atau 3GP.");
+    if (file.size > ADJUSTMENT_MAX_VIDEO_BYTES) throw new Error(`Video maksimal ${ADJUSTMENT_MAX_VIDEO_BYTES / 1024 / 1024} MB.`);
+    if (adj.video_count >= ADJUSTMENT_MAX_VIDEOS) throw new Error(`Video maksimal ${ADJUSTMENT_MAX_VIDEOS}.`);
+    const ext = (file.fileName.split(".").pop() ?? "").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
+    const path = `${adjustmentId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const { data, error } = await db.storage.from(ADJUSTMENT_VIDEO_BUCKET).createSignedUploadUrl(path);
+    if (error || !data) throw new Error(/bucket|not found/i.test(error?.message ?? "") ? ADJUSTMENT_MIGRATION_MISSING : `Gagal menyiapkan unggahan: ${error?.message}`);
+    return { signedUrl: data.signedUrl, path };
+  });
+}
+
+/** Langkah 2 unggah video: catat setelah file benar-benar ada di Storage. */
+export async function confirmAdjustmentVideoAction(adjustmentId: string, path: string, fileName: string): Promise<ActionResult<void>> {
+  return toActionResult(async () => {
+    await requireInternalRole(await requireSession(), "procurement");
+    const db = supabaseServer();
+    await adjustmentForEvidence(db, adjustmentId);
+    const [folder, name, ...rest] = path.split("/");
+    if (folder !== adjustmentId || !name || rest.length > 0) throw new Error("Lokasi file tidak valid.");
+    const { data: found, error: listErr } = await db.storage.from(ADJUSTMENT_VIDEO_BUCKET).list(adjustmentId);
+    if (listErr) throw new Error(listErr.message);
+    if (!found?.some((f) => f.name === name)) throw new Error("File video belum sampai di penyimpanan, coba unggah ulang.");
+    const { error } = await db.from("attachment_files").insert({ kind: ADJUSTMENT_VIDEO_KIND, ref_id: adjustmentId, data_url: path, file_name: fileName });
+    if (error) throw new Error(`Gagal mencatat video: ${error.message}`);
+    await syncEvidenceCounts(db, adjustmentId);
+  });
+}
+
+export type AdjustmentEvidenceFile = { dataUrl?: string; videoUrl?: string; downloadUrl?: string; fileName: string };
+
+/** Semua bukti satu item (diambil hanya saat diklik). Procurement / Finance / Sysadmin, atau vendor pemilik invoice. */
+export async function getAdjustmentEvidenceAction(adjustmentId: string): Promise<ActionResult<AdjustmentEvidenceFile[]>> {
+  return toActionResult(async () => {
+    const session = await requireSession();
+    const db = supabaseServer();
+    const internalOk = ["finance", "procurement", "sysadmin"].some((r) => session.internalRoles.includes(r as (typeof session.internalRoles)[number]));
+    if (!internalOk) {
+      if (!session.vendorId) requireAnyInternalRole(session, ["finance", "procurement", "sysadmin"]);
+      const adj = await adjustmentForEvidence(db, adjustmentId);
+      const { data: inv } = await db.from("vendor_invoices").select("vendor_produksi").eq("id", adj.vendor_invoice_id).maybeSingle();
+      if (inv?.vendor_produksi !== session.vendorId) throw new Error("Forbidden: invoice ini bukan milik vendor Anda.");
+    }
+    const { data, error } = await db.from("attachment_files").select("kind,data_url,file_name").in("kind", [ADJUSTMENT_IMAGE_KIND, ADJUSTMENT_VIDEO_KIND]).eq("ref_id", adjustmentId).order("id");
+    if (error) throw new Error(error.message);
+    const out: AdjustmentEvidenceFile[] = [];
+    for (const [i, row] of (data ?? []).entries()) {
+      const fileName = (row.file_name as string | null) ?? `bukti-${i + 1}`;
+      if (row.kind === ADJUSTMENT_IMAGE_KIND) {
+        out.push({ dataUrl: row.data_url as string, fileName });
+        continue;
+      }
+      const bucket = db.storage.from(ADJUSTMENT_VIDEO_BUCKET);
+      const view = await bucket.createSignedUrl(row.data_url as string, 3600);
+      if (view.error || !view.data) throw new Error(`Gagal membuka video: ${view.error?.message}`);
+      const download = await bucket.createSignedUrl(row.data_url as string, 3600, { download: fileName });
+      out.push({ videoUrl: view.data.signedUrl, downloadUrl: download.data?.signedUrl, fileName });
+    }
+    return out;
+  });
 }
 
 // =========================================================================
@@ -7283,6 +7401,7 @@ async function resetMrpCore(mrpId: string): Promise<void> {
   // ===== FASE HAPUS -- semua guard di atas sudah lolos, baru mulai ada operasi delete ===== //
 
   if (affectedInvoiceIds.length > 0) {
+    await purgeAdjustmentEvidenceOfInvoices(db, affectedInvoiceIds);
     const { error: delInvErr } = await db.from("vendor_invoices").delete().in("id", affectedInvoiceIds);
     if (delInvErr) throw new Error(`Reset MRP gagal di tabel "vendor_invoices": ${delInvErr.message}`);
   }

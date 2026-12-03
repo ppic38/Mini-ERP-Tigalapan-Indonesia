@@ -8,7 +8,8 @@ import { INTERNAL_ACCOUNTS, type InternalRole } from "../internal-auth";
 import { nextReadableId } from "./repo/ids";
 import { readPasswordCopy, savePasswordCopy } from "../auth/password-vault";
 import type { AduanPolaRow, Lengan, NotificationAudience } from "./types";
-import { localDateString, reassignAduanRowsVendor, resiGroupInvoiceLines, weightVariance } from "./derive";
+import { purgeAdjustmentEvidence, purgeAdjustmentEvidenceOfInvoices } from "./adjustmentPurge";
+import { adjustmentKindLabel, localDateString, reassignAduanRowsVendor, resiGroupInvoiceLines, weightVariance } from "./derive";
 import { getFlowSnapshot } from "./repo/snapshot";
 import { loadWeightTolerancePct } from "./weightToleranceServer";
 import { assertRollCodesUnique } from "./rollCodeServer";
@@ -947,8 +948,9 @@ export async function sysadminDeleteVendorInvoiceAdjustmentAction(adjustmentId: 
     if (inv.status === "APPROVED" || inv.status === "PAID") throw new Error(`Invoice ${inv.id} sudah ${inv.status} -- mundurkan statusnya ke menunggu review dulu sebelum item denda/reward dihapus.`);
     const { error: delErr } = await db.from("vendor_invoice_adjustments").delete().eq("id", adjustmentId);
     if (delErr) throw new Error(delErr.message);
+    await purgeAdjustmentEvidence(db, [adjustmentId]);
     await writeAuditLog("DELETE_VENDOR_INVOICE_ADJUSTMENT", "vendor_invoice_adjustments", adjustmentId, reason.trim(), { adjustment: adj, invoiceStatus: inv.status }, { deleted: true });
-    await notifyAffected(`Item ${adj.kind === "DENDA" ? "denda" : adj.kind === "REWARD" ? "reward" : "catatan"} “${adj.label}” pada invoice ${inv.id} dihapus Sysadmin — alasan: ${reason.trim()}. Nilai akhir invoice dihitung ulang.`, ["procurement"]);
+    await notifyAffected(`Item ${adj.kind === "TIDAK_ADA" ? "catatan" : adjustmentKindLabel(adj.kind).toLowerCase()} “${adj.label}” pada invoice ${inv.id} dihapus Sysadmin — alasan: ${reason.trim()}. Nilai akhir invoice dihitung ulang.`, ["procurement"]);
     await notifyAffected(`Item “${adj.label}” pada invoice ${inv.id} dihapus Sysadmin (alasan: ${reason.trim()}). Nilai akhir invoice dihitung ulang.`, ["vendorMaklon"], inv.vendor_produksi);
   });
 }
@@ -1949,6 +1951,7 @@ export async function sysadminVoidVendorInvoiceAction(invoiceId: string, reason:
 
     const { error: resetErr } = await db.from("delivery_kolis").update({ resi_invoiced_at: null }).in("id", koliIds);
     if (resetErr) throw new Error(resetErr.message);
+    await purgeAdjustmentEvidenceOfInvoices(db, [invoiceId]);
     const { error: delErr } = await db.from("vendor_invoices").delete().eq("id", invoiceId);
     if (delErr) throw new Error(`Koli sudah direset tapi gagal menghapus invoice: ${delErr.message}`);
 

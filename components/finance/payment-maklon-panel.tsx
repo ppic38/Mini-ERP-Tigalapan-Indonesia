@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useState } from "react";
 import { KpiCard } from "@/components/ui/kpi-card";
+import { EvidenceButton } from "@/components/mrp/adjustment-evidence";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
@@ -19,6 +20,9 @@ import {
   formatRupiah,
   invoiceKategoriBreakdown,
   invoiceKoliBreakdown,
+  adjustmentAmountText,
+  adjustmentKindClass,
+  adjustmentKindLabel,
   vendorInvoiceAdjustmentTotal,
   vendorInvoiceBadge,
   vendorInvoiceFinalAmount,
@@ -80,16 +84,17 @@ function InvoiceLinesDetail({
           <div className="font-sans text-[11px] font-medium uppercase tracking-wider text-text-muted">Denda / reward sesuai kontrak</div>
           <div className="mt-2">
             {inv.adjustments.map((a) => (
-              <div key={a.id} className="mt-1 flex items-center justify-between font-sans text-[11.5px] text-[#31414F]">
+              <div key={a.id} className="mt-1 flex items-center justify-between gap-2 font-sans text-[11.5px] text-[#31414F]">
                 <span>
-                  <span className={a.kind === "DENDA" ? "text-danger-fg" : a.kind === "REWARD" ? "text-success-fg" : "text-text-muted"}>
-                    {a.kind === "DENDA" ? "Denda" : a.kind === "REWARD" ? "Reward" : "Tidak ada sanksi"}
-                  </span>
+                  <span className={adjustmentKindClass(a.kind)}>{adjustmentKindLabel(a.kind)}</span>
                   {" — "}
                   {a.label}
                   {a.note && <span className="text-text-muted"> ({a.note})</span>}
                 </span>
-                <span className="font-mono">{a.kind === "TIDAK_ADA" ? "—" : (a.kind === "DENDA" ? "−" : "+") + formatRupiah(a.amount)}</span>
+                <span className="flex items-center gap-2 font-mono">
+                  <EvidenceButton adjustment={a} />
+                  {adjustmentAmountText(a)}
+                </span>
               </div>
             ))}
           </div>
@@ -515,15 +520,17 @@ export function PaymentMaklonPanel() {
       align: "right",
       render: (inv) => {
         const denda = vendorInvoiceAdjustmentTotal(inv, "DENDA");
+        const temuan = vendorInvoiceAdjustmentTotal(inv, "TEMUAN_REJECT");
         const reward = vendorInvoiceAdjustmentTotal(inv, "REWARD");
         const finalAmount = vendorInvoiceFinalAmount(inv);
         return (
           <>
             <div className="font-mono font-semibold">{formatRupiah(finalAmount)}</div>
-            {(denda > 0 || reward > 0) && (
+            {(denda > 0 || temuan > 0 || reward > 0) && (
               <div className="font-mono text-[10px] text-text-muted">
                 net {formatRupiah(inv.netTagihan)}
                 {denda > 0 && ` − denda ${formatRupiah(denda)}`}
+                {temuan > 0 && ` − temuan reject ${formatRupiah(temuan)}`}
                 {reward > 0 && ` + reward ${formatRupiah(reward)}`}
               </div>
             )}

@@ -459,7 +459,7 @@ type FlowActions = {
   setVendorInvoiceStatus: (invoiceId: string, status: VendorInvoice["status"]) => Promise<void>;
   /** Hitung ulang invoice vendor yang belum dibayar dari Master Data Harga Maklon terbaru; mengembalikan jumlah invoice yang berubah. */
   repriceVendorInvoices: () => Promise<number>;
-  addVendorInvoiceAdjustment: (invoiceId: string, input: { kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string }) => Promise<void>;
+  addVendorInvoiceAdjustment: (invoiceId: string, input: { kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string }) => Promise<string>;
   payVendorInvoices: (invoiceIds: string[], proof: { dataUrl: string; fileName?: string }) => Promise<void>;
   /** Penanda Finance "transaksi sudah dibuat" pada invoice vendor produksi (migration 0091) -- optimistic, status invoice tidak berubah. */
   setVendorInvoicesTxnCreated: (invoiceIds: string[], created: boolean) => Promise<void>;
@@ -1711,8 +1711,10 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
   // TIDAK dibuat optimistic -- adjustment baru butuh id baru dari server (nextReadableId), tidak
   // bisa dipastikan dari argumen saja tanpa risiko id sementara yang harus direkonsiliasi.
   addVendorInvoiceAdjustment: async (invoiceId, input) => {
-    await actions.addVendorInvoiceAdjustmentAction(invoiceId, input);
+    const res = await actions.addVendorInvoiceAdjustmentAction(invoiceId, input);
+    if (!res.ok) throw new Error(res.error);
     backgroundRefresh();
+    return res.data.id;
   },
   // TIDAK optimistic -- nomor unik dan DP/sisa dihitung/dicek di server; hasilnya dimuat ulang sesudah sukses.
   savePaymentProposal: async (input) => {
