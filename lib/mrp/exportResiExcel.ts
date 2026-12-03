@@ -1,6 +1,6 @@
 import type { CellFormulaValue, CellValue as XlsxCellValue, Workbook, Worksheet } from "exceljs";
 import { VENDOR_PRODUKSI } from "./seed";
-import { skuWarnaFor, warnaWithUsia, type WarehouseReceivableGroup } from "./derive";
+import { mokaItemName, warnaWithUsia, type WarehouseReceivableGroup } from "./derive";
 
 // Unduh Excel per resi (Warehouse > Penerimaan, owner 2026-11-04): satu file per batch pengiriman (resi) berisi dua sheet --
 //  - "Rincian Item": satu baris per isi koli (koli, warna, lengan, size, jenis, qty, HPP/item, nilai HPP), blok info resi di atas.
@@ -35,7 +35,7 @@ const sizeRank = (s: string) => {
 const cmpSize = (a: string, b: string) => sizeRank(a) - sizeRank(b) || a.localeCompare(b, "id-ID", { numeric: true });
 const cmpLengan = (a: string, b: string) => (a === b ? 0 : a === "PENDEK" ? -1 : 1);
 const lenganLabel = (l: string) => (l === "PENDEK" ? "Pendek" : "Panjang");
-const itemMokaOf = (warna: string, usia: string | undefined, lengan: string, size: string) => `${skuWarnaFor(warna, usia as "KIDS" | "DEWASA" | undefined)} ${lengan === "PENDEK" ? "PDK" : "PJG"} ${size}`;
+const itemMokaOf = (warna: string, usia: string | undefined, lengan: string, size: string) => mokaItemName(warna, usia as "KIDS" | "DEWASA" | undefined, lengan, size);
 const jenisLabel = (k: string) => (k === "FG" ? "Finish Good" : k === "REWORK" ? "Rework" : "Reject");
 
 type CellValue = string | number | null | { formula: string; result: string | number | null };

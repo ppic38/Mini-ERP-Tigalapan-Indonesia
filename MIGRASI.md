@@ -1,5 +1,13 @@
 # Migrasi Project — Status & Riwayat
 
+## Warehouse Download PO dan Download Excel: item MLS tidak lagi jatuh ke item hitam reguler (2026-12-03, tanpa migration) [moka-mls-excel]
+Kasus owner (CECEP, W42_HITAM_MLS, resi 12484 koli 35, XS size tambahan Kids): nama item di unduhan Warehouse menjadi item hitam reguler. Temuan dari kode: (1) Download Excel (per resi) dan Excel Pengiriman-per-Resi belum memakai ejaan berstrip MLS yang sudah dipakai Download PO; (2) di Download PO, item MLS yang tidak ada di template masih dicocokkan longgar atau lewat nama / SKU Master warna dasar, sehingga "HITAM-24S-PDK XS" masuk ke "HITAM 24S PDK XS" tanpa peringatan.
+- `mokaItemName` / `isMlsOnBaseWarna` (derive.ts) dipakai Download PO dan kedua Excel. MLS: hanya cocok persis / berstrip (`strictName`); yang tidak ada di template dilaporkan "tidak ditemukan". Warna yang sudah memuat KID tidak diberi KID dua kali.
+- Panel resi Warehouse menampilkan penanda "Kids" di kolom Size.
+- Data dicek owner (SQL baca-saja): XS koli 35 tersimpan usia KIDS, jadi tidak ada data yang perlu dibetulkan. File PO resi 12484 unduhan 2026-12-02 09:03 sudah masuk "HITAM-KID-24S-PDK XS"; unduhan sebelumnya masuk "HITAM KID 24S PDK XS".
+- Diuji: skrip penamaan, template Moka asli (sheet PO dari unduhan resi 12484): semua ukuran Kids PDK/PJG cocok, dewasa cocok kecuali XS (HITAM-24S-PDK/PJG XS tidak ada di template, kini dilaporkan). tsc dan eslint tanpa temuan baru. BELUM dicoba di layar.
+- Belum diubah: fungsi snapshot WMS (migration 0074) mencari SKU tanpa melihat usia.
+
 ## Procurement: Set Delivery sebelum lunas dari Paying Voucher (2026-12-03, tanpa migration) [antar-sebelum-lunas]
 Owner: supplier sudah mengantar material (sudah DP) tetapi Finance hanya memproses pelunasan hari tertentu, sehingga vendor tidak bisa Good Receive.
 - Riwayat Paying Voucher, panel rincian invoice belum dibayar: tombol **Set Delivery sebelum lunas** (tanggal, alasan wajib, surat jalan opsional). Aksi `setInvoiceEarlyDeliveryAction`: INVOICED -> DELIVERY + `early_release` (mekanisme migration 0089 yang sama dengan "terima lebih awal" Sysadmin). Syarat: PO Material disetujui penuh, ada vendor tujuan, bukan PV pengganti klaim. Tercatat di log aksi internal; notifikasi ke Finance dan vendor.

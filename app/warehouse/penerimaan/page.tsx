@@ -16,7 +16,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { Button } from "@/components/ui/button";
 import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
 import { useMrpStore } from "@/lib/mrp/store";
-import { formatDate, formatPcs, formatRupiah, localDateString, skuKategoriLookup, skuWarnaFor, warehouseReceivableGroups, warnaWithUsia, type WarehouseReceivableGroup } from "@/lib/mrp/derive";
+import { formatDate, formatPcs, formatRupiah, localDateString, isMlsOnBaseWarna, mokaItemName, skuKategoriLookup, skuWarnaFor,warehouseReceivableGroups, warnaWithUsia, type WarehouseReceivableGroup } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 
 // Di luar komponen supaya referensinya stabil (popup Download memakainya sebagai dependensi memo).
@@ -196,7 +196,10 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
                 <td className="px-3 py-1.5">
                   {it.warna} · {it.lengan}
                 </td>
-                <td className="px-3 py-1.5">{it.size}</td>
+                <td className="px-3 py-1.5">
+                  {it.size}
+                  {it.usia === "KIDS" && <span className="ml-1.5 rounded bg-info-bg px-1.5 py-0.5 font-sans text-[9px] font-semibold text-info-fg">Kids</span>}
+                </td>
                 <td className="px-3 py-1.5">{it.kind === "FG" ? "FG" : it.kind === "REWORK" ? "Rework" : "Reject"}</td>
                 <td className="px-3 py-1.5 text-right font-mono">{formatPcs(it.qty)}</td>
                 <td className="px-3 py-1.5 text-right font-mono">
@@ -389,8 +392,9 @@ export default function WarehousePenerimaanPage() {
           // Item Kids: nama varian Kids ("BEIGE 24S" + Kids -> "BEIGE 24S KID" -> mapping "BEIGE KID 24S"), supaya tidak tertukar dengan item dewasa warna yang sama.
           const warna = warnaWithUsia(it.warna, it.usia);
           const skuWarna = skuWarnaFor(it.warna, it.usia);
-          const itemMoka = `${skuWarna} ${it.lengan === "PENDEK" ? "PDK" : "PJG"} ${it.size}`;
-          const itemName = nameByKey.get(`${warna}|${it.lengan}|${it.size}`) ?? nameByKey.get(`${skuWarna}|${it.lengan}|${it.size}`) ?? itemMoka;
+          const itemMoka = mokaItemName(it.warna, it.usia, it.lengan, it.size);
+          // MLS: nama Master SKU warna dasar (item reguler) tidak dipakai.
+          const itemName = nameByKey.get(`${warna}|${it.lengan}|${it.size}`) ?? (isMlsOnBaseWarna(it.warna, it.usia) ? undefined : nameByKey.get(`${skuWarna}|${it.lengan}|${it.size}`)) ?? itemMoka;
           const key = [noKoli, itemName, type].join("|");
           const cur = merged.get(key);
           if (cur) cur.qty += it.qty;

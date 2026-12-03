@@ -57,6 +57,8 @@ export type MokaPoItem = {
   /** Lengan dan size item (dipakai kolom "JENIS LENGAN DAN UKURAN" di file HPP xlsx). */
   lengan?: "PENDEK" | "PANJANG";
   size?: string;
+  /** Hanya cocok dengan nama persis / ejaan berstrip (item MLS): tanpa pencocokan longgar, supaya tidak jatuh ke item reguler yang namanya mirip. */
+  strictName?: boolean;
 };
 
 /** Satu baris template Moka yang terisi (ada Supplier Email), dipakai file HPP xlsx. `name` = isi kolom Items Name template (urutan sama dengan template). */
@@ -180,7 +182,7 @@ export function buildMokaPoCsv(templateText: string, supplierEmail: string, item
       r = byName.get(norm(nm)) ?? byName.get(dashedLengan(nm));
     }
     for (const nm of names) {
-      if (r !== undefined) break;
+      if (r !== undefined || it.strictName) break;
       const ln = looseName(nm);
       if (!looseDup.has(ln)) r = byLoose.get(ln);
     }

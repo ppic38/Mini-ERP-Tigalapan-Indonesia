@@ -4581,8 +4581,23 @@ export function skuWarnaFor(warna: string, usia?: Usia | null): string {
   return pricingWarnaAliases.get(isKid ? warna : `${warna} KID`) ?? kidVariantOf(pricingWarnaAliases.get(base) ?? base);
 }
 
+/** Warna MLS yang Mapping Warna-nya mengarah ke warna dasar (HITAM MLS 24S -> "HITAM 24S"): di Moka item-nya berstrip dan TERPISAH dari item reguler warna dasar itu. */
+export function isMlsOnBaseWarna(warna: string, usia?: Usia | null): boolean {
+  return /\bMLS\b/i.test(warna) && !/\bMLS\b/i.test(skuWarnaFor(warna, usia));
+}
+
+/** Nama "Item (MOKA)" unduhan Warehouse (Download PO dan Download Excel): "{warna SKU} PDK|PJG {size}"; MLS memakai ejaan berstrip Moka ("HITAM-24S-PDK L",
+ *  "HITAM-KID-24S-PDK XS") supaya tidak jatuh ke item hitam reguler. */
+export function mokaItemName(warna: string, usia: Usia | null | undefined, lengan: string, size: string): string {
+  const skuWarna = skuWarnaFor(warna, usia);
+  const kode = lengan === "PENDEK" ? "PDK" : "PJG";
+  return isMlsOnBaseWarna(warna, usia) ? `${skuWarna.replace(/ +/g, "-")}-${kode} ${size}` : `${skuWarna} ${kode} ${size}`;
+}
+
 /** Nama varian Kids di Moka dari nama dewasa di SKU: "X 24S" -> "X KID 24S"; "X 30S" -> "X KID" (Kids 30S di Moka tanpa angka benang, kategori KIDS); "X + RIB" -> "X KID + RIB". */
 function kidVariantOf(base: string): string {
+  // Nama yang sudah memuat KID (mis. "HITAM KID 24S") tidak diberi KID kedua kali.
+  if (/\bKID\b/.test(base)) return base;
   const rib = /^(.*\S)\s+\+\s+RIB$/.exec(base);
   if (rib) return `${rib[1]} KID + RIB`;
   const m = /^(.*\S)\s+(\d+S)$/.exec(base);

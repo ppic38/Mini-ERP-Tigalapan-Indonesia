@@ -1,7 +1,7 @@
 import { alertDialog } from "@/components/ui/confirm-dialog";
 import { buildMokaPoCsv, downloadCsv, type MokaPoItem } from "@/lib/mrp/exportMokaPo";
 import { downloadMokaPoExcel } from "@/lib/mrp/exportMokaHppExcel";
-import { skuWarnaFor, warnaWithUsia, localDateString, type WarehouseReceivableGroup } from "@/lib/mrp/derive";
+import { isMlsOnBaseWarna, mokaItemName, skuWarnaFor, warnaWithUsia, localDateString, type WarehouseReceivableGroup } from "@/lib/mrp/derive";
 import type { ItemSellingPriceRow } from "@/lib/mrp/masterData";
 
 /** Download PO (owner 2026-11-10): isi template Moka "Import - Items Purchase Order" dari resi terpilih. Item digabung per Item (MOKA) (qty dijumlah, HPP rata-rata tertimbang); reject tidak ikut (tanpa HPP).
@@ -27,13 +27,13 @@ export async function runMokaPoDownload(
         const warna = warnaWithUsia(it.warna, it.usia);
         const skuWarna = skuWarnaFor(it.warna, it.usia);
         // Warna MLS (mis. HITAM MLS 24S) memakai item berstrip di Moka ("HITAM-24S-PDK L", "HITAM-KID-24S-PDK XS"), terpisah dari item hitam reguler ("HITAM 24S PDK L").
-        // Mapping Warna tetap mengarah ke warna dasar (dipakai harga jual / kategori Master SKU), jadi ejaan berstrip dibentuk khusus di unduhan ini.
-        const mokaWarna = /\bMLS\b/i.test(it.warna) && skuWarna !== it.warna ? skuWarna.replace(/ +/g, "-") : skuWarna;
-        const itemMoka = `${mokaWarna} ${it.lengan === "PENDEK" ? "PDK" : "PJG"} ${it.size}`;
-        const master = skuByKey.get(`${warna}|${it.lengan}|${it.size}`) ?? skuByKey.get(`${skuWarna}|${it.lengan}|${it.size}`);
+        // Mapping Warna tetap mengarah ke warna dasar (dipakai harga jual / kategori Master SKU), jadi ejaan berstrip dibentuk khusus untuk Moka (mokaItemName).
+        // Nama / SKU Master milik warna dasar TIDAK dipakai sebagai cadangan untuk MLS: item MLS yang tidak ada di template dilaporkan, bukan dialihkan ke item reguler.
+        const itemMoka = mokaItemName(it.warna, it.usia, it.lengan, it.size);
+        const master = skuByKey.get(`${warna}|${it.lengan}|${it.size}`) ?? (isMlsOnBaseWarna(it.warna, it.usia) ? undefined : skuByKey.get(`${skuWarna}|${it.lengan}|${it.size}`));
         // Item RIB di Moka tidak memuat PDK/PJG ("BENHUR KID + RIB XS", "HITAM + RIB L"): cadangan pencocokan tanpa lengan.
         const alt = skuWarna.includes("+ RIB") ? [`${skuWarna} ${it.size}`] : undefined;
-        const cur = acc.get(itemMoka) ?? { itemMoka, itemName: master?.itemName ?? null, alt, sku: master?.sku ?? null, qty: 0, hppPerItem: null, nilai: 0, qtyCost: 0, lengan: it.lengan, size: it.size };
+        const cur = acc.get(itemMoka) ?? { itemMoka, itemName: master?.itemName ?? null, alt, sku: master?.sku ?? null, strictName: isMlsOnBaseWarna(it.warna, it.usia), qty: 0, hppPerItem: null, nilai: 0, qtyCost: 0, lengan: it.lengan, size: it.size };
         cur.qty += it.qty;
         if (it.hppPerItem > 0) {
           cur.nilai += it.qty * it.hppPerItem;
@@ -42,7 +42,7 @@ export async function runMokaPoDownload(
         acc.set(itemMoka, cur);
       }
     }
-    const items: MokaPoItem[] = Array.from(acc.values()).map((x) => ({ itemMoka: x.itemMoka, itemName: x.itemName, alt: x.alt, sku: x.sku, qty: x.qty, hppPerItem: x.qtyCost > 0 ? x.nilai / x.qtyCost : null, lengan: x.lengan, size: x.size }));
+    const items: MokaPoItem[] = Array.from(acc.values()).map((x) => ({ itemMoka: x.itemMoka, itemName: x.itemName, alt: x.alt, sku: x.sku, strictName: x.strictName, qty: x.qty, hppPerItem: x.qtyCost > 0 ? x.nilai / x.qtyCost : null, lengan: x.lengan, size: x.size }));
     const res = buildMokaPoCsv(templateText, supplierEmail, items);
     if (res.error) {
       await alertDialog({ title: "Template tidak bisa dipakai", message: res.error, tone: "danger" });
