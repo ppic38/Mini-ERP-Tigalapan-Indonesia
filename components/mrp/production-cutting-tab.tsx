@@ -7,6 +7,7 @@ import { Info } from "lucide-react";
 import { NumberInput } from "@/components/mrp/number-input";
 import { StatusPill } from "@/components/ui/status-pill";
 import { RollTargetNote } from "@/components/mrp/roll-target-note";
+import { RollDetailModal } from "@/components/mrp/roll-detail-modal";
 import { estimateRollTarget } from "@/lib/mrp/rollTarget";
 import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
@@ -800,7 +801,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
 
   // Panel "List roll" untuk aduan pola terpilih -- dirender tepat di bawah tabel lengan-nya.
   const builderPanel =selectedGroup && visibleLines.length > 0 ? (
-            <div className="border-t border-[#CFE0EF] bg-info-bg p-4">
+            <div className="border-t border-[#CFE0EF] bg-info-bg p-4 max-md:p-3">
               <div className="font-sans text-xs font-semibold text-info-fg">
                 {selectedGroup.kode} · {selectedGroup.lengan} — roll yang akan di-resting
               </div>
@@ -815,7 +816,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                 </div>
               </div>
 
-              <div className="mt-2 overflow-x-auto rounded-md border border-[#CFE0EF] bg-white max-md:mt-3 max-md:rounded-2xl max-md:border-[#E5E7EB]">
+              <div className="vp-line-list mt-2 overflow-x-auto rounded-md border border-[#CFE0EF] bg-white max-md:mt-3 max-md:rounded-2xl max-md:border-[#E5E7EB]">
                 <div
                   className="m-hide grid min-w-[1130px] gap-x-4 bg-[#F7F9FB] px-4 py-2 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted"
                   style={{ gridTemplateColumns: LIST_GRID }}
@@ -831,13 +832,14 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                 {visibleLines.length === 0 && (
                   <div className="px-3 py-4 text-center font-sans text-[11px] text-text-muted">Belum ada roll di list — klik &quot;+ Tambah roll&quot; untuk memilih warna dan jumlah roll.</div>
                 )}
-                {visibleLines.map((l) => {
+                {visibleLines.map((l, lineIndex) => {
                   const variance = rollVariance(l.roll, l.netKg);
                   const target = lineTargets.get(l.id);
                   return (
                     <div key={l.id} className="vp-line m-stack grid min-w-[1130px] items-center gap-x-4 border-t border-[#F1F4F7] px-4 py-3 font-sans text-xs text-[#31414F] max-md:gap-y-2 max-md:py-3" style={{ gridTemplateColumns: LIST_GRID }}>
                       <span data-label="Roll" className="flex min-w-0 flex-col gap-0.5">
                         <span className="font-medium">
+                          <span className="mr-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#EEF2F7] px-1 font-mono text-[10px] text-text-muted md:hidden">{lineIndex + 1}</span>
                           {l.roll.warna}
                           {l.roll.isReplacement && <span className="ml-1.5 font-mono text-[10px] text-success-fg">(roll pengganti)</span>}
                         </span>
@@ -1465,13 +1467,15 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                     </span>
                     <span className="text-center max-md:[&>button]:w-full">
                       <Button onClick={() => toggleSessionExpanded(g.key)} variant="accent" size="xs" className="max-md:min-h-10 max-md:rounded-full max-md:text-[12.5px]">
-                        {isExpanded ? "Tutup" : "Lihat roll →"}
+                        {/* Desktop membuka popup (RollDetailModal); HP tombol yang sama menjadi latar "Tutup" pop-up .vp-sheet. */}
+                        <span className="md:hidden">{isExpanded ? "Tutup" : "Lihat roll →"}</span>
+                        <span className="max-md:hidden">Lihat roll →</span>
                       </Button>
                     </span>
                   </div>
                   {isExpanded && (
-                    // HP: daftar roll jadi pop-up di tengah layar (lihat .vp-sheet di globals.css); ketuk di luar = Tutup.
-                    <div className="vp-sheet bg-[#FAFBFC]">
+                    // HP: daftar roll jadi pop-up di tengah layar (lihat .vp-sheet di globals.css); ketuk di luar = Tutup. Desktop: RollDetailModal di bawah.
+                    <div className="vp-sheet bg-[#FAFBFC] md:hidden">
                       <div className="sticky top-0 z-10 flex items-baseline justify-between gap-3 border-b border-[#E5E7EB] bg-white px-4 pb-3 pt-4 font-sans md:hidden">
                         <span className="text-[16px] font-bold text-text-primary">{distinctWarna}</span>
                         <span className="text-[12px] text-text-muted">
@@ -1557,6 +1561,16 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                         );
                       })}
                     </div>
+                  )}
+                  {isExpanded && (
+                    <RollDetailModal
+                      title={`${g.kode} · ${g.lengan === "PENDEK" ? "Pendek" : "Panjang"} · ${distinctWarna}`}
+                      info={[...(g.partTotal > 1 ? [`Resting ke-${g.partNo} dari ${g.partTotal}`] : []), `Resting ${formatDateTime(g.restingAt)}`]}
+                      batches={g.batches}
+                      aduanRows={detail?.aduanRows ?? []}
+                      invoices={invoices}
+                      onClose={() => toggleSessionExpanded(g.key)}
+                    />
                   )}
                 </div>
               );

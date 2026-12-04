@@ -1,5 +1,17 @@
 # Migrasi Project — Status & Riwayat
 
+## Vendor Produksi HP: daftar roll sebelum Resting jadi kartu ringkas (2026-12-04, tanpa migration) [kartu-roll]
+Owner: tampilan input resting di HP terlalu panjang; dibuat minimalis, satu roll satu kartu kecil supaya rollnya jelas.
+- Penyebab: aturan CSS `.vp-line` masih memakai nama kolom lama (Warna, Code roll, Selisih), sehingga nama roll dan target turun ke bawah semua isian.
+- Kartu per roll: nomor urut, warna + code roll, Claim/Hapus; lalu berat kotor + target; lalu Bersih | Gramasi | Setting sejajar (`app/globals.css`, `production-cutting-tab.tsx`). Desktop tidak berubah.
+- Diuji dengan data contoh di browser (320, 375, dan 1280 px). BELUM dicoba di HP asli.
+
+## Vendor Produksi: "Lihat roll" jadi popup ringkas di desktop (2026-12-04, tanpa migration) [popup-roll]
+Owner: klik "Lihat roll" (Input Resting dan Cutting) membuka popup, bukan melebar di bawah baris; informasinya minimalis dan tampilannya presisi.
+- `components/mrp/roll-detail-modal.tsx` (baru): tabel per roll (code roll, gramasi, setting, per size, hasil/target, yield) dan total. Kolom Warna dan Cutting hanya muncul bila berbeda antar roll; keterangan persetujuan, bruto di luar range, hasil sisa kain, dan alih size hanya pada roll yang memilikinya. Tutup lewat X, Esc, atau klik di luar.
+- `components/mrp/production-cutting-tab.tsx`: desktop memakai popup; HP (< 1024px) tetap pop-up `.vp-sheet` seperti sebelumnya.
+- Diuji dengan data contoh di browser (1280x720). BELUM dicoba dengan data asli.
+
 ## Procurement > Invoice Vendor: jenis "Temuan Reject", bukti gambar/video, dan perbaikan ketik di panel samping (2026-12-03, MIGRATION 0095) [temuan-reject]
 Owner: tambah jenis "Temuan Reject"; isian Label/Nominal hanya menerima satu huruf per klik; denda/temuan bisa dilampiri gambar (maks 5) dan video tanpa memboroskan data (dibuka di tab lain).
 - **Bug ketik:** `components/ui/side-panel.tsx` menjalankan ulang efek (merebut fokus) tiap render karena `onClose` selalu fungsi baru. Kini efek hanya bergantung pada `open`. Berlaku untuk SEMUA form di panel samping.
