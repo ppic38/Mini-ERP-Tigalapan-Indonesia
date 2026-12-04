@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Procurement > Purchase Order: label status warna biasa dan selebar sama (2026-12-04, tanpa migration) [po-status-biasa]
+Owner menolak delapan warna pekat [po-status-level] dan lebar label yang berbeda-beda. Kini memakai warna label bawaan aplikasi, tiga saja: merah (Approval PO, PV Material, Paid; WAITING ...), kuning (Delivery Material, Receiving Material, Cutting; PRODUCTION, DELIVERY), hijau (Done FG, Delivery FG; INVOICE, PAID, FULLY PAID), abu-abu di luar alur. Lebar sama: 140 px (PO Material), 176 px (PO Produksi). Satu status per baris tetap. Hanya `app/procurement/po-approval/page.tsx`.
+
 ## Procurement > Purchase Order: satu status per baris, warna menurut tingkat progres (2026-12-04, tanpa migration) [po-status-level]
 Owner: di baris kelompok tiap status berada di barisnya sendiri (urut dari progres paling awal), dan warna menunjukkan tingkat progres: merah (paling lambat) -> kuning -> hijau (final). PO Material: Approval PO, PV Material, Paid, Delivery Material, Receiving Material, Cutting, Done FG, Delivery FG. PO Produksi: WAITING APPROVAL, WAITING MATERIAL / PARTIAL WAITING MATERIAL, PARTIAL PRODUCTION, PRODUCTION, DELIVERY, INVOICE, PAID, FULLY PAID. Dibatalkan dan PO dipindahkan abu-abu (di luar alur). Bentuk label tetap bawaan. Hanya `app/procurement/po-approval/page.tsx`.
 

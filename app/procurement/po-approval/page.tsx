@@ -75,60 +75,52 @@ const MATERIAL_GROUP_BG = { rib: "bg-[#F5F8FF]", kerah: "bg-[#F5FBF7]", manset: 
 const DOWNLOAD_BTN =
   "h-[26px] w-[128px] whitespace-nowrap border-[#16A34A] py-0 text-[#16A34A] hover:border-[#16A34A] hover:bg-[#16A34A] hover:text-white disabled:hover:bg-white disabled:hover:text-[#16A34A]";
 
-// Warna status menurut tingkat progres (owner 2026-12-04): merah (paling lambat) -> kuning -> hijau (final).
-const LEVEL_CLASS = [
-  "bg-[#FECACA] text-[#991B1B]",
-  "bg-[#FED7AA] text-[#9A3412]",
-  "bg-[#FDE68A] text-[#92400E]",
-  "bg-[#FEF08A] text-[#854D0E]",
-  "bg-[#ECFC9B] text-[#4D7C0F]",
-  "bg-[#D9F99D] text-[#3F6212]",
-  "bg-[#BBF7D0] text-[#166534]",
-  "bg-[#86EFAC] text-[#14532D]",
-];
-
-// Tingkat tiap status; urutan kunci = urutan tampil di baris kelompok. Status di luar alur (Dibatalkan, dipindahkan) tidak terdaftar = abu-abu.
-const STATUS_LEVEL: Record<string, number> = {
+// Status tabel PO (owner 2026-12-04): label bawaan aplikasi, merah (masih awal) -> kuning (berjalan) -> hijau (final).
+// Urutan kunci = urutan tampil di baris kelompok. Status di luar alur (Dibatalkan, dipindahkan) tidak terdaftar = abu-abu.
+const STATUS_TONE: Record<string, PillTone> = {
   // PO Material
-  "Approval PO": 0,
-  "PV Material": 1,
-  Paid: 2,
-  "Delivery Material": 3,
-  "Receiving Material": 4,
-  Cutting: 5,
-  "Done FG": 6,
-  "Delivery FG": 7,
+  "Approval PO": "danger",
+  "PV Material": "danger",
+  Paid: "danger",
+  "Delivery Material": "warning",
+  "Receiving Material": "warning",
+  Cutting: "warning",
+  "Done FG": "success",
+  "Delivery FG": "success",
   // PO Produksi
-  "WAITING APPROVAL": 0,
-  "WAITING MATERIAL": 1,
-  "PARTIAL WAITING MATERIAL": 1,
-  "PARTIAL PRODUCTION": 2,
-  PRODUCTION: 3,
-  DELIVERY: 4,
-  INVOICE: 5,
-  PAID: 6,
-  "FULLY PAID": 7,
+  "WAITING APPROVAL": "danger",
+  "WAITING MATERIAL": "danger",
+  "PARTIAL WAITING MATERIAL": "danger",
+  "PARTIAL PRODUCTION": "warning",
+  PRODUCTION: "warning",
+  DELIVERY: "warning",
+  INVOICE: "success",
+  PAID: "success",
+  "FULLY PAID": "success",
 };
 
-function statusPill(label: string, text: string = label) {
-  const level = STATUS_LEVEL[label];
+// Semua label di satu tabel selebar sama (PO Produksi lebih lebar karena nama statusnya panjang).
+const MATERIAL_STATUS_W = "w-[140px]";
+const MAKLON_STATUS_W = "w-[176px]";
+
+function statusPill(label: string, width: string, text: string = label) {
   return (
-    <StatusPill key={label} tone="neutral" className={`whitespace-nowrap ${level === undefined ? "" : LEVEL_CLASS[level]}`}>
+    <StatusPill key={label} tone={STATUS_TONE[label] ?? "neutral"} className={`${width} justify-center whitespace-nowrap`}>
       {text}
     </StatusPill>
   );
 }
 
 /** Isi kolom Status di baris kelompok: semua status di dalamnya terlihat tanpa membuka kelompok, satu status satu baris (jumlah PO ditulis kalau lebih dari satu status). */
-function statusTally<T>(labelOf: (row: T) => string) {
+function statusTally<T>(labelOf: (row: T) => string, width: string) {
   return function StatusTally(rows: T[]) {
     const counts = new Map<string, number>();
     for (const r of rows) counts.set(labelOf(r), (counts.get(labelOf(r)) ?? 0) + 1);
-    const order = Object.keys(STATUS_LEVEL);
+    const order = Object.keys(STATUS_TONE);
     const entries = Array.from(counts).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
     return (
       <span className="inline-flex flex-col items-center gap-1 align-middle">
-        {entries.map(([label, n]) => statusPill(label, entries.length > 1 ? `${n} ${label}` : label))}
+        {entries.map(([label, n]) => statusPill(label, width, entries.length > 1 ? `${n} ${label}` : label))}
       </span>
     );
   };
@@ -324,8 +316,8 @@ export default function PoApprovalPage() {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: statusTally((p: MaterialPO) => materialStatus(p).label),
-      render: (p) => statusPill(materialStatus(p).label),
+      aggregate: statusTally((p: MaterialPO) => materialStatus(p).label, MATERIAL_STATUS_W),
+      render: (p) => statusPill(materialStatus(p).label, MATERIAL_STATUS_W),
     },
     {
       key: "aksi",
@@ -402,8 +394,8 @@ export default function PoApprovalPage() {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: statusTally((p: MaklonPO) => maklonPoBadgeWithApproval(p, vendorInvoices).label),
-      render: (p) => statusPill(maklonPoBadgeWithApproval(p, vendorInvoices).label),
+      aggregate: statusTally((p: MaklonPO) => maklonPoBadgeWithApproval(p, vendorInvoices).label, MAKLON_STATUS_W),
+      render: (p) => statusPill(maklonPoBadgeWithApproval(p, vendorInvoices).label, MAKLON_STATUS_W),
     },
     {
       key: "progress",
