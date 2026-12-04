@@ -71,6 +71,10 @@ function RateBadge({ explanation }: { explanation: { sources: ("PKS" | "Standar"
 // jelas 1 pasang, TIDAK dipakai untuk kolom Roll/Est. Kain (warna default, dianggap "kolom utama").
 const MATERIAL_GROUP_BG = { rib: "bg-[#F5F8FF]", kerah: "bg-[#F5FBF7]", manset: "bg-[#FFF8F0]" };
 
+// Tabel PO (owner 2026-12-04): tombol Aksi hijau berlatar putih dengan ukuran sama; isi tabel tidak tebal.
+const DOWNLOAD_BTN = "h-[26px] w-[128px] whitespace-nowrap border-success py-0 font-normal text-success-fg hover:border-success hover:bg-success-bg";
+const PLAIN_PILL = "font-sans text-[11px] font-normal";
+
 export default function PoApprovalPage() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -242,23 +246,30 @@ export default function PoApprovalPage() {
   ];
   const materialColumns: ColumnDef<MaterialPO>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (p) => <SysadminActionsBar compact actions={materialPoCorrections(p)} /> },
-    { key: "mrp", label: "No. MRP", default: true, aggregate: aggSame((p) => p.mrpId), render: (p) => <span className="font-mono">{p.mrpId}</span> },
-    { key: "supplier", label: "Supplier", default: true, aggregate: aggSame((p) => p.supplier || "Belum ada supplier"), render: (p) => p.supplier || <span className="text-text-muted">Belum ada supplier</span> },
+    { key: "mrp", label: "No. MRP", default: false, aggregate: aggSame((p) => p.mrpId), render: (p) => p.mrpId },
+    {
+      key: "supplier",
+      label: "Jumlah Supplier",
+      default: true,
+      sortValue: (p) => p.supplier,
+      aggregate: (rows) => `${new Set(rows.map((p) => p.supplier).filter(Boolean)).size} Supplier`,
+      render: (p) => (p.supplier ? <span title={p.supplier}>1 Supplier</span> : <span className="text-text-muted">Belum ada supplier</span>),
+    },
     { key: "vendor", label: "Vendor", default: true, aggregate: aggSame((p) => vendorName(p.vendorProduksi)), render: (p) => vendorName(p.vendorProduksi) },
-    { key: "roll", label: "Roll", default: true, align: "right", aggregate: aggSum((p) => p.rollCount, (n) => <span className="font-semibold">{n.toLocaleString("id-ID", { maximumFractionDigits: 2 })}</span>), render: (p) => <span className="font-mono">{p.rollCount}</span> },
-    { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((p) => p.amount, (n) => <span className="font-semibold">{formatRupiah(n)}</span>), render: (p) => <span className="font-mono">{formatRupiah(p.amount)}</span> },
+    { key: "roll", label: "Roll", default: true, aggregate: aggSum((p) => p.rollCount), render: (p) => p.rollCount },
+    { key: "nilai", label: "Nilai", default: true, aggregate: aggSum((p) => p.amount, formatRupiah), render: (p) => formatRupiah(p.amount) },
     { key: "entitas", label: "Entitas", default: true, aggregate: aggSame((p) => (poEntitasFinalized(p) ? p.entity : "")), render: (p) => (poEntitasFinalized(p) && p.entity ? p.entity : <span className="text-text-muted">—</span>) },
     { key: "sumber", label: "Sumber", default: false, render: (p) => <RateBadge explanation={materialRateExplanation(hargaKain, hargaKainPks, p.supplier, p.colorBreakdown)} /> },
-    { key: "approval", label: "Approval", default: false, aggregate: aggSame((p) => approvalLabel(p)), render: (p) => <StatusPill tone={p.approved ? "success" : "warning"}>{approvalLabel(p)}</StatusPill> },
+    { key: "approval", label: "Approval", default: false, aggregate: aggSame((p) => approvalLabel(p)), render: (p) => <StatusPill tone={p.approved ? "success" : "warning"} className={PLAIN_PILL}>{approvalLabel(p)}</StatusPill> },
     {
       key: "status",
       label: "Status",
       default: true,
       aggregate: aggSame(
         (p) => materialStatus(p).label,
-        (v) => <StatusPill tone={allMaterialPOs.map(materialStatus).find((x) => x.label === v)?.tone ?? "neutral"}>{v}</StatusPill>
+        (v) => <StatusPill tone={allMaterialPOs.map(materialStatus).find((x) => x.label === v)?.tone ?? "neutral"} className={PLAIN_PILL}>{v}</StatusPill>
       ),
-      render: (p) => <StatusPill tone={materialStatus(p).tone}>{materialStatus(p).label}</StatusPill>,
+      render: (p) => <StatusPill tone={materialStatus(p).tone} className={PLAIN_PILL}>{materialStatus(p).label}</StatusPill>,
     },
     {
       key: "aksi",
@@ -277,6 +288,7 @@ export default function PoApprovalPage() {
               title="Download semua PO Material di kelompok ini jadi 1 file"
               variant="ghost"
               size="xs"
+              className={DOWNLOAD_BTN}
             >
               Download PO ({pos.length})
             </Button>
@@ -285,7 +297,7 @@ export default function PoApprovalPage() {
       },
       render: (p) => (
         <span onClick={(e) => e.stopPropagation()}>
-          <Button onClick={() => setDownloadReq({ kind: "material", pos: [p], baseName: `PO-${p.id}` })} disabled={!p.supplier} title={!p.supplier ? "Tetapkan vendor material dulu" : undefined} variant="ghost" size="xs">
+          <Button onClick={() => setDownloadReq({ kind: "material", pos: [p], baseName: `PO-${p.id}` })} disabled={!p.supplier} title={!p.supplier ? "Tetapkan vendor material dulu" : undefined} variant="ghost" size="xs" className={DOWNLOAD_BTN}>
             Download PO
           </Button>
         </span>
@@ -299,10 +311,10 @@ export default function PoApprovalPage() {
     { label: "Approval", options: ["Menunggu", "Sudah"], test: (p, v) => approvalLabel(p) === v },
   ];
   const maklonColumns: ColumnDef<MaklonPO>[] = [
-    { key: "mrp", label: "No. MRP", default: true, aggregate: aggSame((p) => p.mrpId), render: (p) => <span className="font-mono">{p.mrpId}</span> },
+    { key: "mrp", label: "No. MRP", default: false, aggregate: aggSame((p) => p.mrpId), render: (p) => p.mrpId },
     { key: "vendor", label: "Vendor", default: true, aggregate: aggSame((p) => vendorName(p.vendorProduksi)), render: (p) => vendorName(p.vendorProduksi) },
-    { key: "qty", label: "Qty", default: true, align: "right", aggregate: aggSum((p) => p.qty, (n) => <span className="font-semibold">{formatPcs(n)}</span>), render: (p) => <span className="font-mono">{formatPcs(p.qty)}</span> },
-    { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((p) => p.amount, (n) => <span className="font-semibold">{formatRupiah(n)}</span>), render: (p) => <span className="font-mono">{formatRupiah(p.amount)}</span> },
+    { key: "qty", label: "Qty", default: true, aggregate: aggSum((p) => p.qty, formatPcs), render: (p) => formatPcs(p.qty) },
+    { key: "nilai", label: "Nilai", default: true, aggregate: aggSum((p) => p.amount, formatRupiah), render: (p) => formatRupiah(p.amount) },
     {
       key: "sumber",
       label: "Sumber",
@@ -328,7 +340,7 @@ export default function PoApprovalPage() {
       key: "approved",
       label: "Approval",
       default: false,
-      render: (p) => <StatusPill tone={p.approved ? "success" : "warning"}>{p.approved ? "Ya" : "Menunggu"}</StatusPill>,
+      render: (p) => <StatusPill tone={p.approved ? "success" : "warning"} className={PLAIN_PILL}>{p.approved ? "Ya" : "Menunggu"}</StatusPill>,
     },
     {
       key: "status",
@@ -336,7 +348,7 @@ export default function PoApprovalPage() {
       default: true,
       render: (p) => {
         const badge = maklonPoBadgeWithApproval(p, vendorInvoices);
-        return <StatusPill tone={badge.tone}>{badge.label}</StatusPill>;
+        return <StatusPill tone={badge.tone} className={PLAIN_PILL}>{badge.label}</StatusPill>;
       },
     },
     {
@@ -414,6 +426,7 @@ export default function PoApprovalPage() {
               title="Download semua PO Produksi di kelompok ini jadi 1 file"
               variant="ghost"
               size="xs"
+              className={DOWNLOAD_BTN}
             >
               Download PO ({rows.length})
             </Button>
@@ -422,7 +435,7 @@ export default function PoApprovalPage() {
       },
       render: (p) => (
         <div>
-          <Button onClick={() => setDownloadReq({ kind: "maklon", pos: [p], baseName: `PO-${p.id}` })} variant="ghost" size="xs">
+          <Button onClick={() => setDownloadReq({ kind: "maklon", pos: [p], baseName: `PO-${p.id}` })} variant="ghost" size="xs" className={DOWNLOAD_BTN}>
             Download PO
           </Button>
           <SysadminActionsBar actions={maklonPoCorrections(p)} />
@@ -903,7 +916,7 @@ export default function PoApprovalPage() {
           keyOf={(p) => p.id}
           firstColumnLabel="No PO"
           // Nomor PO tampilan tanpa akhiran entitas (poDisplayNo); id asli tetap kunci. Kolom Entitas membedakan PO yang dipecah per entitas.
-          firstColumnRender={(p) => <span className="font-mono font-medium" title={p.id}>{poDisplayNo(p.id, p.entity)}</span>}
+          firstColumnRender={(p) => <span title={p.id}>{poDisplayNo(p.id, p.entity)}</span>}
           filterDefs={materialFilterDefs}
           filterPreset={poPreset}
           defaultGroupBy={["No. MRP", "Supplier"]}
@@ -912,6 +925,7 @@ export default function PoApprovalPage() {
           onFilteredRows={(list) => setShownMaterialIds(new Set(list.map((p) => p.id)))}
           emptyText="Belum ada PO material."
           nowrap
+          tidy
         />
       )}
 
@@ -936,7 +950,7 @@ export default function PoApprovalPage() {
           rows={maklonPOs}
           keyOf={(p) => p.id}
           firstColumnLabel="No PO"
-          firstColumnRender={(p) => <span className="font-mono font-medium">{p.id}</span>}
+          firstColumnRender={(p) => p.id}
           filterDefs={maklonFilterDefs}
           filterPreset={poPreset}
           defaultGroupBy={["No. MRP"]}
@@ -960,6 +974,7 @@ export default function PoApprovalPage() {
           onFilteredRows={(list) => setShownMaklonIds(new Set(list.map((p) => p.id)))}
           emptyText="Belum ada PO vendor produksi."
           nowrap
+          tidy
         />
       )}
       {downloadReq && <PoDownloadModal request={downloadReq} mrpDetails={mrpDetails} onClose={() => setDownloadReq(null)} />}

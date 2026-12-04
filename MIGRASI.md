@@ -1,5 +1,15 @@
 # Migrasi Project — Status & Riwayat
 
+## Procurement > Purchase Order: daftar PO dirapikan (2026-12-04, tanpa migration) [po-rapi]
+Permintaan owner untuk tabel PO Material dan PO Produksi:
+- Kolom No. MRP tersembunyi bawaan (menu Kolom). Kolom Supplier menjadi **Jumlah Supplier** ("2 Supplier" di baris kelompok, "1 Supplier" di baris PO; nama supplier di tooltip dan tetap bisa difilter / diurutkan).
+- Tulisan "N baris" dihilangkan (baris kelompok dan di samping kotak cari). Isi tabel memakai Inter biasa (tidak tebal, bukan mono), hitam.
+- Kolom pertama rata kiri, kolom terakhir rata kanan, kolom tengah rata tengah (judul dan isi).
+- Tombol Download PO di kolom Aksi: hijau, latar putih, ukuran sama (128 x 26 px).
+- Hanya satu kelompok per tingkat yang bisa terbuka; nomor PO sejajar dengan nama kelompok di atasnya.
+- `components/mrp/data-table.tsx`: prop baru opsional `tidy` (bawaan = perilaku lama, tabel lain tidak berubah). Tab Status Approval PO tidak diubah.
+- Diuji: tsc bersih; eslint hanya dua galat lama di halaman PO. Tabel dicek di browser lewat halaman sementara berisi data contoh (sudah dihapus). BELUM dilihat di halaman PO asli dengan data sungguhan.
+
 ## Vendor Produksi HP: daftar roll sebelum Resting jadi kartu ringkas (2026-12-04, tanpa migration) [kartu-roll]
 Owner: tampilan input resting di HP terlalu panjang; dibuat minimalis, satu roll satu kartu kecil supaya rollnya jelas.
 - Penyebab: aturan CSS `.vp-line` masih memakai nama kolom lama (Warna, Code roll, Selisih), sehingga nama roll dan target turun ke bawah semua isian.

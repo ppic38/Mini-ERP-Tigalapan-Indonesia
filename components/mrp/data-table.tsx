@@ -236,10 +236,15 @@ export function DataTable<T>({
   bordered,
   firstColumnSortValue,
   openView,
+  tidy,
 }: {
   /** Opsional: tampilan saat tabel dibuka dari tautan (mis. klik sel dashboard), MENGALAHKAN favorit bawaan pengguna: filter dan
    *  kelompok. Hanya dibaca saat tabel dibuat. Tidak diisi = perilaku biasa. */
   openView?: { filters?: Record<string, string[]>; group?: string[] };
+  /** Opsional (owner 2026-12-04, Purchase Order): tampilan daftar rapi. Kolom pertama rata kiri, kolom terakhir rata kanan, kolom di antaranya
+   *  rata tengah (judul dan isi; `align` kolom diabaikan); baris kelompok tidak tebal, hitam, tanpa "N baris"; saat dikelompokkan hanya satu
+   *  kelompok per tingkat yang terbuka; teks baris sejajar dengan nama kelompok di atasnya. Tidak diisi = perilaku biasa. */
+  tidy?: boolean;
   /** Opsional: kelompok bawaan saat tabel dibuka (label filter, urut per tingkat), mis. ["No. MRP", "Supplier"]. Favorit
    *  bawaan pengguna tetap didahulukan. Pengguna bisa melepasnya lewat keping Kelompok. */
   defaultGroupBy?: string[];
@@ -585,6 +590,16 @@ export function DataTable<T>({
   const visibleColumns = [...inUserOrder(columns.filter((c) => !c.sysadmin && visible.has(c.key))), ...(sysadminMode ? columns.filter((c) => c.sysadmin) : [])];
   const fullSpan = visibleColumns.length + 1 + (renderExpanded || onRowClick ? 1 : 0);
   const hasAggregate = visibleColumns.some((c) => c.aggregate);
+  const alignOf = (c: ColumnDef<T>, i: number) => (!tidy ? c.align : i === visibleColumns.length - 1 ? "right" : "center");
+  // Mode rapi: teks baris di bawah kelompok mulai tepat di bawah nama kelompok induknya (20 px tepi + 18 px per tingkat + 22 px ikon panah).
+  const leafIndent = tidy && groupDefs.length > 0 ? 20 + (groupDefs.length - 1) * 18 + 22 : undefined;
+  // Mode rapi: membuka satu kelompok menutup kelompok lain; induknya tetap terbuka.
+  const toggleGroup = (path: string) =>
+    setOpenGroups((prev) => {
+      if (!tidy) return toggleIn(prev, path);
+      const parents = [...prev].filter((p) => path.startsWith(p + " › "));
+      return new Set(prev.has(path) ? parents : [...parents, path]);
+    });
   type Item = { kind: "row"; row: T } | { kind: "group"; name: string; path: string; depth: number; count: number; open: boolean; rows: T[] } | { kind: "more"; path: string; rest: number };
   const flatten = (nodes: GroupNode[], depth: number): Item[] =>
     nodes.flatMap((g): Item[] => {
@@ -818,9 +833,11 @@ export function DataTable<T>({
           </div>
         )}
       </div>
-      <span className="flex-none font-sans text-[11.5px] text-text-muted">
-        {activeFilterCount > 0 || trimmedQuery ? `${filtered.length} dari ${rows.length} baris` : `${rows.length} baris`}
-      </span>
+      {!tidy && (
+        <span className="flex-none font-sans text-[11.5px] text-text-muted">
+          {activeFilterCount > 0 || trimmedQuery ? `${filtered.length} dari ${rows.length} baris` : `${rows.length} baris`}
+        </span>
+      )}
       </>
     ) : null;
 
@@ -918,12 +935,12 @@ export function DataTable<T>({
                 {firstColumnLabel}
                 {sortMark("__first")}
               </th>
-              {visibleColumns.map((c) => (
+              {visibleColumns.map((c, ci) => (
                 <th
                   key={c.key}
                   onClick={colSortable(c) ? () => toggleSort(c.key) : undefined}
                   title={colSortable(c) ? "Klik untuk mengurutkan" : undefined}
-                  className={"select-none " + (bordered ? "border border-[#CBD5E1] " : "") + (colSortable(c) ? "cursor-pointer hover:text-text-primary " : "") + (nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + alignClass(c.align) + " " + (c.sysadmin ? "border-l-2 border-accent-purple bg-accent-purple-bg text-accent-purple" : "")}
+                  className={"select-none " + (bordered ? "border border-[#CBD5E1] " : "") + (colSortable(c) ? "cursor-pointer hover:text-text-primary " : "") + (nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + alignClass(alignOf(c, ci)) + " " + (c.sysadmin ? "border-l-2 border-accent-purple bg-accent-purple-bg text-accent-purple" : "")}
                   style={c.width ? { width: c.width } : undefined}
                 >
                   {c.label}
@@ -944,19 +961,19 @@ export function DataTable<T>({
                 return (
                   <tr
                     key={"g:" + item.path}
-                    className={"cursor-pointer border-b border-[#E3E8EE] font-sans text-xs font-semibold text-text-primary hover:bg-[#EDF1F5] " + (item.depth === 0 ? "bg-[#F4F6F9]" : "bg-[#F9FAFC]")}
-                    onClick={() => setOpenGroups(toggleIn(openGroups, item.path))}
+                    className={"cursor-pointer border-b border-[#E3E8EE] font-sans text-xs text-text-primary hover:bg-[#EDF1F5] " + (tidy ? "font-normal " : "font-semibold ") + (item.depth === 0 ? "bg-[#F4F6F9]" : "bg-[#F9FAFC]")}
+                    onClick={() => toggleGroup(item.path)}
                   >
                     {/* Baris kelompok: nama + jumlah baris di kolom pertama, lalu total / nilai yang sama per kolom (aggregate). */}
                     <td colSpan={hasAggregate ? 1 : fullSpan} className="whitespace-nowrap py-[9px] pr-3" style={{ paddingLeft: 20 + item.depth * 18 }}>
                       <span className="inline-flex items-center gap-2">
                         {item.open ? <ChevronDown className="h-3.5 w-3.5 flex-none" /> : <ChevronRight className="h-3.5 w-3.5 flex-none" />}
                         {item.name}
-                        <span className="font-medium text-text-muted">{item.count} baris</span>
+                        {!tidy && <span className="font-medium text-text-muted">{item.count} baris</span>}
                       </span>
                     </td>
-                    {hasAggregate && visibleColumns.map((c) => (
-                      <td key={c.key} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + (c.align === "right" ? "text-right font-mono" : c.align === "center" ? "text-center font-mono" : "text-left")}>
+                    {hasAggregate && visibleColumns.map((c, ci) => (
+                      <td key={c.key} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + alignClass(alignOf(c, ci)) + (!tidy && (c.align === "right" || c.align === "center") ? " font-mono" : "")}>
                         {c.aggregate ? c.aggregate(item.rows) : null}
                       </td>
                     ))}
@@ -980,16 +997,17 @@ export function DataTable<T>({
                 <Fragment key={key}>
                   <tr
                     className={
-                      "border-b border-[#F1F4F7] font-sans text-xs text-[#31414F] last:border-b-0 " +
+                      "border-b border-[#F1F4F7] font-sans text-xs last:border-b-0 " +
+                      (tidy ? "text-text-primary " : "text-[#31414F] ") +
                       (renderExpanded || onRowClick ? "cursor-pointer hover:bg-[#FAFBFC] " : "") +
                       (panelMode && isExpanded ? "bg-info-bg " : "") +
                       (rowClassName?.(r) ?? "")
                     }
                     onClick={renderExpanded ? () => toggleExpanded(key) : onRowClick ? () => onRowClick(r) : undefined}
                   >
-                    <td className={"px-5 py-[11px] " + (bordered ? "border border-[#DDE3EA] " : "") + (nowrap ? "whitespace-nowrap " : "") + (firstColumnAlign === "right" ? "text-right" : "text-left")}>{firstColumnRender(r)}</td>
-                    {visibleColumns.map((c) => (
-                      <td key={c.key} data-label={c.label} onClick={c.sysadmin ? (e) => e.stopPropagation() : undefined} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[11px] " + (bordered ? "border border-[#DDE3EA] " : "") + (nowrap ? "whitespace-nowrap " : "") + alignClass(c.align) + " " + (c.sysadmin ? "border-l-2 border-accent-purple/40 bg-accent-purple-bg" : "")}>
+                    <td className={"px-5 py-[11px] " + (bordered ? "border border-[#DDE3EA] " : "") + (nowrap ? "whitespace-nowrap " : "") + (firstColumnAlign === "right" ? "text-right" : "text-left")} style={leafIndent ? { paddingLeft: leafIndent } : undefined}>{firstColumnRender(r)}</td>
+                    {visibleColumns.map((c, ci) => (
+                      <td key={c.key} data-label={c.label} onClick={c.sysadmin ? (e) => e.stopPropagation() : undefined} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[11px] " + (bordered ? "border border-[#DDE3EA] " : "") + (nowrap ? "whitespace-nowrap " : "") + alignClass(alignOf(c, ci)) + " " + (c.sysadmin ? "border-l-2 border-accent-purple/40 bg-accent-purple-bg" : "")}>
                         {c.render(r)}
                       </td>
                     ))}
