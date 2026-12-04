@@ -26,14 +26,13 @@ import {
   hasUnroundedFractionalRoll,
   inferMaterialKategori,
   MATERIAL_KATEGORI_URUTAN,
-  maklonPoBadgeWithApproval,
+  invoiceAwaitingPayment,
+  maklonPoDisplayStatus,
   maklonPoDeliveryProgress,
   maklonPoInvoiceLockedBy,
   maklonRateExplanation,
   poDisplayNo,
   materialGroupsByWarna,
-  materialPoFullStatus,
-  materialPoFullStatusBadge,
   materialRateExplanation,
   materialSupplierNamesForWarna,
   mrpDetailFor,
@@ -48,7 +47,7 @@ import { sysadminSwitchAduanVendorAction } from "@/lib/mrp/sysadminActions";
 import { maklonPoCorrections, materialPoCorrections } from "@/components/sysadmin/procurement-corrections";
 import { PoDownloadModal, type PoDownloadRequest } from "@/components/procurement/po-download-modal";
 import { ROLL_KG_ESTIMATE, VENDOR_PRODUKSI } from "@/lib/mrp/seed";
-import type { MaklonPO, MaterialPO } from "@/lib/mrp/types";
+import type { MaklonPO, MaterialPO, RawMaterialInvoice, VendorInvoice } from "@/lib/mrp/types";
 import { poEntitasFinalized } from "@/lib/mrp/poApproval";
 
 /** Badge kecil "Standar"/"PKS"/"Estimasi" di sebelah nilai Rupiah — hover untuk lihat rincian
@@ -75,44 +74,39 @@ const MATERIAL_GROUP_BG = { rib: "bg-[#F5F8FF]", kerah: "bg-[#F5FBF7]", manset: 
 const DOWNLOAD_BTN =
   "h-[26px] w-[128px] whitespace-nowrap border-[#16A34A] py-0 text-[#16A34A] hover:border-[#16A34A] hover:bg-[#16A34A] hover:text-white disabled:hover:bg-white disabled:hover:text-[#16A34A]";
 
-// Status tabel PO (owner 2026-12-04): label bawaan aplikasi, merah (masih awal) -> kuning (berjalan) -> hijau (final).
-// Urutan kunci = urutan tampil di baris kelompok. Status di luar alur (Dibatalkan, dipindahkan) tidak terdaftar = abu-abu.
+// Status tabel PO (owner 2026-12-04): cukup tahu sudah di-approve atau belum, dan sudah dibayar atau belum. Hanya tampilan halaman ini;
+// status tahapan di halaman lain (materialPoFullStatus, maklonPoBadgeWithApproval) tidak diubah. Urutan kunci = urutan di baris kelompok.
 const STATUS_TONE: Record<string, PillTone> = {
-  // PO Material
-  "Approval PO": "danger",
-  "PV Material": "danger",
-  Paid: "danger",
-  "Delivery Material": "warning",
-  "Receiving Material": "warning",
-  Cutting: "warning",
-  "Done FG": "success",
-  "Delivery FG": "success",
-  // PO Produksi
-  "WAITING APPROVAL": "danger",
-  "WAITING MATERIAL": "danger",
-  "PARTIAL WAITING MATERIAL": "danger",
-  "PARTIAL PRODUCTION": "warning",
-  PRODUCTION: "warning",
-  DELIVERY: "warning",
-  INVOICE: "success",
-  PAID: "success",
-  "FULLY PAID": "success",
+  "Belum Approve": "danger",
+  "Sudah Approve": "warning",
+  "Sudah Dibayar": "success",
+  Dipindahkan: "neutral",
 };
 
-// Semua label di satu tabel selebar sama (PO Produksi lebih lebar karena nama statusnya panjang).
-const MATERIAL_STATUS_W = "w-[140px]";
-const MAKLON_STATUS_W = "w-[176px]";
+/** Sudah Dibayar = semua roll PO sudah ada Paying Voucher dan tidak satu pun yang masih menunggu bayar (termasuk yang diantar sebelum lunas). */
+function materialPoPayStatus(po: MaterialPO, poInvoices: RawMaterialInvoice[]): string {
+  const lunas = poInvoices.length > 0 && po.invoicedRolls >= po.rollCount - 1e-6 && poInvoices.every((i) => i.status !== "WAITING_INVOICE" && !invoiceAwaitingPayment(i));
+  if (lunas) return "Sudah Dibayar";
+  return po.approved ? "Sudah Approve" : "Belum Approve";
+}
 
-function statusPill(label: string, width: string, text: string = label) {
+/** Sudah Dibayar = status "FULLY PAID" yang sudah dipakai halaman lain (semua invoice vendor MRP + vendor itu lunas sesudah pengiriman). */
+function maklonPoPayStatus(po: MaklonPO, vendorInvoices: VendorInvoice[]): string {
+  if (po.qty === 0) return "Dipindahkan";
+  if (maklonPoDisplayStatus(po, vendorInvoices) === "FULLY_PAID") return "Sudah Dibayar";
+  return po.approved ? "Sudah Approve" : "Belum Approve";
+}
+
+function statusPill(label: string, text: string = label) {
   return (
-    <StatusPill key={label} tone={STATUS_TONE[label] ?? "neutral"} className={`${width} justify-center whitespace-nowrap`}>
+    <StatusPill key={label} tone={STATUS_TONE[label] ?? "neutral"} className="w-[128px] justify-center whitespace-nowrap">
       {text}
     </StatusPill>
   );
 }
 
 /** Isi kolom Status di baris kelompok: semua status di dalamnya terlihat tanpa membuka kelompok, satu status satu baris (jumlah PO ditulis kalau lebih dari satu status). */
-function statusTally<T>(labelOf: (row: T) => string, width: string) {
+function statusTally<T>(labelOf: (row: T) => string) {
   return function StatusTally(rows: T[]) {
     const counts = new Map<string, number>();
     for (const r of rows) counts.set(labelOf(r), (counts.get(labelOf(r)) ?? 0) + 1);
@@ -120,7 +114,7 @@ function statusTally<T>(labelOf: (row: T) => string, width: string) {
     const entries = Array.from(counts).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
     return (
       <span className="inline-flex flex-col items-center gap-1 align-middle">
-        {entries.map(([label, n]) => statusPill(label, width, entries.length > 1 ? `${n} ${label}` : label))}
+        {entries.map(([label, n]) => statusPill(label, entries.length > 1 ? `${n} ${label}` : label))}
       </span>
     );
   };
@@ -134,8 +128,6 @@ export default function PoApprovalPage() {
   const materialPOs = useMrpStore((s) => s.materialPOs);
   const maklonPOs = useMrpStore((s) => s.maklonPOs);
   const invoices = useMrpStore((s) => s.invoices);
-  const productionBatches = useMrpStore((s) => s.productionBatches);
-  const productionResults = useMrpStore((s) => s.productionResults);
   const deliveryKolis = useMrpStore((s) => s.deliveryKolis);
   const vendorInvoices = useMrpStore((s) => s.vendorInvoices);
   const maklonInvoices = useMrpStore((s) => s.maklonInvoices);
@@ -277,22 +269,17 @@ export default function PoApprovalPage() {
   const vendorName = (id: string) => VENDOR_PRODUKSI[id]?.name ?? id;
   const shownMaterial = shownMaterialIds ? allMaterialPOs.filter((p) => shownMaterialIds.has(p.id)) : allMaterialPOs;
   const shownMaklon = shownMaklonIds ? maklonPOs.filter((p) => shownMaklonIds.has(p.id)) : maklonPOs;
-  const materialStatusCache = new Map<string, { label: string; tone: PillTone }>();
-  const materialStatus = (p: MaterialPO) => {
-    let st = materialStatusCache.get(p.id);
-    if (!st) {
-      st = materialPoFullStatusBadge(materialPoFullStatus(p, invoices, productionBatches, productionResults, mrpDetails, deliveryKolis, vendorInvoices, maklonPOs));
-      materialStatusCache.set(p.id, st);
-    }
-    return st;
-  };
+  const invoicesByPo = new Map<string, RawMaterialInvoice[]>();
+  for (const inv of invoices) invoicesByPo.set(inv.poId, [...(invoicesByPo.get(inv.poId) ?? []), inv]);
+  const materialStatus = (p: MaterialPO) => materialPoPayStatus(p, invoicesByPo.get(p.id) ?? []);
+  const maklonStatus = (p: MaklonPO) => maklonPoPayStatus(p, vendorInvoices);
   const uniqSorted = (xs: string[]) => Array.from(new Set(xs.filter(Boolean))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true }));
   const approvalLabel = (p: { approved: boolean }) => (p.approved ? "Sudah" : "Menunggu");
   const materialFilterDefs: FilterDef<MaterialPO>[] = [
     { label: "No. MRP", options: uniqSorted(allMaterialPOs.map((p) => p.mrpId)).reverse(), test: (p, v) => p.mrpId === v },
     { label: "Supplier", options: uniqSorted(allMaterialPOs.map((p) => p.supplier || "Belum ada supplier")), test: (p, v) => (p.supplier || "Belum ada supplier") === v },
     { label: "Vendor", options: uniqSorted(allMaterialPOs.map((p) => vendorName(p.vendorProduksi))), test: (p, v) => vendorName(p.vendorProduksi) === v },
-    { label: "Status", options: uniqSorted(allMaterialPOs.map((p) => materialStatus(p).label)), test: (p, v) => materialStatus(p).label === v },
+    { label: "Status", options: uniqSorted(allMaterialPOs.map(materialStatus)), test: (p, v) => materialStatus(p) === v },
     { label: "Approval", options: ["Menunggu", "Sudah"], test: (p, v) => approvalLabel(p) === v },
   ];
   const materialColumns: ColumnDef<MaterialPO>[] = [
@@ -316,8 +303,8 @@ export default function PoApprovalPage() {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: statusTally((p: MaterialPO) => materialStatus(p).label, MATERIAL_STATUS_W),
-      render: (p) => statusPill(materialStatus(p).label, MATERIAL_STATUS_W),
+      aggregate: statusTally(materialStatus),
+      render: (p) => statusPill(materialStatus(p)),
     },
     {
       key: "aksi",
@@ -355,7 +342,7 @@ export default function PoApprovalPage() {
   const maklonFilterDefs: FilterDef<MaklonPO>[] = [
     { label: "No. MRP", options: uniqSorted(maklonPOs.map((p) => p.mrpId)).reverse(), test: (p, v) => p.mrpId === v },
     { label: "Vendor", options: uniqSorted(maklonPOs.map((p) => vendorName(p.vendorProduksi))), test: (p, v) => vendorName(p.vendorProduksi) === v },
-    { label: "Status", options: uniqSorted(maklonPOs.map((p) => maklonPoBadgeWithApproval(p, vendorInvoices).label)), test: (p, v) => maklonPoBadgeWithApproval(p, vendorInvoices).label === v },
+    { label: "Status", options: uniqSorted(maklonPOs.map(maklonStatus)), test: (p, v) => maklonStatus(p) === v },
     { label: "Approval", options: ["Menunggu", "Sudah"], test: (p, v) => approvalLabel(p) === v },
   ];
   const maklonColumns: ColumnDef<MaklonPO>[] = [
@@ -394,8 +381,8 @@ export default function PoApprovalPage() {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: statusTally((p: MaklonPO) => maklonPoBadgeWithApproval(p, vendorInvoices).label, MAKLON_STATUS_W),
-      render: (p) => statusPill(maklonPoBadgeWithApproval(p, vendorInvoices).label, MAKLON_STATUS_W),
+      aggregate: statusTally(maklonStatus),
+      render: (p) => statusPill(maklonStatus(p)),
     },
     {
       key: "progress",
@@ -966,7 +953,7 @@ export default function PoApprovalPage() {
           filterDefs={materialFilterDefs}
           filterPreset={poPreset}
           defaultGroupBy={["No. MRP", "Supplier"]}
-          search={{ placeholder: "Cari no PO, MRP, supplier, vendor…", getText: (p) => `${p.id} ${p.mrpId} ${p.supplier} ${vendorName(p.vendorProduksi)} ${materialStatus(p).label}` }}
+          search={{ placeholder: "Cari no PO, MRP, supplier, vendor…", getText: (p) => `${p.id} ${p.mrpId} ${p.supplier} ${vendorName(p.vendorProduksi)} ${materialStatus(p)}` }}
           renderExpanded={(p) => materialPoColorBreakdown(p)}
           onFilteredRows={(list) => setShownMaterialIds(new Set(list.map((p) => p.id)))}
           emptyText="Belum ada PO material."
@@ -1000,7 +987,7 @@ export default function PoApprovalPage() {
           filterDefs={maklonFilterDefs}
           filterPreset={poPreset}
           defaultGroupBy={["No. MRP"]}
-          search={{ placeholder: "Cari no PO, MRP, vendor…", getText: (p) => `${p.id} ${p.mrpId} ${vendorName(p.vendorProduksi)} ${maklonPoBadgeWithApproval(p, vendorInvoices).label}` }}
+          search={{ placeholder: "Cari no PO, MRP, vendor…", getText: (p) => `${p.id} ${p.mrpId} ${vendorName(p.vendorProduksi)} ${maklonStatus(p)}` }}
           renderExpanded={(p) => (
             // Rincian per warna x lengan (qty PDK/PJG, harga maklon per tipe, total) -- komponen yang sama dengan Finance > PO Approval > PO Maklon.
             <>
