@@ -1,5 +1,13 @@
 # Migrasi Project — Status & Riwayat
 
+## Procurement > Purchase Order: huruf tebal lagi, tombol hijau, status berwarna di baris kelompok, latar per tingkat (2026-12-04, tanpa migration) [po-warna]
+Revisi atas [po-rapi] sesudah owner melihat di layar:
+- Baris kelompok tebal lagi seperti sebelumnya; nomor PO setengah tebal (huruf tetap Inter).
+- Tombol Download PO: hijau segar, saat disorot terisi hijau dengan tulisan putih.
+- Status: latar pekat, lebar sama (176 px), warna per status (`STATUS_BG` di halaman PO). Baris kelompok kini menampilkan semua status di dalamnya (dengan jumlah PO bila lebih dari satu status), di tab PO Material dan PO Produksi.
+- Latar per tingkat (hanya tabel `tidy`): kelompok teratas putih, tingkat kedua abu sangat muda, baris PO sedikit lebih abu.
+- Diuji: tsc dan eslint tanpa galat baru; dilihat di browser dengan data contoh (status berwarna, buka-tutup kelompok, sorot tombol). BELUM dilihat di halaman PO asli; tab PO Produksi tidak diuji di layar.
+
 ## Procurement > Purchase Order: daftar PO dirapikan (2026-12-04, tanpa migration) [po-rapi]
 Permintaan owner untuk tabel PO Material dan PO Produksi:
 - Kolom No. MRP tersembunyi bawaan (menu Kolom). Kolom Supplier menjadi **Jumlah Supplier** ("2 Supplier" di baris kelompok, "1 Supplier" di baris PO; nama supplier di tooltip dan tetap bisa difilter / diurutkan).

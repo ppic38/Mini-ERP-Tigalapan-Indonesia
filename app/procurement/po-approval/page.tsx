@@ -71,9 +71,61 @@ function RateBadge({ explanation }: { explanation: { sources: ("PKS" | "Standar"
 // jelas 1 pasang, TIDAK dipakai untuk kolom Roll/Est. Kain (warna default, dianggap "kolom utama").
 const MATERIAL_GROUP_BG = { rib: "bg-[#F5F8FF]", kerah: "bg-[#F5FBF7]", manset: "bg-[#FFF8F0]" };
 
-// Tabel PO (owner 2026-12-04): tombol Aksi hijau berlatar putih dengan ukuran sama; isi tabel tidak tebal.
-const DOWNLOAD_BTN = "h-[26px] w-[128px] whitespace-nowrap border-success py-0 font-normal text-success-fg hover:border-success hover:bg-success-bg";
-const PLAIN_PILL = "font-sans text-[11px] font-normal";
+// Tabel PO (owner 2026-12-04): tombol Aksi hijau berlatar putih dengan ukuran sama, saat disorot terisi hijau.
+const DOWNLOAD_BTN =
+  "h-[26px] w-[128px] whitespace-nowrap border-[#16A34A] py-0 text-[#16A34A] hover:border-[#16A34A] hover:bg-[#16A34A] hover:text-white disabled:hover:bg-white disabled:hover:text-[#16A34A]";
+
+// Warna status tabel PO (owner 2026-12-04): latar pekat, lebar sama, tiap status beda warna. Urutan kunci = urutan tampil di baris kelompok.
+const STATUS_BG: Record<string, string> = {
+  // PO Material
+  "Approval PO": "bg-[#CA8A04]",
+  "PV Material": "bg-[#2563EB]",
+  Paid: "bg-[#7C3AED]",
+  "Delivery Material": "bg-[#EA580C]",
+  "Receiving Material": "bg-[#0891B2]",
+  Cutting: "bg-[#DB2777]",
+  "Done FG": "bg-[#0D9488]",
+  "Delivery FG": "bg-[#16A34A]",
+  Dibatalkan: "bg-[#DC2626]",
+  // PO Produksi
+  "WAITING APPROVAL": "bg-[#CA8A04]",
+  "WAITING MATERIAL": "bg-[#EA580C]",
+  "PARTIAL WAITING MATERIAL": "bg-[#DB2777]",
+  PRODUCTION: "bg-[#2563EB]",
+  "PARTIAL PRODUCTION": "bg-[#0891B2]",
+  DELIVERY: "bg-[#7C3AED]",
+  INVOICE: "bg-[#4F46E5]",
+  PAID: "bg-[#16A34A]",
+  "FULLY PAID": "bg-[#0D9488]",
+  // Kolom Approval
+  Menunggu: "bg-[#CA8A04]",
+  Sudah: "bg-[#16A34A]",
+};
+
+function StatusTag({ label, count }: { label: string; count?: number }) {
+  return (
+    <StatusPill tone="neutral" className={`h-[22px] w-[176px] justify-center rounded-md py-0 font-sans text-[10.5px] text-white ${STATUS_BG[label] ?? "bg-[#64748B]"}`}>
+      {count ? `${count} ${label}` : label}
+    </StatusPill>
+  );
+}
+
+/** Isi kolom Status di baris kelompok: semua status di dalamnya langsung terlihat tanpa membuka kelompok (jumlah PO ditulis kalau lebih dari satu status). */
+function statusTally<T>(labelOf: (row: T) => string) {
+  return function StatusTally(rows: T[]) {
+    const counts = new Map<string, number>();
+    for (const r of rows) counts.set(labelOf(r), (counts.get(labelOf(r)) ?? 0) + 1);
+    const order = Object.keys(STATUS_BG);
+    const entries = Array.from(counts).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+    return (
+      <span className="inline-flex max-w-[356px] flex-wrap items-center justify-center gap-1 align-middle">
+        {entries.map(([label, n]) => (
+          <StatusTag key={label} label={label} count={entries.length > 1 ? n : undefined} />
+        ))}
+      </span>
+    );
+  };
+}
 
 export default function PoApprovalPage() {
   const [mounted, setMounted] = useState(false);
@@ -260,16 +312,14 @@ export default function PoApprovalPage() {
     { key: "nilai", label: "Nilai", default: true, aggregate: aggSum((p) => p.amount, formatRupiah), render: (p) => formatRupiah(p.amount) },
     { key: "entitas", label: "Entitas", default: true, aggregate: aggSame((p) => (poEntitasFinalized(p) ? p.entity : "")), render: (p) => (poEntitasFinalized(p) && p.entity ? p.entity : <span className="text-text-muted">—</span>) },
     { key: "sumber", label: "Sumber", default: false, render: (p) => <RateBadge explanation={materialRateExplanation(hargaKain, hargaKainPks, p.supplier, p.colorBreakdown)} /> },
-    { key: "approval", label: "Approval", default: false, aggregate: aggSame((p) => approvalLabel(p)), render: (p) => <StatusPill tone={p.approved ? "success" : "warning"} className={PLAIN_PILL}>{approvalLabel(p)}</StatusPill> },
+    { key: "approval", label: "Approval", default: false, aggregate: aggSame((p) => approvalLabel(p), (v) => <StatusTag label={v} />), sortValue: (p) => approvalLabel(p), render: (p) => <StatusTag label={approvalLabel(p)} /> },
     {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: aggSame(
-        (p) => materialStatus(p).label,
-        (v) => <StatusPill tone={allMaterialPOs.map(materialStatus).find((x) => x.label === v)?.tone ?? "neutral"} className={PLAIN_PILL}>{v}</StatusPill>
-      ),
-      render: (p) => <StatusPill tone={materialStatus(p).tone} className={PLAIN_PILL}>{materialStatus(p).label}</StatusPill>,
+      aggregate: statusTally((p: MaterialPO) => materialStatus(p).label),
+      sortValue: (p) => materialStatus(p).label,
+      render: (p) => <StatusTag label={materialStatus(p).label} />,
     },
     {
       key: "aksi",
@@ -340,16 +390,16 @@ export default function PoApprovalPage() {
       key: "approved",
       label: "Approval",
       default: false,
-      render: (p) => <StatusPill tone={p.approved ? "success" : "warning"} className={PLAIN_PILL}>{p.approved ? "Ya" : "Menunggu"}</StatusPill>,
+      sortValue: (p) => approvalLabel(p),
+      render: (p) => <StatusTag label={approvalLabel(p)} />,
     },
     {
       key: "status",
       label: "Status",
       default: true,
-      render: (p) => {
-        const badge = maklonPoBadgeWithApproval(p, vendorInvoices);
-        return <StatusPill tone={badge.tone} className={PLAIN_PILL}>{badge.label}</StatusPill>;
-      },
+      aggregate: statusTally((p: MaklonPO) => maklonPoBadgeWithApproval(p, vendorInvoices).label),
+      sortValue: (p) => maklonPoBadgeWithApproval(p, vendorInvoices).label,
+      render: (p) => <StatusTag label={maklonPoBadgeWithApproval(p, vendorInvoices).label} />,
     },
     {
       key: "progress",
@@ -916,7 +966,7 @@ export default function PoApprovalPage() {
           keyOf={(p) => p.id}
           firstColumnLabel="No PO"
           // Nomor PO tampilan tanpa akhiran entitas (poDisplayNo); id asli tetap kunci. Kolom Entitas membedakan PO yang dipecah per entitas.
-          firstColumnRender={(p) => <span title={p.id}>{poDisplayNo(p.id, p.entity)}</span>}
+          firstColumnRender={(p) => <span className="font-medium" title={p.id}>{poDisplayNo(p.id, p.entity)}</span>}
           filterDefs={materialFilterDefs}
           filterPreset={poPreset}
           defaultGroupBy={["No. MRP", "Supplier"]}
@@ -950,7 +1000,7 @@ export default function PoApprovalPage() {
           rows={maklonPOs}
           keyOf={(p) => p.id}
           firstColumnLabel="No PO"
-          firstColumnRender={(p) => p.id}
+          firstColumnRender={(p) => <span className="font-medium">{p.id}</span>}
           filterDefs={maklonFilterDefs}
           filterPreset={poPreset}
           defaultGroupBy={["No. MRP"]}

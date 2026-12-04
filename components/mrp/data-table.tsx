@@ -242,8 +242,9 @@ export function DataTable<T>({
    *  kelompok. Hanya dibaca saat tabel dibuat. Tidak diisi = perilaku biasa. */
   openView?: { filters?: Record<string, string[]>; group?: string[] };
   /** Opsional (owner 2026-12-04, Purchase Order): tampilan daftar rapi. Kolom pertama rata kiri, kolom terakhir rata kanan, kolom di antaranya
-   *  rata tengah (judul dan isi; `align` kolom diabaikan); baris kelompok tidak tebal, hitam, tanpa "N baris"; saat dikelompokkan hanya satu
-   *  kelompok per tingkat yang terbuka; teks baris sejajar dengan nama kelompok di atasnya. Tidak diisi = perilaku biasa. */
+   *  rata tengah (judul dan isi; `align` kolom diabaikan); baris kelompok hitam, tanpa "N baris"; saat dikelompokkan hanya satu kelompok per
+   *  tingkat yang terbuka; teks baris sejajar dengan nama kelompok di atasnya; latar tiap tingkat sedikit berbeda (putih makin ke abu muda).
+   *  Tidak diisi = perilaku biasa. */
   tidy?: boolean;
   /** Opsional: kelompok bawaan saat tabel dibuka (label filter, urut per tingkat), mis. ["No. MRP", "Supplier"]. Favorit
    *  bawaan pengguna tetap didahulukan. Pengguna bisa melepasnya lewat keping Kelompok. */
@@ -593,6 +594,8 @@ export function DataTable<T>({
   const alignOf = (c: ColumnDef<T>, i: number) => (!tidy ? c.align : i === visibleColumns.length - 1 ? "right" : "center");
   // Mode rapi: teks baris di bawah kelompok mulai tepat di bawah nama kelompok induknya (20 px tepi + 18 px per tingkat + 22 px ikon panah).
   const leafIndent = tidy && groupDefs.length > 0 ? 20 + (groupDefs.length - 1) * 18 + 22 : undefined;
+  // Mode rapi: latar per tingkat (kelompok teratas putih, tiap tingkat di bawahnya sedikit lebih abu).
+  const levelBg = (level: number) => ["bg-white", "bg-[#F7F9FB]", "bg-[#F2F4F7]"][Math.min(level, 2)];
   // Mode rapi: membuka satu kelompok menutup kelompok lain; induknya tetap terbuka.
   const toggleGroup = (path: string) =>
     setOpenGroups((prev) => {
@@ -961,7 +964,7 @@ export function DataTable<T>({
                 return (
                   <tr
                     key={"g:" + item.path}
-                    className={"cursor-pointer border-b border-[#E3E8EE] font-sans text-xs text-text-primary hover:bg-[#EDF1F5] " + (tidy ? "font-normal " : "font-semibold ") + (item.depth === 0 ? "bg-[#F4F6F9]" : "bg-[#F9FAFC]")}
+                    className={"cursor-pointer border-b border-[#E3E8EE] font-sans text-xs font-semibold text-text-primary hover:bg-[#EDF1F5] " + (tidy ? levelBg(item.depth) : item.depth === 0 ? "bg-[#F4F6F9]" : "bg-[#F9FAFC]")}
                     onClick={() => toggleGroup(item.path)}
                   >
                     {/* Baris kelompok: nama + jumlah baris di kolom pertama, lalu total / nilai yang sama per kolom (aggregate). */}
@@ -997,10 +1000,10 @@ export function DataTable<T>({
                 <Fragment key={key}>
                   <tr
                     className={
-                      "border-b border-[#F1F4F7] font-sans text-xs last:border-b-0 " +
-                      (tidy ? "text-text-primary " : "text-[#31414F] ") +
-                      (renderExpanded || onRowClick ? "cursor-pointer hover:bg-[#FAFBFC] " : "") +
-                      (panelMode && isExpanded ? "bg-info-bg " : "") +
+                      "border-b font-sans text-xs last:border-b-0 " +
+                      (tidy ? "border-[#E3E8EE] text-text-primary " : "border-[#F1F4F7] text-[#31414F] ") +
+                      (renderExpanded || onRowClick ? "cursor-pointer " + (tidy ? "hover:bg-[#EDF1F5] " : "hover:bg-[#FAFBFC] ") : "") +
+                      (panelMode && isExpanded ? "bg-info-bg " : tidy && groupDefs.length > 0 ? levelBg(groupDefs.length) + " " : "") +
                       (rowClassName?.(r) ?? "")
                     }
                     onClick={renderExpanded ? () => toggleExpanded(key) : onRowClick ? () => onRowClick(r) : undefined}
