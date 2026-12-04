@@ -75,52 +75,54 @@ const MATERIAL_GROUP_BG = { rib: "bg-[#F5F8FF]", kerah: "bg-[#F5FBF7]", manset: 
 const DOWNLOAD_BTN =
   "h-[26px] w-[128px] whitespace-nowrap border-[#16A34A] py-0 text-[#16A34A] hover:border-[#16A34A] hover:bg-[#16A34A] hover:text-white disabled:hover:bg-white disabled:hover:text-[#16A34A]";
 
-// Warna status tabel PO (owner 2026-12-04): latar pekat, lebar sama, tiap status beda warna. Urutan kunci = urutan tampil di baris kelompok.
-const STATUS_BG: Record<string, string> = {
+// Label status tabel PO (owner 2026-12-04): ringkas seperti di Paying Voucher (latar muda, huruf berwarna), lebar sama, tiap status beda warna.
+// Urutan kunci = urutan tampil di baris kelompok.
+const STATUS_COLOR: Record<string, string> = {
   // PO Material
-  "Approval PO": "bg-[#CA8A04]",
-  "PV Material": "bg-[#2563EB]",
-  Paid: "bg-[#7C3AED]",
-  "Delivery Material": "bg-[#EA580C]",
-  "Receiving Material": "bg-[#0891B2]",
-  Cutting: "bg-[#DB2777]",
-  "Done FG": "bg-[#0D9488]",
-  "Delivery FG": "bg-[#16A34A]",
-  Dibatalkan: "bg-[#DC2626]",
+  "Approval PO": "bg-[#FEF3C7] text-[#92400E]",
+  "PV Material": "bg-[#DBEAFE] text-[#1D4ED8]",
+  Paid: "bg-[#EDE9FE] text-[#6D28D9]",
+  "Delivery Material": "bg-[#FFEDD5] text-[#C2410C]",
+  "Receiving Material": "bg-[#CFFAFE] text-[#0E7490]",
+  Cutting: "bg-[#FCE7F3] text-[#BE185D]",
+  "Done FG": "bg-[#CCFBF1] text-[#0F766E]",
+  "Delivery FG": "bg-[#DCFCE7] text-[#15803D]",
+  Dibatalkan: "bg-[#FEE2E2] text-[#B91C1C]",
   // PO Produksi
-  "WAITING APPROVAL": "bg-[#CA8A04]",
-  "WAITING MATERIAL": "bg-[#EA580C]",
-  "PARTIAL WAITING MATERIAL": "bg-[#DB2777]",
-  PRODUCTION: "bg-[#2563EB]",
-  "PARTIAL PRODUCTION": "bg-[#0891B2]",
-  DELIVERY: "bg-[#7C3AED]",
-  INVOICE: "bg-[#4F46E5]",
-  PAID: "bg-[#16A34A]",
-  "FULLY PAID": "bg-[#0D9488]",
+  "WAITING APPROVAL": "bg-[#FEF3C7] text-[#92400E]",
+  "WAITING MATERIAL": "bg-[#FFEDD5] text-[#C2410C]",
+  "PARTIAL WAITING MATERIAL": "bg-[#FCE7F3] text-[#BE185D]",
+  PRODUCTION: "bg-[#DBEAFE] text-[#1D4ED8]",
+  "PARTIAL PRODUCTION": "bg-[#CFFAFE] text-[#0E7490]",
+  DELIVERY: "bg-[#EDE9FE] text-[#6D28D9]",
+  INVOICE: "bg-[#E0E7FF] text-[#4338CA]",
+  PAID: "bg-[#DCFCE7] text-[#15803D]",
+  "FULLY PAID": "bg-[#CCFBF1] text-[#0F766E]",
   // Kolom Approval
-  Menunggu: "bg-[#CA8A04]",
-  Sudah: "bg-[#16A34A]",
+  Menunggu: "bg-[#FEF3C7] text-[#92400E]",
+  Sudah: "bg-[#DCFCE7] text-[#15803D]",
 };
 
-function StatusTag({ label, count }: { label: string; count?: number }) {
+/** `wide` = label PO Produksi yang lebih panjang; di dalam satu tabel semua label selebar sama. */
+function StatusTag({ label, count, wide }: { label: string; count?: number; wide?: boolean }) {
   return (
-    <StatusPill tone="neutral" className={`h-[22px] w-[176px] justify-center rounded-md py-0 font-sans text-[10.5px] text-white ${STATUS_BG[label] ?? "bg-[#64748B]"}`}>
+    <StatusPill tone="neutral" className={`${wide ? "w-[170px]" : "w-[132px]"} justify-center whitespace-nowrap py-1 ${STATUS_COLOR[label] ?? "bg-[#E2E8F0] text-[#334155]"}`}>
       {count ? `${count} ${label}` : label}
     </StatusPill>
   );
 }
 
 /** Isi kolom Status di baris kelompok: semua status di dalamnya langsung terlihat tanpa membuka kelompok (jumlah PO ditulis kalau lebih dari satu status). */
-function statusTally<T>(labelOf: (row: T) => string) {
+function statusTally<T>(labelOf: (row: T) => string, wide?: boolean) {
   return function StatusTally(rows: T[]) {
     const counts = new Map<string, number>();
     for (const r of rows) counts.set(labelOf(r), (counts.get(labelOf(r)) ?? 0) + 1);
-    const order = Object.keys(STATUS_BG);
+    const order = Object.keys(STATUS_COLOR);
     const entries = Array.from(counts).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
     return (
-      <span className="inline-flex max-w-[356px] flex-wrap items-center justify-center gap-1 align-middle">
+      <span className={`inline-flex flex-wrap items-center justify-center gap-1 align-middle ${wide ? "max-w-[344px]" : "max-w-[268px]"}`}>
         {entries.map(([label, n]) => (
-          <StatusTag key={label} label={label} count={entries.length > 1 ? n : undefined} />
+          <StatusTag key={label} label={label} count={entries.length > 1 ? n : undefined} wide={wide} />
         ))}
       </span>
     );
@@ -397,9 +399,9 @@ export default function PoApprovalPage() {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: statusTally((p: MaklonPO) => maklonPoBadgeWithApproval(p, vendorInvoices).label),
+      aggregate: statusTally((p: MaklonPO) => maklonPoBadgeWithApproval(p, vendorInvoices).label, true),
       sortValue: (p) => maklonPoBadgeWithApproval(p, vendorInvoices).label,
-      render: (p) => <StatusTag label={maklonPoBadgeWithApproval(p, vendorInvoices).label} />,
+      render: (p) => <StatusTag label={maklonPoBadgeWithApproval(p, vendorInvoices).label} wide />,
     },
     {
       key: "progress",

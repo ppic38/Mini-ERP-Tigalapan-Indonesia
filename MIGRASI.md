@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Procurement > Purchase Order: label status ringkas seperti Paying Voucher (2026-12-04, tanpa migration) [po-status-ringkas]
+Owner: label status [po-warna] terlalu lebar dan berat. Kini latar muda dengan huruf berwarna (gaya chip Paying Voucher), lebar sama 132 px (PO Produksi 170 px karena nama statusnya panjang), tetap beda warna per status dan tetap tampil di baris kelompok. Hanya `app/procurement/po-approval/page.tsx`.
+
 ## Procurement > Purchase Order: huruf tebal lagi, tombol hijau, status berwarna di baris kelompok, latar per tingkat (2026-12-04, tanpa migration) [po-warna]
 Revisi atas [po-rapi] sesudah owner melihat di layar:
 - Baris kelompok tebal lagi seperti sebelumnya; nomor PO setengah tebal (huruf tetap Inter).
