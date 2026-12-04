@@ -75,54 +75,29 @@ const MATERIAL_GROUP_BG = { rib: "bg-[#F5F8FF]", kerah: "bg-[#F5FBF7]", manset: 
 const DOWNLOAD_BTN =
   "h-[26px] w-[128px] whitespace-nowrap border-[#16A34A] py-0 text-[#16A34A] hover:border-[#16A34A] hover:bg-[#16A34A] hover:text-white disabled:hover:bg-white disabled:hover:text-[#16A34A]";
 
-// Label status tabel PO (owner 2026-12-04): ringkas seperti di Paying Voucher (latar muda, huruf berwarna), lebar sama, tiap status beda warna.
-// Urutan kunci = urutan tampil di baris kelompok.
-const STATUS_COLOR: Record<string, string> = {
+// Urutan tampil status di baris kelompok (mengikuti alur); label yang tidak terdaftar tampil paling depan.
+const STATUS_ORDER = [
   // PO Material
-  "Approval PO": "bg-[#FEF3C7] text-[#92400E]",
-  "PV Material": "bg-[#DBEAFE] text-[#1D4ED8]",
-  Paid: "bg-[#EDE9FE] text-[#6D28D9]",
-  "Delivery Material": "bg-[#FFEDD5] text-[#C2410C]",
-  "Receiving Material": "bg-[#CFFAFE] text-[#0E7490]",
-  Cutting: "bg-[#FCE7F3] text-[#BE185D]",
-  "Done FG": "bg-[#CCFBF1] text-[#0F766E]",
-  "Delivery FG": "bg-[#DCFCE7] text-[#15803D]",
-  Dibatalkan: "bg-[#FEE2E2] text-[#B91C1C]",
+  "Approval PO", "PV Material", "Paid", "Delivery Material", "Receiving Material", "Cutting", "Done FG", "Delivery FG", "Dibatalkan",
   // PO Produksi
-  "WAITING APPROVAL": "bg-[#FEF3C7] text-[#92400E]",
-  "WAITING MATERIAL": "bg-[#FFEDD5] text-[#C2410C]",
-  "PARTIAL WAITING MATERIAL": "bg-[#FCE7F3] text-[#BE185D]",
-  PRODUCTION: "bg-[#DBEAFE] text-[#1D4ED8]",
-  "PARTIAL PRODUCTION": "bg-[#CFFAFE] text-[#0E7490]",
-  DELIVERY: "bg-[#EDE9FE] text-[#6D28D9]",
-  INVOICE: "bg-[#E0E7FF] text-[#4338CA]",
-  PAID: "bg-[#DCFCE7] text-[#15803D]",
-  "FULLY PAID": "bg-[#CCFBF1] text-[#0F766E]",
-  // Kolom Approval
-  Menunggu: "bg-[#FEF3C7] text-[#92400E]",
-  Sudah: "bg-[#DCFCE7] text-[#15803D]",
-};
-
-/** `wide` = label PO Produksi yang lebih panjang; di dalam satu tabel semua label selebar sama. */
-function StatusTag({ label, count, wide }: { label: string; count?: number; wide?: boolean }) {
-  return (
-    <StatusPill tone="neutral" className={`${wide ? "w-[170px]" : "w-[132px]"} justify-center whitespace-nowrap py-1 ${STATUS_COLOR[label] ?? "bg-[#E2E8F0] text-[#334155]"}`}>
-      {count ? `${count} ${label}` : label}
-    </StatusPill>
-  );
-}
+  "WAITING APPROVAL", "WAITING MATERIAL", "PARTIAL WAITING MATERIAL", "PRODUCTION", "PARTIAL PRODUCTION", "DELIVERY", "INVOICE", "PAID", "FULLY PAID",
+];
 
 /** Isi kolom Status di baris kelompok: semua status di dalamnya langsung terlihat tanpa membuka kelompok (jumlah PO ditulis kalau lebih dari satu status). */
-function statusTally<T>(labelOf: (row: T) => string, wide?: boolean) {
+function statusTally<T>(badgeOf: (row: T) => { label: string; tone: PillTone }) {
   return function StatusTally(rows: T[]) {
-    const counts = new Map<string, number>();
-    for (const r of rows) counts.set(labelOf(r), (counts.get(labelOf(r)) ?? 0) + 1);
-    const order = Object.keys(STATUS_COLOR);
-    const entries = Array.from(counts).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+    const counts = new Map<string, { tone: PillTone; n: number }>();
+    for (const r of rows) {
+      const { label, tone } = badgeOf(r);
+      counts.set(label, { tone, n: (counts.get(label)?.n ?? 0) + 1 });
+    }
+    const entries = Array.from(counts).sort((a, b) => STATUS_ORDER.indexOf(a[0]) - STATUS_ORDER.indexOf(b[0]));
     return (
-      <span className={`inline-flex flex-wrap items-center justify-center gap-1 align-middle ${wide ? "max-w-[344px]" : "max-w-[268px]"}`}>
-        {entries.map(([label, n]) => (
-          <StatusTag key={label} label={label} count={entries.length > 1 ? n : undefined} wide={wide} />
+      <span className="inline-flex max-w-[320px] flex-wrap items-center justify-center gap-1 align-middle">
+        {entries.map(([label, { tone, n }]) => (
+          <StatusPill key={label} tone={tone} className="whitespace-nowrap">
+            {entries.length > 1 ? `${n} ${label}` : label}
+          </StatusPill>
         ))}
       </span>
     );
@@ -314,14 +289,13 @@ export default function PoApprovalPage() {
     { key: "nilai", label: "Nilai", default: true, aggregate: aggSum((p) => p.amount, formatRupiah), render: (p) => formatRupiah(p.amount) },
     { key: "entitas", label: "Entitas", default: true, aggregate: aggSame((p) => (poEntitasFinalized(p) ? p.entity : "")), render: (p) => (poEntitasFinalized(p) && p.entity ? p.entity : <span className="text-text-muted">—</span>) },
     { key: "sumber", label: "Sumber", default: false, render: (p) => <RateBadge explanation={materialRateExplanation(hargaKain, hargaKainPks, p.supplier, p.colorBreakdown)} /> },
-    { key: "approval", label: "Approval", default: false, aggregate: aggSame((p) => approvalLabel(p), (v) => <StatusTag label={v} />), sortValue: (p) => approvalLabel(p), render: (p) => <StatusTag label={approvalLabel(p)} /> },
+    { key: "approval", label: "Approval", default: false, aggregate: aggSame((p) => approvalLabel(p)), render: (p) => <StatusPill tone={p.approved ? "success" : "warning"}>{approvalLabel(p)}</StatusPill> },
     {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: statusTally((p: MaterialPO) => materialStatus(p).label),
-      sortValue: (p) => materialStatus(p).label,
-      render: (p) => <StatusTag label={materialStatus(p).label} />,
+      aggregate: statusTally((p: MaterialPO) => materialStatus(p)),
+      render: (p) => <StatusPill tone={materialStatus(p).tone}>{materialStatus(p).label}</StatusPill>,
     },
     {
       key: "aksi",
@@ -392,16 +366,17 @@ export default function PoApprovalPage() {
       key: "approved",
       label: "Approval",
       default: false,
-      sortValue: (p) => approvalLabel(p),
-      render: (p) => <StatusTag label={approvalLabel(p)} />,
+      render: (p) => <StatusPill tone={p.approved ? "success" : "warning"}>{p.approved ? "Ya" : "Menunggu"}</StatusPill>,
     },
     {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: statusTally((p: MaklonPO) => maklonPoBadgeWithApproval(p, vendorInvoices).label, true),
-      sortValue: (p) => maklonPoBadgeWithApproval(p, vendorInvoices).label,
-      render: (p) => <StatusTag label={maklonPoBadgeWithApproval(p, vendorInvoices).label} wide />,
+      aggregate: statusTally((p: MaklonPO) => maklonPoBadgeWithApproval(p, vendorInvoices)),
+      render: (p) => {
+        const badge = maklonPoBadgeWithApproval(p, vendorInvoices);
+        return <StatusPill tone={badge.tone}>{badge.label}</StatusPill>;
+      },
     },
     {
       key: "progress",
