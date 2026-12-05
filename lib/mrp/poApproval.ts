@@ -85,6 +85,18 @@ export const APPROVAL_STEP_ROLES: Record<number, ApprovalRole[]> = {
   4: ["gm"],
 };
 
+/** Langkah penyetuju (setelah pengajuan) untuk satu level. Revisi 2026-12-05 (owner): Level 3 dan 4 TIDAK melewati Asisten Manager
+ *  SCM (langkah 2), langsung SCM Manager. `riwayat` = log siklus berjalan: PO yang sudah terlanjur punya entri langkah 2 tetap
+ *  menampilkannya di bagan dan cetakan. Untuk menentukan giliran, panggil TANPA riwayat. */
+export function approvalStepsFor(level: number, riwayat: { step: number }[] = []): number[] {
+  const steps: number[] = [];
+  for (let s = 2; s <= level; s++) {
+    if (s === 2 && level >= 3 && !riwayat.some((e) => e.step === 2)) continue;
+    steps.push(s);
+  }
+  return steps;
+}
+
 /** Langkah yang peran-perannya menyetujui BERURUTAN sesuai urutan di APPROVAL_STEP_ROLES (revisi 2026-10-28, owner: di Level 3
  *  SCM Manager menyetujui dulu, baru masuk antrean FAT). Langkah lain (tidak terdaftar) tidak berurutan. */
 const APPROVAL_STEP_SEQUENTIAL: Record<number, boolean> = { 3: true };
@@ -198,7 +210,7 @@ export function poApprovalState(po: PoApprovalSubject, now: Date = new Date()): 
 
   const approvedBy = (step: number) => cycle.filter((e) => e.step === step && e.action === "APPROVED").map((e) => e.role);
   let currentStep: number | null = null;
-  for (let s = 2; s <= level; s++) {
+  for (const s of approvalStepsFor(level)) {
     const need = APPROVAL_STEP_ROLES[s] ?? [];
     const have = approvedBy(s);
     const doneByLegacy = (APPROVAL_STEP_LEGACY_ROLES[s] ?? []).some((r) => have.includes(r));
@@ -305,7 +317,7 @@ export function poApprovalSignBoxes(po: PoApprovalSubject, submittedDate?: strin
     return boxes;
   }
   const last = state.cycle[state.cycle.length - 1];
-  for (let s = 2; s <= state.level; s++) {
+  for (const s of approvalStepsFor(state.level, state.cycle)) {
     for (const role of APPROVAL_STEP_ROLES[s] ?? []) {
       const accepted: ApprovalRole[] = [role, ...(APPROVAL_STEP_LEGACY_ROLES[s] ?? [])];
       const hit = state.cycle.find((e) => e.step === s && e.action === "APPROVED" && accepted.includes(e.role));

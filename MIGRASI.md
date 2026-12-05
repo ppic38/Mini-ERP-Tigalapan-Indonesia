@@ -1,5 +1,12 @@
 # Migrasi Project — Status & Riwayat
 
+## Approval PO Level 3 dan 4 tidak lagi lewat Asisten Manager SCM (2026-12-05, tanpa migration) [po-level-scm01]
+Owner: PO Rp 50-200 juta dan di atas Rp 200 juta cukup SCM Manager (scm01), tidak perlu scm02.
+- Jalur sekarang: Level 2 scm02; Level 3 scm01 lalu FAT; Level 4 scm01, FAT, GM. Berlaku untuk PO Material dan PO Produksi. Approval MRP tetap scm02.
+- `lib/mrp/poApproval.ts` `approvalStepsFor(level, riwayat)`. PO yang sedang menunggu scm02 di Level 3/4 otomatis pindah ke scm01. PO yang sudah punya persetujuan scm02 tetap menampilkannya di bagan dan cetakan.
+- Efek samping: `mirrorMaklonStepWithMaterial` hanya menyamakan langkah yang sama, jadi PO Produksi Level 2 tidak lagi ikut tersetujui kalau PO Material vendor itu Level 3/4; scm02 menyetujuinya sendiri.
+- Mundur: `git revert` commit [po-level-scm01].
+
 ## Status Approval PO: alur approval di popup jadi satu baris ke samping (2026-12-05, tanpa migration) [po-alur-sebaris]
 Owner: daftar penyetuju di popup dibuat satu baris saja.
 - `components/mrp/po-approval-queue.tsx`, hanya `role="procurement"`: "Alur approval" di Lihat detail jadi 5 kotak sejajar (nama peran, nama orang, tanggal). Popup SCM dan GM tidak berubah.

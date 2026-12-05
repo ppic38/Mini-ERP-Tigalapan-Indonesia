@@ -18,6 +18,7 @@ import {
   APPROVAL_LEVEL_TABLE,
   APPROVAL_ROLE_LABEL,
   APPROVAL_STEP_LABEL,
+  approvalStepsFor,
   poApprovalSignBoxes,
   poApprovalState,
   poApprovalSummary,
@@ -80,7 +81,7 @@ function fmtTime(iso: string): string {
  *  Dipakai halaman Finance (po-material-panel, po-maklon-panel); antrean approval memakai ApprovalProgress di bawah. */
 export function ApprovalChain({ state }: { state: PoApprovalState }) {
   if (state.legacy || state.level == null) return <span className="font-sans text-[10.5px] text-text-muted">{poApprovalSummary(state)}</span>;
-  const steps = Array.from({ length: state.level }, (_, i) => i + 1);
+  const steps = [1, ...approvalStepsFor(state.level, state.cycle)];
   return (
     <div className="flex flex-wrap items-center gap-1">
       {steps.map((s) => {
@@ -201,7 +202,7 @@ function MatrixReference() {
             </tbody>
           </table>
           <div className="border-t border-[#F1F4F7] bg-[#FBFCFD] px-3 py-2 font-sans text-[11px] text-text-muted">
-            Level PO Produksi dihitung dari nilai PO tiap vendor produksi. Level PO Material dihitung dari TOTAL semua PO satu supplier dalam MRP yang sama, dan approval-nya berlaku sekaligus untuk semua PO supplier itu.
+            Level PO Produksi dihitung dari nilai PO tiap vendor produksi. Level PO Material dihitung dari TOTAL semua PO satu supplier dalam MRP yang sama, dan approval-nya berlaku sekaligus untuk semua PO supplier itu. Level 3 dan 4 tidak melewati Asisten Manager SCM: langsung SCM Manager.
           </div>
         </div>
       )}
