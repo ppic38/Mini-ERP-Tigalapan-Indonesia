@@ -1,5 +1,12 @@
 # Migrasi Project — Status & Riwayat
 
+## Status Approval PO: kolom pertama No. MRP, Jumlah Supplier/Vendor, status satu baris (2026-12-05, tanpa migration) [po-status-ringkas]
+Owner: tab Status Approval PO dibuat seperti daftar PO Material/PO Produksi, tanpa kolom No PO / Vendor, dan rantai penyetuju yang bertumpuk diganti keterangan nyangkut di mana.
+- `components/mrp/po-approval-queue.tsx`, hanya `role="procurement"` (SCM dan GM tidak berubah): kolom pertama No. MRP; kolom No PO / Vendor diganti Jumlah Supplier / Jumlah Vendor.
+- Status per PO: satu pill (Menunggu <penyetuju giliran> / Ditolak <penolak> / Selesai) + garis kecil per langkah dan hitungan; nama dan tanggal di tooltip dan "Lihat detail". Baris kelompok menghitung PO per status.
+- Level 3 berurutan: yang ditampilkan hanya penyetuju yang sedang giliran (SCM Manager dulu, lalu FAT Manager).
+- Mundur: `git revert` commit [po-status-ringkas].
+
 ## PO Produksi disamakan dengan PO Material: Jumlah Vendor, kelompok No. MRP > Vendor, rincian berheader gelap (2026-12-05, tanpa migration) [po-produksi-mirip]
 Owner: tab PO Produksi harus betul-betul mirip PO Material, termasuk isi popup rinciannya.
 - Kolom Vendor menjadi **Jumlah Vendor** ("1 Vendor" / "3 Vendor", nama di tooltip); kelompok bawaan No. MRP > Vendor, seperti No. MRP > Supplier.
