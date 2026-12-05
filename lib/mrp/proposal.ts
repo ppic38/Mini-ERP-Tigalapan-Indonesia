@@ -2,6 +2,7 @@ import type { PaymentProposal, VendorInvoice } from "./types";
 import type { MrpDetail } from "./store";
 import { mrpDetailFor, vendorInvoiceFinalAmount } from "./derive";
 import { VENDOR_PRODUKSI } from "./seed";
+import { vendorInvoiceMrpIds } from "./vendorInvoiceParts";
 
 // Proposal Pembayaran (migration 0082). Fungsi murni -- dipakai klien (form, saran nomor) dan server (validasi, hitung ulang DP).
 
@@ -86,6 +87,10 @@ export function buildAutoProposal(inv: VendorInvoice, allInvoices: VendorInvoice
   const seq = Math.max(1, sameYear.findIndex((i) => i.id === inv.id) + 1);
   const month = Math.min(12, Math.max(1, Number(inv.submittedAt.slice(5, 7)) || 1));
   const mrpIds = Array.from(new Set(inv.lines.map((l) => l.mrpId)));
+  // Invoice gabungan dibayar per MRP: `inv` di sini tampilan satu MRP saja, jadi nomornya sama dengan invoice aslinya ditambah huruf A, B, ...
+  const full = allInvoices.find((i) => i.id === inv.id);
+  const allMrpIds = full ? vendorInvoiceMrpIds(full) : [];
+  const partSuffix = allMrpIds.length > 1 && mrpIds.length === 1 ? String.fromCharCode(65 + allMrpIds.indexOf(mrpIds[0])) : "";
   const kategori: string[] = [];
   for (const l of inv.lines) {
     const k = mrpDetailFor(l.mrpId, mrpDetails)?.lenganGroups.find((g) => g.warna === l.warna && g.lengan === l.lengan)?.kategori;
@@ -95,7 +100,7 @@ export function buildAutoProposal(inv: VendorInvoice, allInvoices: VendorInvoice
   const poDates = mrpIds.map((m) => mrpDetailFor(m, mrpDetails)?.dates.poSent).filter((d): d is string => !!d && /^\d{4}-\d{2}-\d{2}/.test(d)).map((d) => d.slice(0, 10));
   const startDate = poDates.length > 0 ? poDates.sort()[0] : inv.submittedAt.slice(0, 10);
   return normalizeProposal({
-    no: `${String(seq).padStart(4, "0")}/${PROPOSAL_NO_SUFFIX}/${ROMAN[month - 1]}/${year}`,
+    no: `${String(seq).padStart(4, "0")}${partSuffix}/${PROPOSAL_NO_SUFFIX}/${ROMAN[month - 1]}/${year}`,
     date: todayIso,
     location: PROPOSAL_DEFAULT_LOCATION,
     activity: `Pembayaran Tagihan Produksi Vendor ${vendorName} PO ${mrpIds.join(", ")}${kategori.length > 0 ? " - Kategori " + kategori.join(", ") : ""}`,

@@ -36,6 +36,7 @@ function notifyError(message: string): void {
   void alertDialog({ title: "Perhatian", message, tone: "danger" });
 }
 import * as rawActions from "./actions";
+import { isSplitInvoice, parsePartKey, patchMrpPayments, vendorInvoiceMrpIds } from "./vendorInvoiceParts";
 import { poApprovalState, type ApprovalRole, type PoApprovalEntry } from "./poApproval";
 import type { SkuImportInputRow, SkuImportSummary, WarnaAliasImportInputRow, HargaKainImportInputRow, SavePaymentProposalInput } from "./actions";
 import { unwrapAction } from "./action-result";
@@ -459,10 +460,13 @@ type FlowActions = {
   setVendorInvoiceStatus: (invoiceId: string, status: VendorInvoice["status"]) => Promise<void>;
   /** Hitung ulang invoice vendor yang belum dibayar dari Master Data Harga Maklon terbaru; mengembalikan jumlah invoice yang berubah. */
   repriceVendorInvoices: () => Promise<number>;
-  addVendorInvoiceAdjustment: (invoiceId: string, input: { kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string }) => Promise<string>;
-  payVendorInvoices: (invoiceIds: string[], proof: { dataUrl: string; fileName?: string }) => Promise<void>;
+  addVendorInvoiceAdjustment: (invoiceId: string, input: { kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string; mrpId?: string }) => Promise<string>;
+  /** MRP yang menanggung denda / reward pada invoice multi-MRP (migration 0096), dipilih Procurement. */
+  setVendorInvoiceAdjustmentMrp: (adjustmentId: string, mrpId: string) => Promise<void>;
+  /** `payKeys` = id invoice (satu MRP) atau "VINV-1|W43" (satu MRP dari invoice multi-MRP). Sama untuk penanda transaksi. */
+  payVendorInvoices: (payKeys: string[], proof: { dataUrl: string; fileName?: string }) => Promise<void>;
   /** Penanda Finance "transaksi sudah dibuat" pada invoice vendor produksi (migration 0091) -- optimistic, status invoice tidak berubah. */
-  setVendorInvoicesTxnCreated: (invoiceIds: string[], created: boolean) => Promise<void>;
+  setVendorInvoicesTxnCreated: (payKeys: string[], created: boolean) => Promise<void>;
   /** Proposal Pembayaran invoice vendor produksi (migration 0082): simpan/ubah dan hapus. */
   savePaymentProposal: (input: SavePaymentProposalInput) => Promise<void>;
   deletePaymentProposal: (no: string) => Promise<void>;
@@ -593,7 +597,7 @@ type FlowActions = {
   reworkRejectSize: (input: { mrpId: string; vendorProduksi: string; warna: string; lengan: Lengan; fromSize: string; qty: number; toLengan: Lengan; toSize: string; usia: Usia }) => Promise<void>;
   updateDeliveryKoli: (koliId: string, patch: { ekspedisi: string; noKoli: string; items: DeliveryKoliItem[] }) => Promise<void>;
   deleteDeliveryKoli: (koliId: string) => Promise<void>;
-  setVendorInvoiceDueDate: (invoiceId: string, dueDate: string) => Promise<void>;
+  setVendorInvoiceDueDate: (invoiceId: string, dueDate: string, mrpId?: string) => Promise<void>;
   setVendorInvoiceOngkir: (invoiceId: string, ongkirTotal: number) => Promise<void>;
   /** TAHAP 1 -- "Selesai Produksi" di tab Finish Good (hitung reject, tidak mengunci rework). */
   confirmFgDone: (groupKey: string, mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan) => Promise<void>;
@@ -1716,6 +1720,10 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     backgroundRefresh();
     return res.data.id;
   },
+  setVendorInvoiceAdjustmentMrp: async (adjustmentId, mrpId) => {
+    unwrapAction(await actions.setVendorInvoiceAdjustmentMrpAction(adjustmentId, mrpId));
+    backgroundRefresh();
+  },
   // TIDAK optimistic -- nomor unik dan DP/sisa dihitung/dicek di server; hasilnya dimuat ulang sesudah sukses.
   savePaymentProposal: async (input) => {
     try {
@@ -1735,16 +1743,23 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     }
     backgroundRefresh();
   },
-  payVendorInvoices: async (invoiceIds, proof) => {
+  payVendorInvoices: async (payKeys, proof) => {
     const previous = get().vendorInvoices;
-    const idSet = new Set(invoiceIds);
+    const keys = payKeys.map(parsePartKey);
+    const paidAt = localDateString(new Date());
+    const buktiBayarAt = new Date().toISOString();
     set({
-      vendorInvoices: previous.map((i) =>
-        idSet.has(i.id) && i.status !== "PAID" ? { ...i, status: "PAID", paidAt: localDateString(new Date()), buktiBayarAt: new Date().toISOString(), buktiBayarFileName: proof.fileName } : i
-      ),
+      vendorInvoices: previous.map((i): VendorInvoice => {
+        const mine = keys.filter((k) => k.invoiceId === i.id);
+        if (mine.length === 0 || i.status === "PAID") return i;
+        if (!isSplitInvoice(i)) return { ...i, status: "PAID", paidAt, buktiBayarAt, buktiBayarFileName: proof.fileName };
+        const mrpPayments = patchMrpPayments(i, mine.map((k) => k.mrpId ?? ""), { paidAt, buktiBayarAt, buktiBayarFileName: proof.fileName });
+        const allPaid = vendorInvoiceMrpIds(i).every((m) => mrpPayments.some((p) => p.mrpId === m && p.paidAt));
+        return allPaid ? { ...i, mrpPayments, status: "PAID", paidAt } : { ...i, mrpPayments };
+      }),
     });
     try {
-      unwrapAction(await actions.payVendorInvoicesAction(invoiceIds, proof));
+      unwrapAction(await actions.payVendorInvoicesAction(payKeys, proof));
     } catch (err) {
       set({ vendorInvoices: previous });
       notifyError("Gagal membayar invoice vendor -- perubahan dibatalkan. " + (err instanceof Error ? err.message : String(err)));
@@ -1752,19 +1767,23 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     }
     backgroundRefresh();
   },
-  setVendorInvoicesTxnCreated: async (invoiceIds, created) => {
-    const idSet = new Set(invoiceIds);
+  setVendorInvoicesTxnCreated: async (payKeys, created) => {
+    const keys = payKeys.map(parsePartKey);
     const previous = get().vendorInvoices;
     const nowIsoStr = new Date().toISOString();
+    const mark = created ? { txnCreatedAt: nowIsoStr, txnCreatedBy: "Anda" } : { txnCreatedAt: undefined, txnCreatedBy: undefined };
     set({
       vendorInvoices: previous.map((i) => {
-        if (!idSet.has(i.id) || i.status !== "APPROVED") return i;
-        if (created) return i.txnCreatedAt ? i : { ...i, txnCreatedAt: nowIsoStr, txnCreatedBy: "Anda" };
-        return { ...i, txnCreatedAt: undefined, txnCreatedBy: undefined };
+        const mine = keys.filter((k) => k.invoiceId === i.id);
+        if (mine.length === 0 || i.status !== "APPROVED") return i;
+        if (!isSplitInvoice(i)) return created && i.txnCreatedAt ? i : { ...i, ...mark };
+        // Penanda pertama tidak ditimpa.
+        const targets = mine.map((k) => k.mrpId ?? "").filter((m) => !created || !(i.mrpPayments?.find((p) => p.mrpId === m) ?? i).txnCreatedAt);
+        return { ...i, mrpPayments: patchMrpPayments(i, targets, mark) };
       }),
     });
     try {
-      unwrapAction(await actions.setVendorInvoicesTxnCreatedAction(invoiceIds, created));
+      unwrapAction(await actions.setVendorInvoicesTxnCreatedAction(payKeys, created));
     } catch (err) {
       set({ vendorInvoices: previous });
       notifyError("Gagal mengubah penanda transaksi -- perubahan dibatalkan. " + (err instanceof Error ? err.message : String(err)));
@@ -2644,11 +2663,16 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     }
     backgroundRefresh();
   },
-  setVendorInvoiceDueDate: async (invoiceId, dueDate) => {
+  setVendorInvoiceDueDate: async (invoiceId, dueDate, mrpId) => {
     const previous = get().vendorInvoices;
-    set({ vendorInvoices: previous.map((i) => (i.id === invoiceId ? { ...i, dueDate } : i)) });
+    set({
+      vendorInvoices: previous.map((i) => {
+        if (i.id !== invoiceId) return i;
+        return mrpId && isSplitInvoice(i) ? { ...i, mrpPayments: patchMrpPayments(i, [mrpId], { dueDate }) } : { ...i, dueDate };
+      }),
+    });
     try {
-      await actions.setVendorInvoiceDueDateAction(invoiceId, dueDate);
+      await actions.setVendorInvoiceDueDateAction(invoiceId, dueDate, mrpId);
     } catch (err) {
       set({ vendorInvoices: previous });
       notifyError("Gagal menyimpan jatuh tempo -- perubahan dibatalkan. " + (err instanceof Error ? err.message : String(err)));

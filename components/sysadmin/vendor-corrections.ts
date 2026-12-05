@@ -11,6 +11,7 @@ import {
 } from "@/lib/mrp/sysadminActions";
 import { adjustmentKindLabel } from "@/lib/mrp/derive";
 import { sysadminReopenRollAction, sysadminUndoFgConfirmAction, sysadminUndoFinalAction } from "@/lib/mrp/actions";
+import { vendorInvoiceParts } from "@/lib/mrp/vendorInvoiceParts";
 
 // Daftar koreksi Sysadmin untuk portal Vendor Produksi (owner 2026-09-30). Sama seperti modul lain:
 // aturan di sini hanya untuk UI (tombol nonaktif + alasan), server yang memutuskan.
@@ -215,7 +216,7 @@ export function vendorInvoiceStatusCorrections(inv: VendorInvoice): CorrectionAc
     {
       key: "revert-invoice-status",
       label: "Kembalikan ke menunggu review",
-      disabledReason: inv.status === "PAID" ? "Sudah dibayar — Batalkan pembayaran dulu di Finance (Payment Maklon)" : undefined,
+      disabledReason: inv.status === "PAID" || vendorInvoiceParts(inv).some((p) => p.paid) ? "Sudah dibayar (penuh atau sebagian) — Batalkan pembayaran dulu di Finance (Payment Maklon)" : undefined,
       title: `Kembalikan status invoice ${inv.id}`,
       impact: [
         `Status invoice dari ${inv.status} kembali ke menunggu review (SUBMITTED); persetujuan dibatalkan.`,

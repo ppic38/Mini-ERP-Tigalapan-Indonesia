@@ -98,6 +98,8 @@ import {
 } from "./derive";
 import { ADJUSTMENT_IMAGE_KIND, ADJUSTMENT_IMAGE_MAX_ENCODED, ADJUSTMENT_MAX_IMAGES, ADJUSTMENT_MAX_VIDEOS, ADJUSTMENT_MAX_VIDEO_BYTES, ADJUSTMENT_VIDEO_BUCKET, ADJUSTMENT_VIDEO_KIND, ADJUSTMENT_VIDEO_TYPES } from "./adjustmentMedia";
 import { purgeAdjustmentEvidenceOfInvoices } from "./adjustmentPurge";
+import { parsePartKey, isSplitInvoice, vendorInvoiceMrpIds, vendorInvoiceParts } from "./vendorInvoiceParts";
+import { invoicesWithPaidPart, loadVendorInvoicesForParts, partTableError, readMrpPayments, seedMrpPaymentRows } from "./vendorInvoiceMrpServer";
 import { buildHppContext, liveMaterialPoLines, toFrozenLine } from "./poHppEstimate";
 import { ENTITAS_LIST, RESTING_TARGET_MINUTES, VENDOR_PRODUKSI } from "./seed";
 import { planRollRoundingByWarna } from "./rollRounding";
@@ -3481,9 +3483,21 @@ export async function deleteDeliveryKoliAction(koliId: string): Promise<ActionRe
   }
 }
 
-export async function setVendorInvoiceDueDateAction(invoiceId: string, dueDate: string): Promise<void> {
+export async function setVendorInvoiceDueDateAction(invoiceId: string, dueDate: string, mrpId?: string): Promise<void> {
   await requireInternalRole(await requireSession(), "finance");
-  const { error } = await supabaseServer().from("vendor_invoices").update({ due_date: dueDate }).eq("id", invoiceId);
+  const db = supabaseServer();
+  // Invoice multi-MRP (migration 0096): tanggal bayar disimpan per MRP.
+  if (mrpId) {
+    const [inv] = await loadVendorInvoicesForParts(db, [invoiceId]);
+    if (inv && isSplitInvoice(inv)) {
+      if (!vendorInvoiceMrpIds(inv).includes(mrpId)) throw new Error(`${mrpId} tidak ada di invoice ${invoiceId}.`);
+      await seedMrpPaymentRows(db, inv);
+      const { error } = await db.from("vendor_invoice_mrp_payments").update({ due_date: dueDate }).eq("invoice_id", invoiceId).eq("mrp_id", mrpId);
+      if (error) throw new Error(partTableError(error.message));
+      return;
+    }
+  }
+  const { error } = await db.from("vendor_invoices").update({ due_date: dueDate }).eq("id", invoiceId);
   if (error) throw new Error(error.message);
 }
 
@@ -6271,7 +6285,8 @@ async function repriceUnpaidVendorInvoices(): Promise<number> {
   const { data: invs, error: invErr } = await db.from("vendor_invoices").select("id,vendor_produksi").neq("status", "PAID");
   if (invErr) throw new Error(invErr.message);
   if (!invs || invs.length === 0) return 0;
-  const vendorByInvoice = new Map(invs.map((i) => [i.id, i.vendor_produksi as string]));
+  const partlyPaid = await invoicesWithPaidPart(db, invs.map((i) => i.id));
+  const vendorByInvoice = new Map(invs.filter((i) => !partlyPaid.has(i.id)).map((i) => [i.id, i.vendor_produksi as string]));
   const { data: lines, error: lineErr } = await db
     .from("vendor_invoice_lines")
     .select("id,vendor_invoice_id,mrp_id,warna,lengan,usia,qty,rate_per_pc")
@@ -6332,6 +6347,9 @@ export async function setVendorInvoiceStatusAction(invoiceId: string, status: "S
   const actor = await requireInternalRoleWithActor("procurement");
   const db = supabaseServer();
   const { data: invoice } = await db.from("vendor_invoices").select("id,vendor_produksi").eq("id", invoiceId).single();
+  if ((await invoicesWithPaidPart(db, [invoiceId])).has(invoiceId)) throw new Error(`Invoice ${invoiceId} sudah dibayar sebagian oleh Finance, statusnya tidak bisa diubah.`);
+  // Keluar dari APPROVED: jatuh tempo / penanda transaksi per MRP dibuang, supaya sesudah disetujui ulang mulai dari awal (tabel belum ada = diabaikan).
+  if (status === "SUBMITTED" || status === "REVISION") await db.from("vendor_invoice_mrp_payments").delete().eq("invoice_id", invoiceId);
   await db
     .from("vendor_invoices")
     .update({ status, approved_at: status === "APPROVED" ? today() : undefined, paid_at: status === "PAID" ? today() : undefined })
@@ -6424,39 +6442,83 @@ function assertVendorInvoiceProof(proof: { dataUrl?: string; fileName?: string }
 
 const VENDOR_PROOF_TABLE_MISSING = "Jalankan migration 0075 (tabel vendor_invoice_payment_proofs) di Supabase dulu.";
 
-/** Finance membayar lunas invoice vendor produksi. Bukti pembayaran WAJIB (owner 2026-10-24, pola sama pembayaran invoice material):
- *  bukti disimpan DULU, baru status diubah ke PAID, jadi tidak pernah ada invoice lunas tanpa bukti. Satu bukti boleh dipakai untuk
- *  beberapa invoice yang dibayar bersamaan. Alasan penolakan dikembalikan sebagai nilai (Next menyembunyikan pesan Error di production). */
-export async function payVendorInvoicesAction(invoiceIds: string[], proof: { dataUrl: string; fileName?: string }): Promise<ActionResult<void>> {
+/** Finance membayar invoice vendor produksi. Bukti pembayaran WAJIB (owner 2026-10-24, pola sama pembayaran invoice material):
+ *  bukti disimpan DULU, baru ditandai lunas, jadi tidak pernah ada tagihan lunas tanpa bukti. Satu bukti boleh dipakai untuk beberapa
+ *  tagihan yang dibayar bersamaan. `payKeys`: id invoice (satu MRP) atau "VINV-1|W43" (invoice multi-MRP dibayar per MRP, migration 0096;
+ *  invoice baru PAID setelah semua MRP-nya dibayar). Alasan penolakan dikembalikan sebagai nilai (Next menyembunyikan pesan Error di production). */
+export async function payVendorInvoicesAction(payKeys: string[], proof: { dataUrl: string; fileName?: string }): Promise<ActionResult<void>> {
   try {
     const actor = await requireInternalRoleWithActor("finance");
     assertVendorInvoiceProof(proof);
-    const ids = Array.from(new Set(invoiceIds));
+    const keys = Array.from(new Set(payKeys)).map(parsePartKey);
+    const ids = Array.from(new Set(keys.map((k) => k.invoiceId)));
     if (ids.length === 0) return { ok: true, data: undefined };
     const db = supabaseServer();
-    const { data: invs, error } = await db.from("vendor_invoices").select("id,vendor_produksi,status").in("id", ids);
-    if (error) throw new Error(error.message);
-    if ((invs ?? []).length !== ids.length) throw new Error("Sebagian invoice vendor tidak ditemukan.");
-    const notApproved = (invs ?? []).filter((i) => i.status !== "APPROVED" && i.status !== "PAID");
-    if (notApproved.length > 0) throw new Error(`Invoice ${notApproved.map((i) => i.id).join(", ")} belum disetujui Procurement, jadi belum bisa dibayar.`);
-    const toPay = (invs ?? []).filter((i) => i.status === "APPROVED");
-    if (toPay.length === 0) return { ok: true, data: undefined };
     // Hitung ulang dari Master Data hanya berjalan kalau MAKLON_RATE_LIVE_UNTIL_PAID = true; sejak 2026-11-14 false, jadi harga yang dikunci = harga saat vendor mengajukan.
     await repriceUnpaidVendorInvoices();
+    const invs = await loadVendorInvoicesForParts(db, ids);
+    if (invs.length !== ids.length) throw new Error("Sebagian invoice vendor tidak ditemukan.");
+    const notApproved = invs.filter((i) => i.status !== "APPROVED" && i.status !== "PAID");
+    if (notApproved.length > 0) throw new Error(`Invoice ${notApproved.map((i) => i.id).join(", ")} belum disetujui Procurement, jadi belum bisa dibayar.`);
+
+    // Semua pemeriksaan dulu, baru menulis: satu tagihan bermasalah tidak boleh membuat sebagian saja yang terbayar.
+    const jobs = invs
+      .filter((i) => i.status === "APPROVED")
+      .map((inv) => {
+        if (!isSplitInvoice(inv)) return { inv, parts: null };
+        const mine = keys.filter((k) => k.invoiceId === inv.id);
+        if (mine.some((k) => !k.mrpId || !vendorInvoiceMrpIds(inv).includes(k.mrpId))) {
+          throw new Error(`Invoice ${inv.id} berisi lebih dari satu MRP dan dibayar per MRP. Muat ulang halaman lalu pilih MRP-nya.`);
+        }
+        const parts = vendorInvoiceParts(inv).filter((p) => !p.paid && mine.some((k) => k.mrpId === p.mrpId));
+        if (parts.some((p) => p.needsMrp)) throw new Error(`Invoice ${inv.id} punya denda / reward yang belum ditentukan MRP-nya. Minta Procurement memilih MRP-nya dulu.`);
+        return { inv, parts };
+      });
+
     const uploadedAt = nowIso();
-    for (const inv of toPay) {
-      const { error: proofErr } = await db.from("vendor_invoice_payment_proofs").upsert({ invoice_id: inv.id, data_url: proof.dataUrl, file_name: proof.fileName ?? null, uploaded_at: uploadedAt });
-      if (proofErr) throw new Error(proofErr.message.includes("vendor_invoice_payment_proofs") ? VENDOR_PROOF_TABLE_MISSING : `Gagal menyimpan bukti pembayaran: ${proofErr.message}`);
-    }
-    const { error: updErr } = await db
-      .from("vendor_invoices")
-      .update({ status: "PAID", paid_at: today(), bukti_bayar_at: uploadedAt, bukti_bayar_file_name: proof.fileName ?? null })
-      .in("id", toPay.map((i) => i.id));
-    if (updErr) throw new Error(updErr.message);
-    // PIC pembayaran (migration 0082): best-effort, terpisah supaya pembayaran tidak gagal kalau migration belum jalan.
-    await stampActor(db, "vendor_invoices", toPay.map((i) => i.id), { paid_by: actor.actorName });
-    for (const inv of toPay) {
-      await insertNotification(notif(`Invoice vendor ${inv.id} telah dibayar lunas oleh Finance — bukti pembayaran tersedia di Invoice & Payment`, ["vendorMaklon"], inv.vendor_produksi));
+    for (const { inv, parts } of jobs) {
+      if (!parts) {
+        const { error: proofErr } = await db.from("vendor_invoice_payment_proofs").upsert({ invoice_id: inv.id, data_url: proof.dataUrl, file_name: proof.fileName ?? null, uploaded_at: uploadedAt });
+        if (proofErr) throw new Error(proofErr.message.includes("vendor_invoice_payment_proofs") ? VENDOR_PROOF_TABLE_MISSING : `Gagal menyimpan bukti pembayaran: ${proofErr.message}`);
+        const { error: updErr } = await db.from("vendor_invoices").update({ status: "PAID", paid_at: today(), bukti_bayar_at: uploadedAt, bukti_bayar_file_name: proof.fileName ?? null }).eq("id", inv.id);
+        if (updErr) throw new Error(updErr.message);
+        // PIC pembayaran (migration 0082): best-effort, terpisah supaya pembayaran tidak gagal kalau migration belum jalan.
+        await stampActor(db, "vendor_invoices", [inv.id], { paid_by: actor.actorName });
+        await insertNotification(notif(`Invoice vendor ${inv.id} telah dibayar lunas oleh Finance — bukti pembayaran tersedia di Invoice & Payment`, ["vendorMaklon"], inv.vendorProduksi));
+        continue;
+      }
+      if (parts.length === 0) continue;
+      await seedMrpPaymentRows(db, inv);
+      for (const part of parts) {
+        const { error: proofErr } = await db
+          .from("vendor_invoice_mrp_proofs")
+          .upsert({ invoice_id: inv.id, mrp_id: part.mrpId, data_url: proof.dataUrl, file_name: proof.fileName ?? null, uploaded_at: uploadedAt }, { onConflict: "invoice_id,mrp_id" });
+        if (proofErr) throw new Error(`Gagal menyimpan bukti pembayaran: ${partTableError(proofErr.message)}`);
+        const { error: updErr } = await db
+          .from("vendor_invoice_mrp_payments")
+          .update({ paid_at: today(), paid_by: actor.actorName, bukti_bayar_at: uploadedAt, bukti_bayar_file_name: proof.fileName ?? null })
+          .eq("invoice_id", inv.id)
+          .eq("mrp_id", part.mrpId)
+          .is("paid_at", null);
+        if (updErr) throw new Error(partTableError(updErr.message));
+      }
+      const rows = await readMrpPayments(db, inv.id);
+      const allPaid = vendorInvoiceMrpIds(inv).every((m) => rows.some((r) => r.mrpId === m && r.paidAt));
+      if (allPaid) {
+        const { error: updErr } = await db.from("vendor_invoices").update({ status: "PAID", paid_at: today() }).eq("id", inv.id);
+        if (updErr) throw new Error(updErr.message);
+        await stampActor(db, "vendor_invoices", [inv.id], { paid_by: actor.actorName });
+      }
+      for (const part of parts) {
+        await insertNotification(
+          notif(
+            `Invoice vendor ${inv.id} bagian ${part.mrpId} (Rp ${part.amount.toLocaleString("id-ID")}) telah dibayar Finance — bukti pembayaran tersedia di Invoice & Payment${allPaid ? " (semua MRP lunas)" : ""}`,
+            ["vendorMaklon"],
+            inv.vendorProduksi
+          )
+        );
+      }
+      await logInternalAction(actor, `Bayar invoice vendor ${inv.id} bagian ${parts.map((p) => p.mrpId).join(", ")}`, "vendor_invoices", inv.id);
     }
     return { ok: true, data: undefined };
   } catch (err) {
@@ -6467,22 +6529,43 @@ export async function payVendorInvoicesAction(invoiceIds: string[], proof: { dat
 /** Tandai / batalkan penanda "transaksi sudah dibuat" (migration 0091) pada invoice vendor produksi yang sudah APPROVED Procurement (siap dibayar).
  *  Hanya Finance. TIDAK mengubah status invoice. Yang sudah ditandai orang lain tidak ditimpa (nama dan waktu penanda pertama dipertahankan);
  *  invoice yang sudah lunas dilewati. Pola sama setInvoicesTxnCreatedAction (invoice material). */
-export async function setVendorInvoicesTxnCreatedAction(invoiceIds: string[], created: boolean): Promise<ActionResult<void>> {
+export async function setVendorInvoicesTxnCreatedAction(payKeys: string[], created: boolean): Promise<ActionResult<void>> {
   const MIGRATION_MISSING = "Jalankan migration 0091 (kolom txn_created_at/txn_created_by di vendor_invoices) di Supabase dulu.";
   try {
     const actor = await requireInternalRoleWithActor("finance");
-    const ids = Array.from(new Set(invoiceIds));
-    if (ids.length === 0) return { ok: true, data: undefined };
+    const keys = Array.from(new Set(payKeys)).map(parsePartKey);
+    if (keys.length === 0) return { ok: true, data: undefined };
     const db = supabaseServer();
-    const { data: rows, error: selErr } = await db.from("vendor_invoices").select("id,status,txn_created_at").in("id", ids);
-    if (selErr) throw new Error(selErr.message.includes("txn_created") ? MIGRATION_MISSING : selErr.message);
-    const open = (rows ?? []).filter((r) => r.status === "APPROVED");
-    const targets = created ? open.filter((r) => !r.txn_created_at) : open.filter((r) => !!r.txn_created_at);
-    if (targets.length === 0) return { ok: true, data: undefined };
     const patch = created ? { txn_created_at: nowIso(), txn_created_by: actor.actorName } : { txn_created_at: null, txn_created_by: null };
-    const { error } = await db.from("vendor_invoices").update(patch).in("id", targets.map((r) => r.id));
-    if (error) throw new Error(error.message.includes("txn_created") ? MIGRATION_MISSING : error.message);
-    await logInternalAction(actor, `${created ? "Tandai transaksi dibuat" : "Batalkan tanda transaksi dibuat"} (invoice vendor): ${targets.map((r) => r.id).join(", ")}`, "vendor_invoices", targets[0].id);
+    const done: string[] = [];
+
+    // Invoice satu MRP (kunci tanpa MRP): penanda tingkat invoice.
+    const wholeIds = keys.filter((k) => !k.mrpId).map((k) => k.invoiceId);
+    if (wholeIds.length > 0) {
+      const { data: rows, error: selErr } = await db.from("vendor_invoices").select("id,status,txn_created_at").in("id", wholeIds);
+      if (selErr) throw new Error(selErr.message.includes("txn_created") ? MIGRATION_MISSING : selErr.message);
+      const open = (rows ?? []).filter((r) => r.status === "APPROVED");
+      const targets = created ? open.filter((r) => !r.txn_created_at) : open.filter((r) => !!r.txn_created_at);
+      if (targets.length > 0) {
+        const { error } = await db.from("vendor_invoices").update(patch).in("id", targets.map((r) => r.id));
+        if (error) throw new Error(error.message.includes("txn_created") ? MIGRATION_MISSING : error.message);
+        done.push(...targets.map((r) => r.id));
+      }
+    }
+
+    // Invoice multi-MRP: penanda per MRP (migration 0096). Yang sudah lunas dilewati, penanda pertama tidak ditimpa.
+    const partKeys = keys.filter((k) => !!k.mrpId);
+    const invs = await loadVendorInvoicesForParts(db, Array.from(new Set(partKeys.map((k) => k.invoiceId))));
+    for (const inv of invs.filter((i) => i.status === "APPROVED")) {
+      await seedMrpPaymentRows(db, inv);
+      const mrpIds = partKeys.filter((k) => k.invoiceId === inv.id).map((k) => k.mrpId!);
+      const query = db.from("vendor_invoice_mrp_payments").update(patch).eq("invoice_id", inv.id).in("mrp_id", mrpIds).is("paid_at", null);
+      const { data, error } = await (created ? query.is("txn_created_at", null) : query.not("txn_created_at", "is", null)).select("mrp_id");
+      if (error) throw new Error(partTableError(error.message));
+      done.push(...(data ?? []).map((r) => `${inv.id} ${r.mrp_id}`));
+    }
+
+    if (done.length > 0) await logInternalAction(actor, `${created ? "Tandai transaksi dibuat" : "Batalkan tanda transaksi dibuat"} (invoice vendor): ${done.join(", ")}`, "vendor_invoices", done[0].split(" ")[0]);
     return { ok: true, data: undefined };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -6516,18 +6599,22 @@ export async function setVendorInvoicePaymentProofAction(invoiceIds: string[], p
 
 /** Ambil bukti pembayaran 1 invoice vendor on-demand (tidak ikut snapshot). Boleh dibaca Finance/Procurement/Sysadmin, atau vendor pemilik
  *  invoice itu. Akses internal diperiksa DULU karena satu browser bisa memuat login internal dan login vendor sekaligus. */
-export async function getVendorInvoicePaymentProofAction(invoiceId: string): Promise<ActionResult<{ dataUrl: string; fileName?: string } | null>> {
+export async function getVendorInvoicePaymentProofAction(proofKey: string): Promise<ActionResult<{ dataUrl: string; fileName?: string } | null>> {
   try {
     const session = await requireSession();
     const db = supabaseServer();
+    // "VINV-1|W43" = bukti satu MRP dari invoice multi-MRP (migration 0096).
+    const { invoiceId, mrpId } = parsePartKey(proofKey);
     const internalOk = ["finance", "procurement", "sysadmin"].some((r) => session.internalRoles.includes(r as (typeof session.internalRoles)[number]));
     if (!internalOk) {
       if (!session.vendorId) requireAnyInternalRole(session, ["finance", "procurement", "sysadmin"]);
       const { data: inv } = await db.from("vendor_invoices").select("vendor_produksi").eq("id", invoiceId).maybeSingle();
       if (inv?.vendor_produksi !== session.vendorId) throw new Error("Forbidden: invoice ini bukan milik vendor Anda.");
     }
-    const { data, error } = await db.from("vendor_invoice_payment_proofs").select("data_url,file_name").eq("invoice_id", invoiceId).maybeSingle();
-    if (error) throw new Error(error.message.includes("vendor_invoice_payment_proofs") ? VENDOR_PROOF_TABLE_MISSING : error.message);
+    const { data, error } = mrpId
+      ? await db.from("vendor_invoice_mrp_proofs").select("data_url,file_name").eq("invoice_id", invoiceId).eq("mrp_id", mrpId).maybeSingle()
+      : await db.from("vendor_invoice_payment_proofs").select("data_url,file_name").eq("invoice_id", invoiceId).maybeSingle();
+    if (error) throw new Error(error.message.includes("vendor_invoice_payment_proofs") ? VENDOR_PROOF_TABLE_MISSING : partTableError(error.message));
     return { ok: true, data: data ? { dataUrl: data.data_url, fileName: data.file_name ?? undefined } : null };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -6564,8 +6651,10 @@ async function attachmentRefId(db: ReturnType<typeof supabaseServer>, kind: Atta
 async function assertAttachmentWritable(db: ReturnType<typeof supabaseServer>, kind: AttachmentKind, refId: string): Promise<void> {
   if (kind === "INVOICE_PAYMENT_PROOF" || kind === "VENDOR_INVOICE_PROOF") {
     await requireInternalRole(await requireSession(), "finance");
-    const table = kind === "INVOICE_PAYMENT_PROOF" ? "invoice_payment_proofs" : "vendor_invoice_payment_proofs";
-    const { data } = await db.from(table).select("invoice_id").eq("invoice_id", refId).maybeSingle();
+    const part = kind === "VENDOR_INVOICE_PROOF" ? parsePartKey(refId) : { invoiceId: refId, mrpId: undefined };
+    const table = kind === "INVOICE_PAYMENT_PROOF" ? "invoice_payment_proofs" : part.mrpId ? "vendor_invoice_mrp_proofs" : "vendor_invoice_payment_proofs";
+    const query = db.from(table).select("invoice_id").eq("invoice_id", part.invoiceId);
+    const { data } = await (part.mrpId ? query.eq("mrp_id", part.mrpId) : query).maybeSingle();
     if (!data) throw new Error("File utama bukti pembayaran belum ada.");
     return;
   }
@@ -7110,7 +7199,7 @@ export async function undoGoodReceiveKolisAction(koliIds: string[]): Promise<Act
 
 const ADJUSTMENT_MIGRATION_MISSING = "Jalankan migration 0095 (jenis Temuan Reject dan bukti gambar/video) di Supabase dulu.";
 
-export async function addVendorInvoiceAdjustmentAction(invoiceId: string, input: { kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string }): Promise<ActionResult<{ id: string }>> {
+export async function addVendorInvoiceAdjustmentAction(invoiceId: string, input: { kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string; mrpId?: string }): Promise<ActionResult<{ id: string }>> {
   return toActionResult(async () => {
   await requireInternalRole(await requireSession(), "procurement");
   if (!input.label.trim()) throw new Error("Label wajib diisi.");
@@ -7127,15 +7216,43 @@ export async function addVendorInvoiceAdjustmentAction(invoiceId: string, input:
   const { data: invoice, error: lookupErr } = await db.from("vendor_invoices").select("id,vendor_produksi").eq("id", invoiceId).single();
   if (lookupErr) throw new Error(lookupErr.message);
   if (!invoice) throw new Error(`Invoice ${invoiceId} tidak ditemukan.`);
+  // Invoice multi-MRP dibayar per MRP, jadi potongan / tambahan harus tahu MRP mana yang menanggung (owner 2026-12-05).
+  const [full] = await loadVendorInvoicesForParts(db, [invoiceId]);
+  let mrpId: string | undefined;
+  if (full && isSplitInvoice(full) && input.kind !== "TIDAK_ADA") {
+    mrpId = input.mrpId;
+    if (!mrpId || !vendorInvoiceMrpIds(full).includes(mrpId)) throw new Error("Invoice ini berisi lebih dari satu MRP: pilih MRP yang menanggung.");
+    if (vendorInvoiceParts(full).some((p) => p.mrpId === mrpId && p.paid)) throw new Error(`${mrpId} di invoice ini sudah dibayar Finance, pilih MRP lain.`);
+  }
   const id = await nextReadableId("ADJ");
-  const { error } = await db.from("vendor_invoice_adjustments").insert({ id, vendor_invoice_id: invoiceId, kind: input.kind, label: input.label, amount: input.amount, note: input.note ?? null, added_at: today() });
-  if (error) throw new Error(input.kind === "TEMUAN_REJECT" && error.message.includes("TEMUAN_REJECT") ? ADJUSTMENT_MIGRATION_MISSING : error.message);
+  const { error } = await db.from("vendor_invoice_adjustments").insert({ id, vendor_invoice_id: invoiceId, kind: input.kind, label: input.label, amount: input.amount, note: input.note ?? null, added_at: today(), ...(mrpId ? { mrp_id: mrpId } : {}) });
+  if (error) throw new Error(input.kind === "TEMUAN_REJECT" && error.message.includes("TEMUAN_REJECT") ? ADJUSTMENT_MIGRATION_MISSING : partTableError(error.message));
   const text =
     input.kind === "TIDAK_ADA"
       ? `Catatan ditambahkan Procurement pada invoice ${invoice.id}: ${input.label} (tanpa sanksi)`
       : `${adjustmentKindLabel(input.kind)} ditambahkan Procurement pada invoice ${invoice.id}: ${input.label} (Rp ${input.amount.toLocaleString("id-ID")})`;
   await insertNotification(notif(text, ["vendorMaklon"], invoice.vendor_produksi));
   return { id };
+  });
+}
+
+/** Tentukan / ganti MRP yang menanggung satu denda / reward / temuan (invoice multi-MRP, termasuk item yang dibuat sebelum pemisahan). */
+export async function setVendorInvoiceAdjustmentMrpAction(adjustmentId: string, mrpId: string): Promise<ActionResult<void>> {
+  return toActionResult(async () => {
+    const actor = await requireInternalRoleWithActor("procurement");
+    const db = supabaseServer();
+    const { data: adj, error: adjErr } = await db.from("vendor_invoice_adjustments").select("*").eq("id", adjustmentId).maybeSingle();
+    if (adjErr) throw new Error(adjErr.message);
+    if (!adj) throw new Error("Item denda/reward tidak ditemukan.");
+    const [inv] = await loadVendorInvoicesForParts(db, [adj.vendor_invoice_id as string]);
+    if (!inv || !isSplitInvoice(inv)) throw new Error("Hanya invoice berisi lebih dari satu MRP yang perlu memilih MRP.");
+    if (!vendorInvoiceMrpIds(inv).includes(mrpId)) throw new Error(`${mrpId} tidak ada di invoice ${inv.id}.`);
+    const parts = vendorInvoiceParts(inv);
+    const paid = (m: string | null | undefined) => !!m && parts.some((p) => p.mrpId === m && p.paid);
+    if (inv.status === "PAID" || paid(mrpId) || paid(adj.mrp_id as string | null)) throw new Error("Bagian yang sudah dibayar Finance tidak bisa diubah lagi.");
+    const { error } = await db.from("vendor_invoice_adjustments").update({ mrp_id: mrpId }).eq("id", adjustmentId);
+    if (error) throw new Error(partTableError(error.message));
+    await logInternalAction(actor, `Denda/reward ${adj.label} pada invoice ${inv.id} dibebankan ke ${mrpId}`, "vendor_invoices", inv.id);
   });
 }
 

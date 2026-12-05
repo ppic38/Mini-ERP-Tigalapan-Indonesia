@@ -14,6 +14,7 @@ import { MultiFileInput } from "@/components/mrp/multi-file-input";
 import { ProposalCell } from "@/components/finance/proposal-cell";
 import { saveExtraAttachments, type AttachFile } from "@/lib/mrp/attachments";
 import { viewVendorInvoicePaymentProof } from "@/lib/mrp/viewVendorInvoiceProof";
+import { vendorInvoicePartView, vendorInvoiceParts, type VendorInvoicePart } from "@/lib/mrp/vendorInvoiceParts";
 import {
   formatDate,
   formatPcs,
@@ -349,6 +350,29 @@ function LampiranEkspedisiCell({
   );
 }
 
+/** Satu baris di Payment Maklon = satu MRP dari satu invoice vendor (migration 0096). Kolom invoicenya berisi tampilan "hanya MRP ini"
+ *  (baris, total, penyesuaian, tanggal bayar, penanda transaksi, status bayar); `full` = invoice aslinya. Invoice satu MRP = invoice itu sendiri. */
+type PayRow = VendorInvoice & { rowKey: string; part: VendorInvoicePart; full: VendorInvoice };
+
+function payRows(inv: VendorInvoice): PayRow[] {
+  return vendorInvoiceParts(inv).map((part) => ({ ...vendorInvoicePartView(inv, part.mrpId), rowKey: `${inv.id}|${part.mrpId}`, part, full: inv }));
+}
+
+/** Nomor invoice di kolom pertama; invoice gabungan diberi keterangan bagian MRP ke berapa. */
+function InvoiceNo({ row }: { row: PayRow }) {
+  const mrpIds = Array.from(new Set(row.full.lines.map((l) => l.mrpId)));
+  return (
+    <span className="flex flex-col">
+      <span className="font-mono font-medium">{row.id}</span>
+      {row.part.split && (
+        <span className="font-sans text-[10px] text-text-muted" title={`Satu invoice berisi ${mrpIds.join(", ")}; dibayar per MRP`}>
+          bagian {row.part.mrpId} dari {mrpIds.length} MRP
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** Panel "Payment Maklon" — konten diekstrak dari halaman lama /finance/payment-maklon,
  *  sekarang dipakai sebagai satu sub-tab di halaman gabungan /finance/payment.
  *  Retensi sudah dihapus dari alur (keputusan bisnis terbaru) — pembayaran sekarang cuma
@@ -398,28 +422,23 @@ export function PaymentMaklonPanel() {
 
   if (!mounted) return null;
 
-  // Satu invoice BISA menyentuh lebih dari 1 MRP sekaligus (inv.lines multi-MRP) -- dalam kasus
-  // itu invoice yang sama akan muncul di lebih dari 1 grup MRP, sengaja (supaya tetap kelihatan
-  // dari MRP mana pun yang dibuka), bukan bug duplikasi data.
-  const readyInvoices = vendorInvoices.filter((i) => i.status === "APPROVED");
-  const readyMrpIds = Array.from(new Set(readyInvoices.flatMap((i) => Array.from(new Set(i.lines.map((l) => l.mrpId)))))).sort((a, b) => b.localeCompare(a, "id-ID"));
+  // Satu invoice BISA menyentuh lebih dari 1 MRP sekaligus; Finance membayarnya per MRP, jadi tiap MRP jadi barisnya sendiri dengan
+  // nilai, tanggal bayar, penanda transaksi, dan bukti bayar sendiri.
+  const allRows = vendorInvoices.flatMap(payRows);
+  const readyAll = allRows.filter((r) => r.full.status === "APPROVED" && !r.part.paid);
+  const readyMrpIds = Array.from(new Set(readyAll.map((r) => r.part.mrpId))).sort((a, b) => b.localeCompare(a, "id-ID"));
   const effectiveMrpId = selectedMrpId && readyMrpIds.includes(selectedMrpId) ? selectedMrpId : readyMrpIds[0] ?? "";
-  const readyRows = readyInvoices
-    .filter((i) => i.lines.some((l) => l.mrpId === effectiveMrpId))
-    .sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : -1));
+  const readyRows = readyAll.filter((r) => r.part.mrpId === effectiveMrpId).sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : -1));
 
-  // Riwayat (bagian bawah) -- SEMUA invoice PAID, dikelompokkan MRP -> Vendor Produksi.
-  const paidInvoices = vendorInvoices.filter((i) => i.status === "PAID");
+  // Riwayat (bagian bawah) -- semua bagian yang sudah dibayar (termasuk dari invoice yang belum lunas semua), MRP -> Vendor Produksi.
+  const paidRows = allRows.filter((r) => r.part.paid);
   const historyHierarchy = (() => {
-    const map = new Map<string, Map<string, VendorInvoice[]>>();
-    for (const inv of paidInvoices) {
-      const mrpIds = Array.from(new Set(inv.lines.map((l) => l.mrpId)));
-      for (const mrpId of mrpIds) {
-        if (!map.has(mrpId)) map.set(mrpId, new Map());
-        const vendorMap = map.get(mrpId)!;
-        if (!vendorMap.has(inv.vendorProduksi)) vendorMap.set(inv.vendorProduksi, []);
-        vendorMap.get(inv.vendorProduksi)!.push(inv);
-      }
+    const map = new Map<string, Map<string, PayRow[]>>();
+    for (const row of paidRows) {
+      if (!map.has(row.part.mrpId)) map.set(row.part.mrpId, new Map());
+      const vendorMap = map.get(row.part.mrpId)!;
+      if (!vendorMap.has(row.vendorProduksi)) vendorMap.set(row.vendorProduksi, []);
+      vendorMap.get(row.vendorProduksi)!.push(row);
     }
     return map;
   })();
@@ -431,10 +450,7 @@ export function PaymentMaklonPanel() {
       total: Array.from(vendorMap.values()).reduce((s, l) => s + l.reduce((s2, i) => s2 + vendorInvoiceFinalAmount(i), 0), 0),
     }))
     .sort((a, b) => b.mrpId.localeCompare(a.mrpId, "id-ID"));
-  type HistoryRow = VendorInvoice & { histMrp: string; rowKey: string };
-  const historyRows: HistoryRow[] = paidInvoices
-    .flatMap((inv) => Array.from(new Set(inv.lines.map((l) => l.mrpId))).map((mrpId) => ({ ...inv, histMrp: mrpId, rowKey: `${inv.id}|${mrpId}` })))
-    .sort((a, b) => (a.paidAt ?? "") < (b.paidAt ?? "") ? 1 : -1);
+  const historyRows = [...paidRows].sort((a, b) => ((a.paidAt ?? "") < (b.paidAt ?? "") ? 1 : -1));
   function historyVendorSummariesForMrp(mrpId: string) {
     return Array.from(historyHierarchy.get(mrpId)?.entries() ?? [])
       .map(([vendor, list]) => ({
@@ -457,7 +473,11 @@ export function PaymentMaklonPanel() {
     });
   }
 
-  const selectedList = readyRows.filter((i) => selected.has(i.id));
+  // Pilihan bertahan saat pindah MRP, supaya satu transfer untuk dua MRP cukup satu kali bayar dengan satu bukti; isinya selalu
+  // ditulis di bar pilihan supaya tidak ada yang ikut terbayar tanpa terlihat.
+  const selectedList = readyAll.filter((i) => selected.has(i.part.key));
+  // Denda / reward pada invoice gabungan belum diberi MRP: bagian itu tidak bisa dibayar sampai Procurement memilihnya.
+  const blockedList = selectedList.filter((i) => i.part.needsMrp);
 
   // Pembaca file bukti untuk kotak unggah multi-file (PDF/JPG/PNG; gambar besar dikecilkan otomatis).
   async function readProofFile(file: File): Promise<AttachFile | { error: string }> {
@@ -492,14 +512,15 @@ export function PaymentMaklonPanel() {
     // baris masih sempat tampak "Belum dibayar" sampai halaman di-reload manual (pola bug yang
     // sama dengan paying-voucher-wizard.tsx / production-cutting-tab.tsx). Sekarang di-await satu
     // per satu supaya notifikasi baru muncul setelah semuanya benar-benar lunas.
-    if (paying || proofFiles.length === 0) return;
+    if (paying || proofFiles.length === 0 || blockedList.length > 0) return;
     setPaying(true);
     try {
-      const paidIds = selectedList.map((i) => i.id);
-      await payVendorInvoices(paidIds, { dataUrl: proofFiles[0].dataUrl, fileName: proofFiles[0].fileName });
+      const paidKeys = selectedList.map((i) => i.part.key);
+      await payVendorInvoices(paidKeys, { dataUrl: proofFiles[0].dataUrl, fileName: proofFiles[0].fileName });
       // File ke-2 dan seterusnya (kalau ada) disimpan setelah pembayaran tercatat; kegagalannya hanya diberi tahu.
-      const extraError = await saveExtraAttachments("VENDOR_INVOICE_PROOF", paidIds, proofFiles);
-      setActionResult(extraError ? `${paidIds.length} invoice dibayar lunas, tetapi file tambahan gagal diunggah: ${extraError}` : `${paidIds.length} invoice dibayar lunas.`);
+      const extraError = await saveExtraAttachments("VENDOR_INVOICE_PROOF", paidKeys, proofFiles);
+      const done = `${paidKeys.length} tagihan dibayar`;
+      setActionResult(extraError ? `${done}, tetapi file tambahan gagal diunggah: ${extraError}` : `${done}.`);
       setSelected(new Set());
       setProofFiles([]);
     } catch {
@@ -509,8 +530,8 @@ export function PaymentMaklonPanel() {
     }
   }
 
-  const readyColumns: ColumnDef<VendorInvoice>[] = [
-    { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (inv) => <SysadminActionsBar compact actions={vendorInvoicePaymentCorrections(inv)} /> },
+  const readyColumns: ColumnDef<PayRow>[] = [
+    { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (inv) => <SysadminActionsBar compact actions={vendorInvoicePaymentCorrections(inv.full, inv.part)} /> },
     { key: "vendor", label: "Vendor", default: true, render: (inv) => VENDOR_PRODUKSI[inv.vendorProduksi]?.name ?? inv.vendorProduksi },
     { key: "noPo", label: "No PO", default: true, render: (inv) => <span className="font-mono">{Array.from(new Set(inv.lines.map((l) => l.mrpId))).join(", ")}</span> },
     {
@@ -526,6 +547,8 @@ export function PaymentMaklonPanel() {
         return (
           <>
             <div className="font-mono font-semibold">{formatRupiah(finalAmount)}</div>
+            {inv.part.split && <div className="font-sans text-[10px] text-text-muted">dari total invoice {formatRupiah(vendorInvoiceFinalAmount(inv.full))}</div>}
+            {inv.part.needsMrp && <div className="font-sans text-[10px] font-semibold text-danger-fg">Denda / reward belum diberi MRP</div>}
             {(denda > 0 || temuan > 0 || reward > 0) && (
               <div className="font-mono text-[10px] text-text-muted">
                 net {formatRupiah(inv.netTagihan)}
@@ -547,7 +570,7 @@ export function PaymentMaklonPanel() {
           <input
             type="date"
             value={inv.dueDate ?? ""}
-            onChange={(e) => setVendorInvoiceDueDate(inv.id, e.target.value)}
+            onChange={(e) => setVendorInvoiceDueDate(inv.id, e.target.value, inv.part.split ? inv.part.mrpId : undefined)}
             className="rounded-md border border-[#DDE4EB] px-2 py-1 font-mono text-[11px]"
           />
         </span>
@@ -579,7 +602,7 @@ export function PaymentMaklonPanel() {
             disabled={sysadminView}
             onClick={(e) => {
               e.stopPropagation();
-              void setVendorInvoicesTxnCreated([inv.id], !done).catch(() => {});
+              void setVendorInvoicesTxnCreated([inv.part.key], !done).catch(() => {});
             }}
             className={
               "inline-flex items-center gap-1 rounded-md border px-2 py-[3px] font-sans text-[10.5px] font-semibold disabled:cursor-default " +
@@ -612,13 +635,13 @@ export function PaymentMaklonPanel() {
         />
       ),
     },
-    { key: "proposal", label: "Proposal/Invoice", default: true, render: (inv) => <ProposalCell inv={inv} vendorInvoices={vendorInvoices} /> },
+    { key: "proposal", label: "Proposal/Invoice", default: true, render: (inv) => <ProposalCell inv={inv.full} mrpId={inv.part.mrpId} vendorInvoices={vendorInvoices} /> },
   ];
 
-  const paidColumns: ColumnDef<VendorInvoice>[] = [
-    { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (inv) => <SysadminActionsBar compact actions={vendorInvoicePaymentCorrections(inv)} /> },
+  const paidColumns: ColumnDef<PayRow>[] = [
+    { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (inv) => <SysadminActionsBar compact actions={vendorInvoicePaymentCorrections(inv.full, inv.part)} /> },
     { key: "vendor", label: "Vendor", default: true, render: (inv) => VENDOR_PRODUKSI[inv.vendorProduksi]?.name ?? inv.vendorProduksi },
-    { key: "mrp", label: "MRP", default: true, render: (inv) => Array.from(new Set(inv.lines.map((l) => l.mrpId))).join(", ") },
+    { key: "mrp", label: "MRP", default: true, render: (inv) => inv.part.mrpId },
     { key: "totalQty", aggregate: aggSum((inv) => inv.lines.reduce((s, l) => s + l.qty, 0), (n) => <span className="font-semibold">{formatPcs(n)}</span>), label: "Total qty", default: true, align: "right", render: (inv) => formatPcs(inv.lines.reduce((s, l) => s + l.qty, 0)) },
     { key: "totalPaid", aggregate: aggSum((inv) => vendorInvoiceTotalPaid(inv), (n) => <span className="font-semibold">{formatRupiah(n)}</span>), label: "Total dibayar", default: true, align: "right", render: (inv) => formatRupiah(vendorInvoiceTotalPaid(inv)) },
     { key: "tglLunas", label: "Tanggal Lunas", default: true, render: (inv) => formatDate(inv.paidAt) },
@@ -630,11 +653,14 @@ export function PaymentMaklonPanel() {
       render: (inv) =>
         inv.buktiBayarAt ? (
           <span onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => void viewVendorInvoicePaymentProof(inv.id)} className="font-sans text-[11px] font-semibold text-action-primary underline">
+            <button onClick={() => void viewVendorInvoicePaymentProof(inv.part.proofKey)} className="font-sans text-[11px] font-semibold text-action-primary underline">
               Lihat / Download
             </button>
           </span>
-        ) : rowUploadFor === inv.id ? (
+        ) : inv.part.proofKey !== inv.id ? (
+          // Bayar per MRP selalu disertai bukti; unggah susulan hanya untuk pembayaran tingkat invoice.
+          <span className="font-sans text-[11px] text-text-muted">—</span>
+        ) : rowUploadFor === inv.rowKey ? (
           <span onClick={(e) => e.stopPropagation()} className="flex w-[220px] flex-col gap-1">
             <MultiFileInput
               files={rowFiles}
@@ -655,7 +681,7 @@ export function PaymentMaklonPanel() {
           </span>
         ) : (
           <span onClick={(e) => e.stopPropagation()} className="flex flex-col gap-0.5">
-            <button onClick={() => { setRowUploadFor(inv.id); setRowFiles([]); setRowProofError(""); }} className="text-left font-sans text-[11px] font-semibold text-action-primary underline">
+            <button onClick={() => { setRowUploadFor(inv.rowKey); setRowFiles([]); setRowProofError(""); }} className="text-left font-sans text-[11px] font-semibold text-action-primary underline">
               Upload
             </button>
           </span>
@@ -691,10 +717,10 @@ export function PaymentMaklonPanel() {
         return <StatusPill tone={payment.tone}>{payment.label}</StatusPill>;
       },
     },
-    { key: "proposal", label: "Proposal/Invoice", default: true, render: (inv) => <ProposalCell inv={inv} vendorInvoices={vendorInvoices} /> },
+    { key: "proposal", label: "Proposal/Invoice", default: true, render: (inv) => <ProposalCell inv={inv.full} mrpId={inv.part.mrpId} vendorInvoices={vendorInvoices} /> },
   ];
 
-  function renderInvoiceLinesDetail(inv: VendorInvoice) {
+  function renderInvoiceLinesDetail(inv: PayRow) {
     return (
       <div>
         <InvoiceLinesDetail
@@ -714,7 +740,7 @@ export function PaymentMaklonPanel() {
     );
   }
 
-  const shownReady = shownReadyIds ? readyRows.filter((i) => shownReadyIds.has(i.id)) : readyRows;
+  const shownReady = shownReadyIds ? readyRows.filter((i) => shownReadyIds.has(i.rowKey)) : readyRows;
   const invTotal = (list: VendorInvoice[]) => list.reduce((t, i) => t + vendorInvoiceTotalPaid(i), 0);
 
   return (
@@ -722,9 +748,9 @@ export function PaymentMaklonPanel() {
       {/* Kartu angka (pola PPIC): mengikuti filter tabel siap bayar. */}
       <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
         <KpiCard label="Siap dibayar" value={shownReady.length} sub={`${effectiveMrpId || "semua MRP"} · ${formatRupiah(invTotal(shownReady))}`} accent="orange" />
-        <KpiCard label="Dipilih untuk bayar" value={selected.size} sub={formatRupiah(invTotal(readyInvoices.filter((i) => selected.has(i.id))))} accent="blue" />
+        <KpiCard label="Dipilih untuk bayar" value={selectedList.length} sub={formatRupiah(invTotal(selectedList))} accent="blue" />
         <KpiCard label="Transaksi belum dibuat" value={shownReady.filter((i) => !i.txnCreatedAt).length} sub="dari invoice yang tampil" accent="purple" />
-        <KpiCard label="MRP menunggu bayar" value={readyMrpIds.length} sub={`${readyInvoices.length} invoice di semua MRP`} accent="teal" />
+        <KpiCard label="MRP menunggu bayar" value={readyMrpIds.length} sub={`${readyAll.length} tagihan di semua MRP`} accent="teal" />
       </div>
 
       <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface-card px-4 py-3.5">
@@ -732,16 +758,13 @@ export function PaymentMaklonPanel() {
           <div className="font-sans text-[11px] font-medium uppercase tracking-wider text-text-muted">No MRP (siap dibayar)</div>
           <select
             value={effectiveMrpId}
-            onChange={(e) => {
-              setSelectedMrpId(e.target.value);
-              setSelected(new Set());
-            }}
+            onChange={(e) => setSelectedMrpId(e.target.value)}
             className="mt-1 rounded-md border border-[#DDE4EB] px-[11px] py-[9px] font-sans text-[12.5px] font-medium text-text-primary"
           >
             <option value="">— pilih MRP —</option>
             {readyMrpIds.map((id) => (
               <option key={id} value={id}>
-                {id} · {readyInvoices.filter((i) => i.lines.some((l) => l.mrpId === id)).length} invoice siap bayar
+                {id} · {readyAll.filter((i) => i.part.mrpId === id).length} invoice siap bayar
               </option>
             ))}
           </select>
@@ -763,14 +786,26 @@ export function PaymentMaklonPanel() {
         </div>
       )}
 
-      {selected.size > 0 && (
-        <div className="flex items-center gap-2 rounded-lg border border-[#CFE0EF] bg-info-bg px-5 py-[10px]">
-          <span className="font-sans text-xs font-medium text-info-fg">{selected.size} dipilih</span>
+      {selectedList.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#CFE0EF] bg-info-bg px-5 py-[10px]">
+          <div className="flex w-full flex-wrap items-center gap-1.5">
+            {selectedList.map((i) => (
+              <span key={i.rowKey} className="flex items-center gap-1.5 rounded border border-[#A8C5DF] bg-white px-2 py-1 font-mono text-[11px] text-text-primary">
+                {i.id} · {i.part.mrpId} · {formatRupiah(vendorInvoiceTotalPaid(i))}
+                <button type="button" onClick={() => toggle(i.part.key)} aria-label={`Batalkan pilihan ${i.id} ${i.part.mrpId}`} className="font-sans font-semibold text-text-muted">
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+          <span className="font-sans text-xs font-medium text-info-fg">
+            {selectedList.length} dipilih · {formatRupiah(invTotal(selectedList))}
+          </span>
           {!sysadminView && (
             <span className="flex items-center gap-2">
               {selectedList.some((i) => !i.txnCreatedAt) && (
                 <button
-                  onClick={() => void setVendorInvoicesTxnCreated(selectedList.filter((i) => !i.txnCreatedAt).map((i) => i.id), true).catch(() => {})}
+                  onClick={() => void setVendorInvoicesTxnCreated(selectedList.filter((i) => !i.txnCreatedAt).map((i) => i.part.key), true).catch(() => {})}
                   className="rounded-md border border-[#B7DFC5] bg-white px-2.5 py-[6px] font-sans text-[11.5px] font-semibold text-success-fg"
                 >
                   ✓ Tandai transaksi dibuat ({selectedList.filter((i) => !i.txnCreatedAt).length})
@@ -778,7 +813,7 @@ export function PaymentMaklonPanel() {
               )}
               {selectedList.some((i) => !!i.txnCreatedAt) && (
                 <button
-                  onClick={() => void setVendorInvoicesTxnCreated(selectedList.filter((i) => !!i.txnCreatedAt).map((i) => i.id), false).catch(() => {})}
+                  onClick={() => void setVendorInvoicesTxnCreated(selectedList.filter((i) => !!i.txnCreatedAt).map((i) => i.part.key), false).catch(() => {})}
                   className="rounded-md border border-[#CBD5DF] bg-white px-2.5 py-[6px] font-sans text-[11.5px] font-semibold text-text-muted"
                 >
                   Batal tandai ({selectedList.filter((i) => !!i.txnCreatedAt).length})
@@ -800,8 +835,8 @@ export function PaymentMaklonPanel() {
           </div>
           <button
             onClick={payAll}
-            disabled={paying || proofFiles.length === 0}
-            title={proofFiles.length === 0 ? "Upload bukti pembayaran (PDF/JPG/PNG) dulu" : undefined}
+            disabled={paying || proofFiles.length === 0 || blockedList.length > 0}
+            title={blockedList.length > 0 ? "Procurement belum memilih MRP untuk denda / reward invoice yang dipilih" : proofFiles.length === 0 ? "Upload bukti pembayaran (PDF/JPG/PNG) dulu" : undefined}
             className="rounded-md border border-[#A8C5DF] bg-white px-2.5 py-[6px] font-sans text-[11.5px] font-semibold text-success-fg disabled:cursor-not-allowed disabled:opacity-50"
           >
             {/* Item revisi 2026-09-05: tombol tidak lagi menampilkan status "Memproses..." --
@@ -809,6 +844,11 @@ export function PaymentMaklonPanel() {
                user; hasilnya tampil begitu backgroundRefresh selesai (lihat store.ts). */}
             Bayar Penuh
           </button>
+          {blockedList.length > 0 && (
+            <span className="font-sans text-[11px] font-medium text-danger-fg">
+              {blockedList.map((i) => i.id).join(", ")}: minta Procurement memilih MRP untuk denda / reward-nya dulu.
+            </span>
+          )}
         </div>
       )}
 
@@ -817,10 +857,10 @@ export function PaymentMaklonPanel() {
           title={`Invoice vendor siap dibayar — ${effectiveMrpId}`}
           columns={readyColumns}
           rows={readyRows}
-          keyOf={(inv) => inv.id}
+          keyOf={(inv) => inv.rowKey}
           search={{
             placeholder: "Cari no invoice, vendor, no PO…",
-            getText: (inv) => inv.id + " " + (VENDOR_PRODUKSI[inv.vendorProduksi]?.name ?? inv.vendorProduksi) + " " + Array.from(new Set(inv.lines.map((l) => l.mrpId))).join(" "),
+            getText: (inv) => inv.id + " " + (VENDOR_PRODUKSI[inv.vendorProduksi]?.name ?? inv.vendorProduksi) + " " + Array.from(new Set(inv.full.lines.map((l) => l.mrpId))).join(" "),
           }}
           filterDefs={[
             {
@@ -844,14 +884,14 @@ export function PaymentMaklonPanel() {
           firstColumnRender={(inv) => (
             <span className="flex items-center gap-2.5">
               <span onClick={(e) => e.stopPropagation()}>
-                <Checkbox checked={selected.has(inv.id)} onChange={() => toggle(inv.id)} />
+                <Checkbox checked={selected.has(inv.part.key)} onChange={() => toggle(inv.part.key)} />
               </span>
-              <span className="font-mono font-medium">{inv.id}</span>
+              <InvoiceNo row={inv} />
             </span>
           )}
           renderExpanded={renderInvoiceLinesDetail}
           emptyText="Belum ada invoice vendor yang disetujui Procurement untuk MRP ini."
-          onFilteredRows={(list) => setShownReadyIds(new Set(list.map((i) => i.id)))}
+          onFilteredRows={(list) => setShownReadyIds(new Set(list.map((i) => i.rowKey)))}
         />
       )}
 
@@ -886,19 +926,19 @@ export function PaymentMaklonPanel() {
         )}
         {/* Per Invoice (pola PPIC): satu tabel bersama, satu baris per invoice x MRP, kelompok bawaan No. MRP > Vendor. */}
         {historyTab === "invoice" && historyMrpSummaries.length > 0 && (
-          <DataTable<HistoryRow>
+          <DataTable<PayRow>
             title="Invoice vendor telah dibayar"
             columns={paidColumns}
             rows={historyRows}
             keyOf={(r) => r.rowKey}
             firstColumnLabel="No Invoice"
-            firstColumnRender={(inv) => <span className="font-mono font-medium">{inv.id}</span>}
+            firstColumnRender={(inv) => <InvoiceNo row={inv} />}
             defaultGroupBy={["No. MRP", "Vendor"]}
             filterDefs={[
-              { label: "No. MRP", options: historyMrpSummaries.map((m) => m.mrpId), test: (r, v) => r.histMrp === v },
+              { label: "No. MRP", options: historyMrpSummaries.map((m) => m.mrpId), test: (r, v) => r.part.mrpId === v },
               { label: "Vendor", options: Array.from(new Set(historyRows.map((r) => VENDOR_PRODUKSI[r.vendorProduksi]?.name ?? r.vendorProduksi))).sort(), test: (r, v) => (VENDOR_PRODUKSI[r.vendorProduksi]?.name ?? r.vendorProduksi) === v },
             ]}
-            search={{ placeholder: "Cari no invoice, vendor, MRP…", getText: (r) => r.id + " " + (VENDOR_PRODUKSI[r.vendorProduksi]?.name ?? r.vendorProduksi) + " " + r.histMrp }}
+            search={{ placeholder: "Cari no invoice, vendor, MRP…", getText: (r) => r.id + " " + (VENDOR_PRODUKSI[r.vendorProduksi]?.name ?? r.vendorProduksi) + " " + r.part.mrpId }}
             renderExpanded={renderInvoiceLinesDetail}
             emptyText="Belum ada invoice vendor yang telah dibayar."
           />
@@ -961,9 +1001,9 @@ export function PaymentMaklonPanel() {
                                         title="Invoice vendor telah dibayar"
                                         columns={paidColumns}
                                         rows={v.list}
-                                        keyOf={(inv) => inv.id}
+                                        keyOf={(inv) => inv.rowKey}
                                         firstColumnLabel="No Invoice"
-                                        firstColumnRender={(inv) => <span className="font-mono font-medium">{inv.id}</span>}
+                                        firstColumnRender={(inv) => <InvoiceNo row={inv} />}
                                         renderExpanded={renderInvoiceLinesDetail}
                                         emptyText="Belum ada invoice vendor yang telah dibayar."
                                       />

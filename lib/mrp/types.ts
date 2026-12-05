@@ -660,7 +660,19 @@ export type VendorInvoiceStatus = "SUBMITTED" | "REVISION" | "APPROVED" | "PAID"
 export type VendorInvoiceAdjustmentKind = "DENDA" | "REWARD" | "TIDAK_ADA" | "TEMUAN_REJECT";
 
 /** `imageCount` / `videoCount`: jumlah file bukti (penanda murah, migration 0095); filenya baru diambil saat "Lihat bukti" diklik. */
-export type VendorInvoiceAdjustment = { id: string; kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string; addedAt: string; imageCount?: number; videoCount?: number };
+export type VendorInvoiceAdjustment = { id: string; kind: VendorInvoiceAdjustmentKind; label: string; amount: number; note?: string; addedAt: string; imageCount?: number; videoCount?: number; mrpId?: string };
+
+/** Migration 0096: pembayaran per MRP untuk invoice vendor yang berisi lebih dari satu MRP (satu baris per MRP). Rincian turunannya di lib/mrp/vendorInvoiceParts.ts. */
+export type VendorInvoiceMrpPayment = {
+  mrpId: string;
+  dueDate?: string;
+  txnCreatedAt?: string;
+  txnCreatedBy?: string;
+  paidAt?: string;
+  paidBy?: string;
+  buktiBayarAt?: string;
+  buktiBayarFileName?: string;
+};
 
 /** Proposal Pembayaran (migration 0082) yang dibuat Procurement untuk invoice vendor produksi. Disimpan sebagai jsonb di
  *  vendor_invoices.proposal; satu proposal boleh menaungi beberapa invoice vendor yang sama (isi disalin, dibedakan `no`). */
@@ -718,6 +730,8 @@ export type VendorInvoice = {
   /** Migration 0091: penanda Finance "transaksi sudah dibuat" (sudah transfer) -- status invoice tidak berubah; pola sama RawMaterialInvoice.txnCreatedAt. */
   txnCreatedAt?: string;
   txnCreatedBy?: string;
+  /** Migration 0096: hanya terisi untuk invoice multi-MRP yang sudah punya data bayar per MRP. */
+  mrpPayments?: VendorInvoiceMrpPayment[];
 };
 
 export type ProductionGroupMeta = {

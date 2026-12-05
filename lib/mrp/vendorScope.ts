@@ -42,7 +42,15 @@ export function scopeStateToVendor<T extends FlowState>(state: T, vendorId: stri
     .filter((k) => isMine(k.vendorProduksi))
     .map((k) => (k.ekspedisiInvoice || k.grBy || k.grNote ? { ...k, ekspedisiInvoice: undefined, grBy: undefined, grNote: undefined } : k));
   // Proposal Pembayaran dan PIC Finance (migration 0082) bersifat internal: tidak dikirim ke browser vendor.
-  const vendorInvoices = state.vendorInvoices.filter((i) => isMine(i.vendorProduksi)).map((i) => ({ ...i, proposal: undefined, paidBy: undefined, approvedBy: undefined, txnCreatedAt: undefined, txnCreatedBy: undefined }));
+  const vendorInvoices = state.vendorInvoices.filter((i) => isMine(i.vendorProduksi)).map((i) => ({
+    ...i,
+    proposal: undefined,
+    paidBy: undefined,
+    approvedBy: undefined,
+    txnCreatedAt: undefined,
+    txnCreatedBy: undefined,
+    mrpPayments: i.mrpPayments?.map((p) => ({ ...p, paidBy: undefined, txnCreatedAt: undefined, txnCreatedBy: undefined })),
+  }));
   const warehouseReceipts = state.warehouseReceipts.filter((r) => isMine(r.vendorProduksi));
 
   const invoiceIds = new Set(invoices.map((i) => i.id));

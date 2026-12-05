@@ -9,6 +9,7 @@ import { ADJUSTMENT_IMAGE_MAX_ENCODED, ADJUSTMENT_MAX_IMAGES, ADJUSTMENT_MAX_VID
 import { readImageCompressed } from "@/lib/mrp/clientFiles";
 import { useMrpStore } from "@/lib/mrp/store";
 import type { VendorInvoiceAdjustment, VendorInvoiceAdjustmentKind } from "@/lib/mrp/types";
+import { vendorInvoiceParts } from "@/lib/mrp/vendorInvoiceParts";
 
 type Picked = { images: { dataUrl: string; fileName: string }[]; videos: File[] };
 const EMPTY: Picked = { images: [], videos: [] };
@@ -81,6 +82,9 @@ async function uploadEvidence(adjustmentId: string, picked: Picked, onStatus: (s
 export function AdjustmentForm({ invoiceId }: { invoiceId: string }) {
   const addVendorInvoiceAdjustment = useMrpStore((s) => s.addVendorInvoiceAdjustment);
   const refresh = useMrpStore((s) => s.refresh);
+  const invoice = useMrpStore((s) => s.vendorInvoices.find((i) => i.id === invoiceId));
+  const parts = invoice ? vendorInvoiceParts(invoice) : [];
+  const [mrpId, setMrpId] = useState("");
   const [kind, setKind] = useState<VendorInvoiceAdjustmentKind>("TIDAK_ADA");
   const [label, setLabel] = useState("");
   const [amount, setAmount] = useState(0);
@@ -88,6 +92,8 @@ export function AdjustmentForm({ invoiceId }: { invoiceId: string }) {
   const [status, setStatus] = useState("");
   const busy = status !== "";
   const amountRequired = kind === "DENDA" || kind === "REWARD";
+  // Invoice berisi beberapa MRP dibayar per MRP: potongan / tambahan harus tahu MRP yang menanggung.
+  const needsMrp = parts.length > 1 && kind !== "TIDAK_ADA";
 
   async function onPick(list: FileList) {
     setStatus("Menyiapkan file…");
@@ -100,12 +106,14 @@ export function AdjustmentForm({ invoiceId }: { invoiceId: string }) {
   async function submit() {
     if (!label.trim()) return void alertDialog({ title: "Label belum diisi", message: "Isi label dulu.", tone: "danger" });
     if (amountRequired && !(amount > 0)) return void alertDialog({ title: "Nominal belum diisi", message: "Denda dan Reward wajib punya nominal.", tone: "danger" });
+    if (needsMrp && !mrpId) return void alertDialog({ title: "MRP belum dipilih", message: "Invoice ini berisi lebih dari satu MRP. Pilih MRP yang menanggung.", tone: "danger" });
     setStatus("Menyimpan…");
     try {
-      const id = await addVendorInvoiceAdjustment(invoiceId, { kind, label: label.trim(), amount: kind === "TIDAK_ADA" ? 0 : amount });
+      const id = await addVendorInvoiceAdjustment(invoiceId, { kind, label: label.trim(), amount: kind === "TIDAK_ADA" ? 0 : amount, mrpId: needsMrp ? mrpId : undefined });
       const failed = await uploadEvidence(id, picked, setStatus);
       setLabel("");
       setAmount(0);
+      setMrpId("");
       setPicked(EMPTY);
       if (picked.images.length + picked.videos.length > 0) await refresh();
       if (failed.length) {
@@ -129,7 +137,7 @@ export function AdjustmentForm({ invoiceId }: { invoiceId: string }) {
 
   return (
     <div className="mt-3 border-t border-[#F1F4F7] pt-3">
-      <div className="grid grid-cols-4 gap-2">
+      <div className={needsMrp ? "grid grid-cols-5 gap-2" : "grid grid-cols-4 gap-2"}>
         <div>
           <div className="font-sans text-[10px] text-text-muted">Jenis</div>
           <select value={kind} onChange={(e) => setKind(e.target.value as VendorInvoiceAdjustmentKind)} className="input mt-0.5">
@@ -139,6 +147,20 @@ export function AdjustmentForm({ invoiceId }: { invoiceId: string }) {
             <option value="TIDAK_ADA">Tidak ada (tepat waktu)</option>
           </select>
         </div>
+        {needsMrp && (
+          <div>
+            <div className="font-sans text-[10px] text-text-muted">MRP yang menanggung</div>
+            <select value={mrpId} onChange={(e) => setMrpId(e.target.value)} className="input mt-0.5">
+              <option value="">— pilih MRP —</option>
+              {parts.map((p) => (
+                <option key={p.mrpId} value={p.mrpId} disabled={p.paid}>
+                  {p.mrpId}
+                  {p.paid ? " (sudah dibayar)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div>
           <div className="font-sans text-[10px] text-text-muted">Label</div>
           <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={kind === "TEMUAN_REJECT" ? "Contoh: Jahitan lepas 20 pcs" : "Contoh: Keterlambatan 3 hari"} className="input mt-0.5" />

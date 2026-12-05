@@ -1,6 +1,7 @@
 import type { CorrectionAction } from "@/components/sysadmin/correction-dialog";
 import { formatRupiah, invoiceAwaitingPayment } from "@/lib/mrp/derive";
 import type { EkspedisiInvoice, MaklonInvoice, MaklonPO, RawMaterialInvoice, VendorDepositEntry, VendorInvoice } from "@/lib/mrp/types";
+import type { VendorInvoicePart } from "@/lib/mrp/vendorInvoiceParts";
 import {
   sysadminDeleteDepositEntryAction,
   sysadminRevertEkspedisiInvoiceAction,
@@ -54,21 +55,25 @@ export function materialInvoicePaymentCorrections(inv: RawMaterialInvoice, vendo
   return actions;
 }
 
-/** Pembayaran invoice vendor produksi (per pcs): PAID -> APPROVED. */
-export function vendorInvoicePaymentCorrections(inv: VendorInvoice): CorrectionAction[] {
-  if (inv.status !== "PAID") return [];
+/** Pembayaran invoice vendor produksi (per pcs): PAID -> APPROVED. Pada invoice multi-MRP yang dibayar per MRP, yang dibatalkan hanya
+ *  bagian `part` (boleh walau invoicenya belum lunas semua). */
+export function vendorInvoicePaymentCorrections(inv: VendorInvoice, part?: VendorInvoicePart): CorrectionAction[] {
+  const perMrp = !!part && part.split && part.paid && part.proofKey === part.key;
+  if (!perMrp && inv.status !== "PAID") return [];
+  if (part && !part.paid) return [];
+  const what = perMrp ? `${inv.id} bagian ${part.mrpId}` : inv.id;
   return [
     {
       key: "revert-paid",
       label: "Batalkan pembayaran",
-      title: `Batalkan pembayaran ${inv.id}`,
+      title: `Batalkan pembayaran ${what}`,
       impact: [
-        "Status invoice kembali ke Disetujui; menunggu pembayaran Finance lagi.",
+        perMrp ? `Hanya pembayaran ${part.mrpId} yang dibatalkan; invoice kembali ke Disetujui dan bagian itu menunggu pembayaran Finance lagi.` : "Status invoice kembali ke Disetujui; menunggu pembayaran Finance lagi.",
         "Bongkar Koli yang sudah dilakukan Warehouse TIDAK dibatalkan (HPP sudah tercatat). Resi yang belum dibongkar tertahan lagi sampai invoice dibayar ulang.",
         "Finance, Procurement, dan vendor produksi menerima notifikasi.",
       ],
       confirmLabel: "Batalkan pembayaran",
-      run: (reason) => sysadminRevertVendorInvoicePaidAction(inv.id, reason),
+      run: (reason) => sysadminRevertVendorInvoicePaidAction(inv.id, reason, perMrp ? part.mrpId : undefined),
     },
   ];
 }

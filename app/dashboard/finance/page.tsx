@@ -6,9 +6,10 @@ import { AppShell } from "@/components/shell/app-shell";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useMrpStore } from "@/lib/mrp/store";
-import { formatRupiah, invoiceAwaitingPayment, isSyntheticSupplier, localDateString, outstandingAmountForInvoice, vendorInvoiceFinalAmount } from "@/lib/mrp/derive";
+import { formatRupiah, invoiceAwaitingPayment, isSyntheticSupplier, localDateString, outstandingAmountForInvoice } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { poApprovalState } from "@/lib/mrp/poApproval";
+import { vendorInvoiceParts } from "@/lib/mrp/vendorInvoiceParts";
 
 function vendorName(id: string) {
   return VENDOR_PRODUKSI[id]?.name ?? id;
@@ -31,7 +32,10 @@ export default function FinanceDashboardPage() {
     const materialAwaitingAmount = materialAwaitingPayment.reduce((s, i) => s + outstandingAmountForInvoice(i, vendorDeposits), 0);
 
     const vendorAwaitingPayment = vendorInvoices.filter((i) => i.status === "APPROVED");
-    const vendorAwaitingAmount = vendorAwaitingPayment.reduce((s, i) => s + vendorInvoiceFinalAmount(i), 0);
+    // Invoice gabungan dibayar per MRP: yang menunggu hanya bagian yang belum dibayar, yang terbayar termasuk bagian dari invoice belum lunas.
+    const unpaidAmountOf = (inv: (typeof vendorInvoices)[number]) => vendorInvoiceParts(inv).filter((p) => !p.paid).reduce((s, p) => s + p.amount, 0);
+    const unpaidParts = vendorAwaitingPayment.flatMap(vendorInvoiceParts).filter((p) => !p.paid);
+    const vendorAwaitingAmount = unpaidParts.reduce((s, p) => s + p.amount, 0);
 
     // Matriks Approval PO (migration 0055): hanya PO yang sedang GILIRAN Finance (Level 3 FAT Manager).
     const materialPendingApproval = materialPOs.filter((p) => !isSyntheticSupplier(p.supplier) && p.status !== "CANCELLED" && !p.approved && poApprovalState(p).pendingRoles.includes("finance"));
@@ -39,19 +43,18 @@ export default function FinanceDashboardPage() {
 
     const totalPaid =
       financeInvoices.filter((i) => !invoiceAwaitingPayment(i)).filter((i) => i.status === "PAID" || i.status === "DELIVERY" || i.status === "RECEIVING" || i.status === "PRODUCTION_DONE" || i.status === "WAITING_PRODUCTION").reduce((s, i) => s + i.totalBiaya, 0) +
-      vendorInvoices.filter((i) => i.status === "PAID").reduce((s, i) => s + vendorInvoiceFinalAmount(i), 0);
+      vendorInvoices.flatMap(vendorInvoiceParts).filter((p) => p.paid).reduce((s, p) => s + p.amount, 0);
 
     let overdue = 0;
     let dueToday = 0;
     let dueSoon = 0;
-    for (const inv of vendorAwaitingPayment) {
-      if (!inv.dueDate) continue;
-      const amount = vendorInvoiceFinalAmount(inv);
-      if (inv.dueDate < today) overdue += amount;
-      else if (inv.dueDate === today) dueToday += amount;
-      else dueSoon += amount;
+    for (const part of unpaidParts) {
+      if (!part.dueDate) continue;
+      if (part.dueDate < today) overdue += part.amount;
+      else if (part.dueDate === today) dueToday += part.amount;
+      else dueSoon += part.amount;
     }
-    const overdueCount = vendorAwaitingPayment.filter((i) => i.dueDate && i.dueDate < today).length;
+    const overdueCount = new Set(unpaidParts.filter((p) => p.dueDate && p.dueDate < today).map((p) => p.invoiceId)).size;
 
     const approvalRows = [
       ...materialPendingApproval.map((p) => ({ id: p.id, vendor: `${p.supplier} · ${p.rollCount} roll bahan`, entity: p.entity || "—", amount: p.amount })),
@@ -60,7 +63,7 @@ export default function FinanceDashboardPage() {
 
     const verifyRows = [
       ...materialAwaitingPayment.map((i) => ({ id: i.id, vendor: i.supplier, amount: outstandingAmountForInvoice(i, vendorDeposits) })),
-      ...vendorAwaitingPayment.map((i) => ({ id: i.id, vendor: vendorName(i.vendorProduksi), amount: vendorInvoiceFinalAmount(i) })),
+      ...vendorAwaitingPayment.map((i) => ({ id: i.id, vendor: vendorName(i.vendorProduksi), amount: unpaidAmountOf(i) })),
     ].slice(0, 6);
 
     return { materialAwaitingPayment, materialAwaitingAmount, vendorAwaitingPayment, vendorAwaitingAmount, materialPendingApproval, maklonPendingApproval, totalPaid, overdue, dueToday, dueSoon, overdueCount, approvalRows, verifyRows };

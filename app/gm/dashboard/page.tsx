@@ -6,9 +6,10 @@ import Link from "next/link";
 import { AppShell } from "@/components/shell/app-shell";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { useMrpStore } from "@/lib/mrp/store";
-import { formatRupiah, invoiceAwaitingPayment, isSyntheticSupplier, outstandingAmountForInvoice, vendorInvoiceFinalAmount } from "@/lib/mrp/derive";
+import { formatRupiah, invoiceAwaitingPayment, isSyntheticSupplier, outstandingAmountForInvoice } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { APPROVAL_LEVEL_TABLE, poApprovalState } from "@/lib/mrp/poApproval";
+import { vendorInvoiceParts } from "@/lib/mrp/vendorInvoiceParts";
 
 /** Dashboard General Manager (owner 2026-09-26): ringkasan posisi approval PO (Matriks Approval PO,
  *  lib/mrp/poApproval.ts), SLA, nilai PO, dan tagihan berjalan. Antrean aksi Level 4 ada di
@@ -50,7 +51,7 @@ export default function GmDashboardPage() {
       byLevel,
       awaitingPayCount: awaitingInvoices.length + awaitingVendorInv.length,
       // Sisa tagihan riil (nilai PV dikurangi downpayment/kredit deposit yang sudah diterapkan ke invoice itu).
-      awaitingPayAmount: awaitingInvoices.reduce((s, i) => s + outstandingAmountForInvoice(i, vendorDeposits), 0) + awaitingVendorInv.reduce((s, i) => s + vendorInvoiceFinalAmount(i), 0),
+      awaitingPayAmount: awaitingInvoices.reduce((s, i) => s + outstandingAmountForInvoice(i, vendorDeposits), 0) + awaitingVendorInv.flatMap(vendorInvoiceParts).filter((p) => !p.paid).reduce((s, p) => s + p.amount, 0),
     };
   }, [materialPOs, maklonPOs, invoices, vendorInvoices, vendorDeposits]);
 

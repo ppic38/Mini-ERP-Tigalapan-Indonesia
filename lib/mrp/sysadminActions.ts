@@ -9,6 +9,8 @@ import { nextReadableId } from "./repo/ids";
 import { readPasswordCopy, savePasswordCopy } from "../auth/password-vault";
 import type { AduanPolaRow, Lengan, NotificationAudience } from "./types";
 import { purgeAdjustmentEvidence, purgeAdjustmentEvidenceOfInvoices } from "./adjustmentPurge";
+import { isSplitInvoice, vendorInvoiceParts } from "./vendorInvoiceParts";
+import { invoicesWithPaidPart, loadVendorInvoicesForParts, partTableError } from "./vendorInvoiceMrpServer";
 import { adjustmentKindLabel, localDateString, reassignAduanRowsVendor, resiGroupInvoiceLines, weightVariance } from "./derive";
 import { getFlowSnapshot } from "./repo/snapshot";
 import { loadWeightTolerancePct } from "./weightToleranceServer";
@@ -709,26 +711,45 @@ export async function sysadminRevertMaterialInvoicePaidAction(invoiceId: string,
 
 /** Batalkan pembayaran invoice vendor produksi (per pcs): PAID -> APPROVED. Bongkar Koli yang sudah
  *  dilakukan Warehouse TIDAK ikut dibatalkan (itu gate satu arah, HPP sudah tercatat); yang belum
- *  dibongkar tertahan lagi sampai invoice dibayar ulang. */
-export async function sysadminRevertVendorInvoicePaidAction(invoiceId: string, reason: string): Promise<ActionResult<void>> {
+ *  dibongkar tertahan lagi sampai invoice dibayar ulang. `mrpId` (invoice multi-MRP, migration 0096):
+ *  hanya pembayaran MRP itu yang dibatalkan, invoice boleh masih berstatus dibayar sebagian. */
+export async function sysadminRevertVendorInvoicePaidAction(invoiceId: string, reason: string, mrpId?: string): Promise<ActionResult<void>> {
   return toActionResult(async () => {
     await requireSysadmin();
     if (!reason.trim()) throw new Error("Alasan wajib diisi.");
     const db = supabaseServer();
-    const { data: inv, error } = await db.from("vendor_invoices").select("id,vendor_produksi,status,paid_at").eq("id", invoiceId).maybeSingle();
-    if (error) throw new Error(error.message);
+    const [inv] = await loadVendorInvoicesForParts(db, [invoiceId]);
     if (!inv) throw new Error("Invoice vendor tidak ditemukan.");
-    if (inv.status !== "PAID") throw new Error(`Invoice ini berstatus ${inv.status}, bukan PAID -- tidak ada pembayaran yang bisa dibatalkan.`);
-    const { error: updErr } = await db.from("vendor_invoices").update({ status: "APPROVED", paid_at: null, bukti_bayar_at: null, bukti_bayar_file_name: null }).eq("id", invoiceId);
+    const part = mrpId && isSplitInvoice(inv) ? vendorInvoiceParts(inv).find((p) => p.mrpId === mrpId) : undefined;
+    // Bagian yang punya baris bayar sendiri dibatalkan per MRP; invoice lama (lunas sebelum pemisahan) dibatalkan seluruhnya.
+    const perMrp = !!part && part.proofKey === part.key;
+    if (!perMrp && vendorInvoiceParts(inv).some((p) => p.split && p.paid && p.proofKey === p.key)) throw new Error("Invoice ini dibayar per MRP -- pilih pembayaran MRP yang dibatalkan.");
+    if (perMrp ? !part.paid : inv.status !== "PAID") throw new Error(`Invoice ini berstatus ${inv.status}, bukan PAID -- tidak ada pembayaran yang bisa dibatalkan.`);
+    const { error: updErr } = await db
+      .from("vendor_invoices")
+      .update({ status: "APPROVED", paid_at: null, bukti_bayar_at: null, bukti_bayar_file_name: null })
+      .eq("id", invoiceId);
     if (updErr) throw new Error(updErr.message);
     await db.from("vendor_invoices").update({ paid_by: null }).eq("id", invoiceId); // PIC pembayaran (migration 0082), best-effort
     // Bukti pembayaran lama ikut dihapus (best-effort): pembayaran ulang wajib melampirkan bukti baru (migration 0075).
-    await db.from("vendor_invoice_payment_proofs").delete().eq("invoice_id", invoiceId);
-    // File tambahan bukti bayar (migration 0080) ikut dihapus; tabelnya mungkin belum ada, jadi kegagalannya diabaikan.
-    await db.from("attachment_files").delete().eq("kind", "VENDOR_INVOICE_PROOF").eq("ref_id", invoiceId);
-    await writeAuditLog("REVERT_VENDOR_INVOICE_PAID", "vendor_invoices", invoiceId, reason.trim(), { status: inv.status, paidAt: inv.paid_at }, { status: "APPROVED", paidAt: null });
-    await notifyAffected(`Pembayaran invoice vendor ${invoiceId} dibatalkan Sysadmin — alasan: ${reason.trim()}. Status kembali ke Disetujui; menunggu pembayaran Finance lagi.`, ["finance", "procurement"]);
-    await notifyAffected(`Pembayaran invoice ${invoiceId} dibatalkan Sysadmin (alasan: ${reason.trim()}). Status kembali ke Disetujui, menunggu pembayaran.`, ["vendorMaklon"], inv.vendor_produksi);
+    // File tambahan (migration 0080) ikut dihapus; tabelnya mungkin belum ada, jadi kegagalannya diabaikan.
+    if (perMrp) {
+      const cleared = await db
+        .from("vendor_invoice_mrp_payments")
+        .update({ paid_at: null, paid_by: null, bukti_bayar_at: null, bukti_bayar_file_name: null })
+        .eq("invoice_id", invoiceId)
+        .eq("mrp_id", part.mrpId);
+      if (cleared.error) throw new Error(partTableError(cleared.error.message));
+      await db.from("vendor_invoice_mrp_proofs").delete().eq("invoice_id", invoiceId).eq("mrp_id", part.mrpId);
+      await db.from("attachment_files").delete().eq("kind", "VENDOR_INVOICE_PROOF").eq("ref_id", part.key);
+    } else {
+      await db.from("vendor_invoice_payment_proofs").delete().eq("invoice_id", invoiceId);
+      await db.from("attachment_files").delete().eq("kind", "VENDOR_INVOICE_PROOF").eq("ref_id", invoiceId);
+    }
+    const what = perMrp ? `invoice vendor ${invoiceId} bagian ${part.mrpId}` : `invoice vendor ${invoiceId}`;
+    await writeAuditLog("REVERT_VENDOR_INVOICE_PAID", "vendor_invoices", invoiceId, reason.trim(), { status: inv.status, paidAt: perMrp ? part.paidAt : inv.paidAt, mrpId: perMrp ? part.mrpId : undefined }, { status: "APPROVED", paidAt: null });
+    await notifyAffected(`Pembayaran ${what} dibatalkan Sysadmin — alasan: ${reason.trim()}. Menunggu pembayaran Finance lagi.`, ["finance", "procurement"]);
+    await notifyAffected(`Pembayaran ${what} dibatalkan Sysadmin (alasan: ${reason.trim()}). Menunggu pembayaran lagi.`, ["vendorMaklon"], inv.vendorProduksi);
   });
 }
 
@@ -926,6 +947,9 @@ export async function sysadminRevertVendorInvoiceStatusAction(invoiceId: string,
     if (!inv) throw new Error("Invoice vendor tidak ditemukan.");
     if (inv.status === "PAID") throw new Error("Invoice ini sudah dibayar -- batalkan pembayarannya dulu di Finance (Payment Maklon) sebelum statusnya dimundurkan.");
     if (inv.status === "SUBMITTED") throw new Error("Invoice ini sudah berstatus menunggu review (SUBMITTED).");
+    if ((await invoicesWithPaidPart(db, [invoiceId])).has(invoiceId)) throw new Error("Invoice ini sudah dibayar sebagian -- batalkan dulu pembayarannya di Finance (Payment Maklon) sebelum statusnya dimundurkan.");
+    // Jatuh tempo / penanda transaksi per MRP ikut dibuang (tabel belum ada = diabaikan).
+    await db.from("vendor_invoice_mrp_payments").delete().eq("invoice_id", invoiceId);
     const { error: updErr } = await db.from("vendor_invoices").update({ status: "SUBMITTED", approved_at: null }).eq("id", invoiceId);
     if (updErr) throw new Error(updErr.message);
     await writeAuditLog("REVERT_VENDOR_INVOICE_STATUS", "vendor_invoices", invoiceId, reason.trim(), { status: inv.status, approvedAt: inv.approved_at }, { status: "SUBMITTED", approvedAt: null });

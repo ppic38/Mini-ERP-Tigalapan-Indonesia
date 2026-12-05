@@ -1,5 +1,17 @@
 # Migrasi Project — Status & Riwayat
 
+## Invoice vendor produksi gabungan beberapa MRP dibayar Finance PER MRP (2026-12-05, MIGRATION 0096) [bayar-per-mrp]
+Owner: FAT tidak bisa membayar invoice gabungan sekaligus. Vendor tetap membuat SATU VINV; pembayarannya dipisah per MRP dan vendor melihat bukti bayar per MRP. Denda / reward / temuan reject: Procurement memilih MRP yang menanggung.
+- **Database (0096, dijalankan manual owner SEBELUM kode tayang):** tabel `vendor_invoice_mrp_payments` (jatuh tempo, tanda transaksi, tanggal bayar, PIC, info bukti per invoice x MRP) dan `vendor_invoice_mrp_proofs` (file bukti), kolom `vendor_invoice_adjustments.mrp_id`, trigger penanda perubahan data. Hanya menambah.
+- **Aturan** (`lib/mrp/vendorInvoiceParts.ts`): nilai per MRP = jumlah baris invoice MRP itu + reward - denda - temuan; jumlah bagian = total invoice. Invoice jadi PAID setelah semua bagian dibayar. Invoice satu MRP tidak berubah. Invoice yang lunas sebelum fitur ini tidak diubah (bukti lamanya berlaku untuk semua MRP). Jatuh tempo dan tanda "Dibuat" tingkat invoice terbawa ke semua bagian.
+- **Finance > Payment Maklon:** satu baris per MRP; centang tetap tersimpan saat ganti MRP, jadi dua MRP bisa dibayar dengan satu bukti. Bagian yang masih punya denda / reward belum diberi MRP tidak bisa dibayar. Proposal per MRP (nomor sama, akhiran A / B). Dashboard Finance dan GM menghitung per bagian.
+- **Procurement:** pilihan "MRP yang menanggung" di form denda / reward, dan di daftar penyesuaian invoice yang belum lunas.
+- **Vendor:** status "Dibayar sebagian (n/m)", tombol bukti bayar per MRP, rincian pembayaran per MRP.
+- Status PO Produksi (FULLY PAID) dan Excel invoice vendor mengikuti pembayaran bagian MRP masing-masing; HPP memakai denda / reward milik MRP yang dipilih.
+- **TIDAK diubah:** gate Warehouse "Bongkar Koli" tetap menunggu SEMUA invoice resi lunas, jadi invoice yang baru dibayar sebagian belum membuka bongkar.
+- Diuji: perhitungan bagian (18 kasus), tsc dan eslint tanpa temuan baru, `next build --webpack` berhasil. BELUM diuji: penyimpanan ke database (0096 belum dijalankan) dan tampilan di layar.
+- Mundur: `git revert` commit [bayar-per-mrp]; tabel 0096 boleh dibiarkan. Bagian yang sudah dibayar sebagian harus diselesaikan dulu, karena kode lama menganggap invoice itu belum dibayar sama sekali.
+
 ## Warehouse Penerimaan: resi berisi lebih dari satu MRP menunjukkan koli milik MRP mana (2026-12-05, tanpa migration) [resi-multi-mrp]
 Owner: pada resi Des03 (3 MRP) rincian tidak menunjukkan koli mana milik MRP mana.
 - Rincian resi: baris dikelompokkan per MRP (lalu nomor koli) dengan baris judul berisi No MRP, nomor koli, qty, dan nilai. Pilihan filter koli, centang Good Receive, dan popup Download juga menyebut No MRP.

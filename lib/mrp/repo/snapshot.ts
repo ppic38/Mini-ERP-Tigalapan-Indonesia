@@ -27,6 +27,7 @@ import type {
   VendorInvoice,
   VendorInvoiceAdjustment,
   VendorInvoiceLine,
+  VendorInvoiceMrpPayment,
   WarehouseReceipt,
   WarehouseReceiptItem,
 } from "../types";
@@ -78,6 +79,7 @@ type RawTables = Record<
   | "vendorInvoiceRows"
   | "vendorInvoiceLineRows"
   | "vendorInvoiceAdjustmentRows"
+  | "vendorInvoiceMrpPaymentRows"
   | "warehouseReceiptRows"
   | "warehouseReceiptKoliRows"
   | "warehouseReceiptItemRows"
@@ -142,6 +144,10 @@ async function paged(build: (from: number, to: number) => PromiseLike<TableResul
 // (hasil kosong; pemanggil WAJIB menghapus field harga dari state, sama seperti jalur RPC core).
 const noRows = (): Promise<TableResult> => Promise.resolve({ data: [], error: null });
 
+// Migration 0096. Dipakai kedua jalur baca: RPC snapshot cadangan tidak memuat tabel ini, jadi dibaca terpisah juga di sana.
+const readMrpPaymentRows = (db: SupabaseClient): Promise<TableResult> =>
+  paged((a, b) => db.from("vendor_invoice_mrp_payments").select("*").order("invoice_id").order("mrp_id").range(a, b));
+
 async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Promise<RawTables> {
   const [
     mrpRows,
@@ -173,6 +179,7 @@ async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Prom
     vendorInvoiceRows,
     vendorInvoiceLineRows,
     vendorInvoiceAdjustmentRows,
+    vendorInvoiceMrpPaymentRows,
     warehouseReceiptRows,
     warehouseReceiptKoliRows,
     warehouseReceiptItemRows,
@@ -229,6 +236,7 @@ async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Prom
     paged((a, b) => db.from("vendor_invoices").select("*").order("submitted_at").order("id").range(a, b)),
     paged((a, b) => db.from("vendor_invoice_lines").select("*").order("id").range(a, b)),
     paged((a, b) => db.from("vendor_invoice_adjustments").select("*").order("added_at").order("id").range(a, b)),
+    readMrpPaymentRows(db),
     // Migration 0031 (Portal Warehouse) -- tabel belum tentu ada di environment yang belum
     // di-migrate, `.data ?? []` di bawah gracefully jadi kosong sama seperti tabel opsional lain.
     paged((a, b) => db.from("warehouse_receipts").select("*").order("created_at").order("id").range(a, b)),
@@ -285,6 +293,7 @@ async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Prom
     vendorInvoiceRows,
     vendorInvoiceLineRows,
     vendorInvoiceAdjustmentRows,
+    vendorInvoiceMrpPaymentRows,
     warehouseReceiptRows,
     warehouseReceiptKoliRows,
     warehouseReceiptItemRows,
@@ -375,6 +384,7 @@ async function fetchFlowRowsFast(db: SupabaseClient, skipMaster: boolean): Promi
     vendorInvoiceRows: wrap("vendor_invoices"),
     vendorInvoiceLineRows: wrap("vendor_invoice_lines"),
     vendorInvoiceAdjustmentRows: wrap("vendor_invoice_adjustments"),
+    vendorInvoiceMrpPaymentRows: await readMrpPaymentRows(db),
     warehouseReceiptRows: wrap("warehouse_receipts"),
     warehouseReceiptKoliRows: wrap("warehouse_receipt_kolis"),
     warehouseReceiptItemRows: wrap("warehouse_receipt_items"),
@@ -396,6 +406,7 @@ async function fetchFlowRowsFast(db: SupabaseClient, skipMaster: boolean): Promi
     warnaAliasRows: wrap("warna_aliases"),
     hargaFobRows: wrap("harga_fob"),
   };
+  assertMrpPaymentRows(tables);
   return { tables, masterIncluded };
 }
 
@@ -432,6 +443,15 @@ const REQUIRED_TABLE_KEYS: (keyof RawTables)[] = [
   "hargaFobRows",
 ];
 
+/** Tabel pembayaran per MRP belum ada (migration 0096 belum dijalankan) = tidak ada pembayaran per MRP. Galat LAIN harus dilempar: kalau dianggap kosong, MRP yang
+ *  sudah dibayar akan tampil "Belum dibayar" dan bisa dibayar dua kali. */
+function assertMrpPaymentRows(tables: RawTables): void {
+  const err = tables.vendorInvoiceMrpPaymentRows.error as { code?: string; message: string } | null;
+  if (!err) return;
+  if (err.code === "42P01" || err.code === "PGRST205" || /could not find the table|does not exist/i.test(err.message)) return;
+  throw new Error(`pembacaan tabel gagal (vendorInvoiceMrpPaymentRows): ${err.message}`);
+}
+
 async function readFlowTablesOnce(db: SupabaseClient, skipMaster: boolean): Promise<{ tables: RawTables; masterIncluded: boolean }> {
   const tables = await fetchFlowRowsLegacy(db, skipMaster);
   // Galat di tabel wajib dilempar SEKARANG (bukan nanti di pemetaan) supaya hasil yang rusak tidak sempat tersimpan di cache per versi.
@@ -439,6 +459,7 @@ async function readFlowTablesOnce(db: SupabaseClient, skipMaster: boolean): Prom
     const err = tables[key].error;
     if (err) throw new Error(`pembacaan tabel gagal (${key}): ${err.message}`);
   }
+  assertMrpPaymentRows(tables);
   return { tables, masterIncluded: !skipMaster };
 }
 
@@ -590,6 +611,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
     vendorInvoiceRows,
     vendorInvoiceLineRows,
     vendorInvoiceAdjustmentRows,
+    vendorInvoiceMrpPaymentRows,
     warehouseReceiptRows,
     warehouseReceiptKoliRows,
     warehouseReceiptItemRows,
@@ -1065,6 +1087,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
   // ---- Vendor invoice ----
   const linesByInvoice = groupBy(vendorInvoiceLineRows.data ?? [], (r) => r.vendor_invoice_id);
   const adjustmentsByInvoice = groupBy(vendorInvoiceAdjustmentRows.data ?? [], (r) => r.vendor_invoice_id);
+  const mrpPaymentsByInvoice = groupBy(vendorInvoiceMrpPaymentRows.data ?? [], (r) => r.invoice_id);
   const vendorInvoices: VendorInvoice[] = (vendorInvoiceRows.data ?? []).map((v) => ({
     id: v.id,
     vendorProduksi: v.vendor_produksi,
@@ -1088,6 +1111,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
       addedAt: a.added_at,
       imageCount: Number(a.image_count ?? 0),
       videoCount: Number(a.video_count ?? 0),
+      mrpId: a.mrp_id ?? undefined,
     })),
     status: v.status,
     note: v.note ?? undefined,
@@ -1104,6 +1128,16 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
     approvedBy: v.approved_by ?? undefined,
     txnCreatedAt: v.txn_created_at ?? undefined,
     txnCreatedBy: v.txn_created_by ?? undefined,
+    mrpPayments: mrpPaymentsByInvoice[v.id]?.map<VendorInvoiceMrpPayment>((p) => ({
+      mrpId: p.mrp_id,
+      dueDate: p.due_date ?? undefined,
+      txnCreatedAt: p.txn_created_at ?? undefined,
+      txnCreatedBy: p.txn_created_by ?? undefined,
+      paidAt: p.paid_at ?? undefined,
+      paidBy: p.paid_by ?? undefined,
+      buktiBayarAt: p.bukti_bayar_at ?? undefined,
+      buktiBayarFileName: p.bukti_bayar_file_name ?? undefined,
+    })),
   }));
 
   // ---- Warehouse (migration 0031) -- pola sama deliveryKoliBatchRows di atas, tabel belum tentu

@@ -2,6 +2,7 @@ import { MATERIAL_RATE_PER_ROLL, ROLL_KG_ESTIMATE, VENDOR_PRODUKSI } from "./see
 import type { MrpDetail, PpicApprovalStatus } from "./store";
 import type { EkspedisiRateRow, HargaKainPksRow, HargaKainRow, HargaKerahMansetRow, HargaMaklonRow, HargaRibRow, ItemSellingPriceRow, KerahMansetSettingRow, SupplierRow, VendorProduksiMasterRow } from "./masterData";
 import { MIGRASI_SUPPLIER } from "./migrationTypes";
+import { isSplitInvoice, vendorInvoicePart, vendorInvoiceParts } from "./vendorInvoiceParts";
 import { buildRollTargetIndex, rollTargetInfo, standardTargetSizes, type RollTargetIndex, type RollTargetInfo } from "./rollTarget";
 import type { AduanPolaRow, ColorBreakdown, DeliveryItemKind, DeliveryKoli, DeliveryKoliItem, Lengan, LenganGroup, MaklonInvoice, MaklonPO, MaterialPO, MaterialRow, Mrp, ProductionBatch, ProductionGroupMeta, ProductionResult, ProductionResultKind, ProductionYieldResolution, RawMaterialInvoice, ShippableKind, Usia, VendorDepositEntry, VendorInvoice, VendorInvoiceAdjustmentKind, VendorInvoiceLine, WarehouseReceipt } from "./types";
 
@@ -1264,7 +1265,8 @@ export function materialPoFullStatus(
   const delivered = deliveryKolis.some((k) => k.mrpId === po.mrpId && k.vendorProduksi === po.vendorProduksi && k.deliveredAt);
   if (!delivered) return "FINISH_GOOD";
 
-  const vendorFullyPaid = vendorInvoices.some((vi) => vi.vendorProduksi === po.vendorProduksi && vi.lines.some((l) => l.mrpId === po.mrpId) && vi.status === "PAID");
+  // Invoice gabungan dibayar per MRP: yang dinilai hanya pembayaran bagian MRP PO ini.
+  const vendorFullyPaid = vendorInvoices.some((vi) => vi.vendorProduksi === po.vendorProduksi && vi.lines.some((l) => l.mrpId === po.mrpId) && !!vendorInvoicePart(vi, po.mrpId)?.paid);
   return vendorFullyPaid ? "SELESAI" : "DELIVERED_FROM_VENDOR";
 }
 
@@ -1490,7 +1492,7 @@ export function maklonPoDisplayStatus(po: Pick<MaklonPO, "mrpId" | "vendorProduk
   if (po.status !== "DELIVERY") return po.status;
   const related = vendorInvoices.filter((inv) => inv.vendorProduksi === po.vendorProduksi && inv.lines.some((l) => l.mrpId === po.mrpId));
   if (related.length === 0) return "DELIVERY";
-  if (related.every((inv) => inv.status === "PAID")) return "FULLY_PAID";
+  if (related.every((inv) => vendorInvoicePart(inv, po.mrpId)?.paid)) return "FULLY_PAID";
   return "INVOICE"; // SUBMITTED/REVISION/APPROVED — sudah diajukan, masih dalam proses review/pembayaran Finance.
 }
 
@@ -3935,7 +3937,10 @@ export function invoiceKategoriBreakdown(invoices: VendorInvoice[], mrpId: strin
       if (!row.invoiceIds.includes(inv.id)) row.invoiceIds.push(inv.id);
       byKat.set(kategori, row);
     }
-    const adj = vendorInvoiceNetAdjustment(inv);
+    // Invoice gabungan: denda / reward milik MRP yang dipilih Procurement, bukan dibagi rata.
+    const part = isSplitInvoice(inv) ? vendorInvoicePart(inv, mrpId) : undefined;
+    const adj = part ? 0 : vendorInvoiceNetAdjustment(inv);
+    if (part) adjustment += part.reward - part.denda - part.temuan;
     if (adj !== 0) {
       const mineAmount = mine.reduce((s, l) => s + l.amount, 0);
       const allAmount = inv.lines.reduce((s, l) => s + l.amount, 0);
@@ -3956,6 +3961,10 @@ export function invoiceKategoriBreakdown(invoices: VendorInvoice[], mrpId: strin
  *  jadi status-nya biner saja: sudah dibayar atau belum. */
 export function vendorInvoicePaymentStatus(inv: VendorInvoice): { label: string; tone: "neutral" | "warning" | "success" | "info" } {
   if (inv.status === "PAID") return { label: "Lunas", tone: "success" };
+  // Invoice gabungan beberapa MRP dibayar per MRP (migration 0096).
+  const parts = vendorInvoiceParts(inv);
+  const paid = parts.filter((p) => p.paid).length;
+  if (paid > 0) return { label: `Dibayar sebagian (${paid}/${parts.length})`, tone: "info" };
   return { label: "Belum dibayar", tone: "warning" };
 }
 

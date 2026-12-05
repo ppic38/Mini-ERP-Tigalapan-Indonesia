@@ -8,6 +8,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { PicText } from "@/components/mrp/actor-tag";
 import { useMrpStore } from "@/lib/mrp/store";
 import { viewVendorInvoicePaymentProof } from "@/lib/mrp/viewVendorInvoiceProof";
+import { vendorInvoiceParts } from "@/lib/mrp/vendorInvoiceParts";
 import { viewEkspedisiPhoto } from "@/components/mrp/koli-ekspedisi-card";
 import { ItemsDetailPanel, summarizeItems } from "@/components/mrp/koli-items-detail";
 import {
@@ -298,6 +299,11 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
               const reward = vendorInvoiceAdjustmentTotal(inv, "REWARD");
               const yieldSummary = invoiceYieldSummary(inv, mrpDetails, productionBatches, productionResults);
               const prodStatus = invoiceProductionStatus(inv, productionGroupMeta, rawInvoices);
+              // Finance membayar invoice gabungan per MRP (migration 0096): tiap MRP punya buktinya sendiri. Invoice yang lunas sebelum
+              // pemisahan tetap satu bukti (proofKey = id invoice).
+              const parts = vendorInvoiceParts(inv);
+              const split = parts.length > 1;
+              const partProofs = split ? parts.filter((p) => p.buktiBayarAt && p.proofKey !== inv.id) : [];
               return (
                 <div key={inv.id}>
                   <div
@@ -313,7 +319,7 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
                     className={
                       "vp-inv-card m-stack m-grid2 grid w-full cursor-pointer items-center gap-x-3 border-b border-[#F1F4F7] px-4 py-[11px] text-left font-sans text-xs text-[#31414F] hover:bg-[#F7F9FB] max-md:py-3" +
                       (inv.status === "PAID" ? " vp-inv-paid" : "") +
-                      (inv.buktiBayarAt || inv.status === "PAID" ? "" : " vp-inv-nobukti")
+                      (inv.buktiBayarAt || partProofs.length > 0 || inv.status === "PAID" ? "" : " vp-inv-nobukti")
                     }
                     style={{ gridTemplateColumns: "110px 1fr 90px 110px 90px 120px 160px 130px 140px" }}
                   >
@@ -330,7 +336,15 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
                     </span>
                     <PicText label={inv.submittedBy} />
                     <span data-label="Bukti bayar" className="max-md:col-span-full" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                      {inv.buktiBayarAt ? (
+                      {partProofs.length > 0 ? (
+                        <span className="flex flex-wrap gap-1">
+                          {partProofs.map((p) => (
+                            <Button key={p.mrpId} onClick={() => void viewVendorInvoicePaymentProof(p.proofKey)} variant="accent" size="xs">
+                              Bukti bayar {p.mrpId}
+                            </Button>
+                          ))}
+                        </span>
+                      ) : inv.buktiBayarAt ? (
                         <Button onClick={() => void viewVendorInvoicePaymentProof(inv.id)} variant="accent" size="xs">
                           Lihat bukti bayar
                         </Button>
@@ -369,6 +383,7 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
                               <div className="vp-inv-sum-adj">
                                 <span className="min-w-0 truncate">
                                   <span className={adjustmentKindClass(a.kind)}>{adjustmentKindLabel(a.kind)}</span> · {a.label}
+                                  {split && a.mrpId ? ` · ${a.mrpId}` : ""}
                                 </span>
                                 <span className={adjustmentKindClass(a.kind)}>{adjustmentAmountText(a)}</span>
                               </div>
@@ -376,7 +391,7 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
                             </div>
                           ))}
                         <div className="vp-inv-sum-meta">
-                          <span>Jatuh tempo {inv.dueDate ? formatDate(inv.dueDate) : "—"}</span>
+                          {!split && <span>Jatuh tempo {inv.dueDate ? formatDate(inv.dueDate) : "—"}</span>}
                           <span>Yield {yieldSummary.yieldPct.toFixed(1)}%</span>
                           {prodStatus && (
                             <StatusPill tone={prodStatus.label === "DELAY" ? "danger" : prodStatus.label === "ONTIME" ? "success" : "info"}>
@@ -399,6 +414,7 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
                             {" — "}
                             {a.label}
                             {a.note && <span className="text-text-muted"> ({a.note})</span>}
+                            {split && a.mrpId && <span className="ml-1.5 font-mono text-[10.5px] text-text-muted">{a.mrpId}</span>}
                           </span>
                           <span className="flex items-center gap-2 font-mono">
                             <EvidenceButton adjustment={a} />
@@ -415,6 +431,27 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
                         {temuan > 0 && `− temuan reject ${formatRupiah(temuan)} `}
                         {reward > 0 && `+ reward ${formatRupiah(reward)}`}
                       </div>
+                    </div>
+                  )}
+                  {split && (
+                    <div className="mb-3 rounded-md border border-[#E4E9EE] bg-white p-3">
+                      <div className="font-sans text-[11px] font-medium uppercase tracking-wider text-text-muted">Pembayaran dipisah per MRP</div>
+                      {parts.map((p) => (
+                        <div key={p.mrpId} className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F4F7] pt-1.5 font-sans text-[11.5px] text-[#31414F]">
+                          <span className="font-mono font-semibold">{p.mrpId}</span>
+                          <span className="font-mono">{formatRupiah(p.amount)}</span>
+                          <span className={p.paid ? "font-semibold text-success-fg" : "text-text-muted"}>
+                            {p.paid ? `Dibayar ${p.paidAt ? formatDate(p.paidAt) : ""}` : `Belum dibayar${p.dueDate ? ` · jatuh tempo ${formatDate(p.dueDate)}` : ""}`}
+                          </span>
+                          {p.buktiBayarAt ? (
+                            <Button onClick={() => void viewVendorInvoicePaymentProof(p.proofKey)} variant="accent" size="xs">
+                              Bukti bayar {p.mrpId}
+                            </Button>
+                          ) : (
+                            <span className="text-text-muted">—</span>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
                   <div className="font-sans text-[11px] font-medium uppercase tracking-wider text-text-muted">

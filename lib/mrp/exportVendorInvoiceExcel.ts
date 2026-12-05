@@ -1,5 +1,6 @@
 import type { Workbook, Worksheet } from "exceljs";
 import { formatPcs, maklonTipeForWarna, mrpDetailFor, vendorInvoiceAdjustmentTotal, vendorInvoiceFinalAmount, vendorInvoiceBadge, vendorInvoicePaymentStatus } from "./derive";
+import { isSplitInvoice, vendorInvoicePart } from "./vendorInvoiceParts";
 import { VENDOR_PRODUKSI } from "./seed";
 import type { MrpDetail } from "./store";
 import type { VendorInvoice } from "./types";
@@ -83,7 +84,10 @@ export async function exportVendorInvoiceExcel(invoices: VendorInvoice[], mrpDet
   detail.getRow(3).values = dHead;
   let r = 3;
   for (const inv of sorted) {
+    const split = isSplitInvoice(inv);
     for (const l of inv.lines) {
+      // Invoice gabungan dibayar per MRP: status, tanggal, dan PIC bayar baris ini mengikuti MRP-nya.
+      const part = vendorInvoicePart(inv, l.mrpId);
       r++;
       detail.getRow(r).values = [
         inv.id,
@@ -97,12 +101,12 @@ export async function exportVendorInvoiceExcel(invoices: VendorInvoice[], mrpDet
         l.ratePerPc,
         l.amount,
         vendorInvoiceBadge(inv.status).label,
-        vendorInvoicePaymentStatus(inv).label,
+        split ? (part?.paid ? "Lunas" : "Belum dibayar") : vendorInvoicePaymentStatus(inv).label,
         dateCell(inv.submittedAt),
         dateCell(inv.approvedAt),
         inv.approvedBy ?? "",
-        dateCell(inv.paidAt),
-        inv.paidBy ?? "",
+        dateCell(split ? part?.paidAt : inv.paidAt),
+        (split ? part?.paidBy : inv.paidBy) ?? "",
       ];
     }
   }

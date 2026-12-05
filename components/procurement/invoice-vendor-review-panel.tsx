@@ -32,6 +32,8 @@ import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { invoiceAdjustmentCorrections, vendorInvoiceStatusCorrections, vendorInvoiceVoidCorrections } from "@/components/sysadmin/vendor-corrections";
 import type { VendorInvoice } from "@/lib/mrp/types";
+import { vendorInvoiceParts } from "@/lib/mrp/vendorInvoiceParts";
+import { alertDialog } from "@/components/ui/confirm-dialog";
 
 /** Panel "Invoice Vendor" — konten dipindah dari halaman standalone /procurement/invoice-vendor
  *  (sekarang jadi tab di Paying Voucher (Invoice), bareng "Invoice Material") supaya sidebar
@@ -56,6 +58,7 @@ export function InvoiceVendorReviewPanel() {
   const ekspedisiRates = useMrpStore((s) => s.ekspedisiRates);
   const itemSellingPrices = useMrpStore((s) => s.itemSellingPrices);
   const setVendorInvoiceStatus = useMrpStore((s) => s.setVendorInvoiceStatus);
+  const setVendorInvoiceAdjustmentMrp = useMrpStore((s) => s.setVendorInvoiceAdjustmentMrp);
 
   const [shownIds, setShownIds] = useState<Set<string> | null>(null);
   const [preset, setPreset] = useState<{ nonce: number; filters: Record<string, string[]>; card: string }>({ nonce: 0, filters: {}, card: "" });
@@ -102,7 +105,17 @@ export function InvoiceVendorReviewPanel() {
   ];
   const waiting = shown.filter((i) => i.status === "SUBMITTED");
 
+  async function assignAdjustmentMrp(adjustmentId: string, mrpId: string) {
+    try {
+      await setVendorInvoiceAdjustmentMrp(adjustmentId, mrpId);
+    } catch (err) {
+      void alertDialog({ title: "MRP tidak tersimpan", message: err instanceof Error ? err.message : String(err), tone: "danger" });
+    }
+  }
+
   function invoiceDetail(inv: VendorInvoice) {
+    const parts = vendorInvoiceParts(inv);
+    const split = parts.length > 1;
     const finalAmount = vendorInvoiceFinalAmount(inv);
     const denda = vendorInvoiceAdjustmentTotal(inv, "DENDA");
     const temuan = vendorInvoiceAdjustmentTotal(inv, "TEMUAN_REJECT");
@@ -122,6 +135,23 @@ export function InvoiceVendorReviewPanel() {
                               {" — "}
                               {a.label}
                               {a.note && <span className="text-text-muted"> ({a.note})</span>}
+                              {split && a.kind !== "TIDAK_ADA" && inv.status !== "PAID" && !parts.some((p) => p.paid && p.mrpId === a.mrpId) ? (
+                                <select
+                                  value={a.mrpId ?? ""}
+                                  onChange={(e) => e.target.value && void assignAdjustmentMrp(a.id, e.target.value)}
+                                  aria-label={`MRP yang menanggung ${a.label}`}
+                                  className={"ml-2 rounded border px-1 py-0.5 text-[10.5px] " + (a.mrpId ? "border-[#CBD5DF]" : "border-danger-fg font-semibold text-danger-fg")}
+                                >
+                                  <option value="">— pilih MRP —</option>
+                                  {parts.map((p) => (
+                                    <option key={p.mrpId} value={p.mrpId} disabled={p.paid}>
+                                      {p.mrpId}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                split && a.mrpId && <span className="ml-2 font-mono text-[10.5px] text-text-muted">{a.mrpId}</span>
+                              )}
                             </span>
                             <span className="flex items-center gap-2 font-mono">
                               <EvidenceButton adjustment={a} />
@@ -143,6 +173,15 @@ export function InvoiceVendorReviewPanel() {
                         {temuan > 0 && `− temuan reject ${formatRupiah(temuan)} `}
                         {reward > 0 && `+ reward ${formatRupiah(reward)}`}
                       </div>
+                    )}
+
+                    {split && (
+                      <div className="mt-1 font-sans text-[10.5px] text-text-muted">
+                        Dibayar Finance per MRP: {parts.map((p) => `${p.mrpId} ${formatRupiah(p.amount)}${p.paid ? " (sudah dibayar)" : ""}`).join(" · ")}
+                      </div>
+                    )}
+                    {parts.some((p) => p.needsMrp) && (
+                      <div className="mt-1 font-sans text-[11px] font-semibold text-danger-fg">Ada denda / reward tanpa MRP: pilih MRP-nya supaya Finance bisa membayar.</div>
                     )}
 
                     {inv.status === "SUBMITTED" && <AdjustmentForm key={inv.id} invoiceId={inv.id} />}
