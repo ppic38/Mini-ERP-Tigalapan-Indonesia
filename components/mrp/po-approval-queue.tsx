@@ -213,8 +213,160 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   return <div className="mb-2 font-sans text-[10.5px] font-semibold uppercase tracking-wider text-text-muted">{children}</div>;
 }
 
-/** Jendela "Lihat detail": ringkasan, alur approval (siapa/kapan), dan rincian PO. */
-function DetailModal({ item, onClose }: { item: Item; onClose: () => void }) {
+/** Pindah ke PO supplier (Material) / vendor (Produksi) lain di MRP yang sama tanpa menutup popup; seluruh isi popup ikut berganti. */
+function PilihPihak({ item, saudara, onPilih }: { item: Item; saudara: Item[]; onPilih: (it: Item) => void }) {
+  const nama = (i: Item) => (i.type === "MATERIAL" ? i.supplier ?? i.vendor : i.vendor);
+  const kembar = (i: Item) => saudara.filter((x) => nama(x) === nama(i)).length > 1;
+  const urut = [...saudara].sort((a, b) => nama(a).localeCompare(nama(b), "id"));
+  return (
+    <label className="flex items-center gap-1.5 font-sans text-[11.5px] font-semibold text-text-muted">
+      {item.type === "MATERIAL" ? "Supplier" : "Vendor"}
+      <select
+        className="input !w-auto min-w-[180px] !py-1 !text-[12px] text-text-primary"
+        value={item.id}
+        onChange={(e) => {
+          const pilih = saudara.find((x) => x.id === e.target.value);
+          if (pilih) onPilih(pilih);
+        }}
+      >
+        {urut.map((x) => (
+          <option key={x.id} value={x.id}>
+            {nama(x)}
+            {kembar(x) ? ` — ${x.type === "MAKLON" ? x.id : poApprovalSummary(x.state)}` : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+type KolomUrut = "nama" | "roll" | "kg" | "pcs" | "nilai";
+
+/** Rincian PO Material di popup Procurement (owner 2026-12-05): satu tabel untuk semua PO supplier ini, bisa difilter per vendor
+ *  dan diurutkan lewat judul kolom. Urutan berlaku untuk kelompok vendor DAN baris warna di dalamnya. */
+function RincianMaterial({ item, aduanRows, saudara, onPilih }: { item: Item; aduanRows: Parameters<typeof materialPoPcs>[1]; saudara: Item[]; onPilih: (it: Item) => void }) {
+  const [vendor, setVendor] = useState("");
+  const [urut, setUrut] = useState<{ kolom: KolomUrut; arah: 1 | -1 } | null>(null);
+  const members = membersByRoll(item);
+  const namaVendor = Array.from(new Set(members.map((m) => m.vendor))).sort((a, b) => a.localeCompare(b, "id"));
+  const banding = (a: Partial<Record<KolomUrut, string | number>>, b: Partial<Record<KolomUrut, string | number>>) => {
+    if (!urut) return 0;
+    const x = a[urut.kolom];
+    const y = b[urut.kolom];
+    if (x === undefined || y === undefined) return 0;
+    return urut.arah * (typeof x === "string" ? x.localeCompare(String(y), "id") : x - Number(y));
+  };
+  const grup = members
+    .filter((m) => !vendor || m.vendor === vendor)
+    .map((m) => {
+      const po = m.po as MaterialPO;
+      const pcsWarna = materialPoColorPcs(po, aduanRows);
+      const baris = po.colorBreakdown.map((c) => ({
+        nama: `${c.warna} · ${c.lengan}`,
+        roll: c.rollCount,
+        kg: c.rollCount * ROLL_KG_ESTIMATE,
+        pcs: pcsWarna.find((x) => x.warna === c.warna && x.lengan === c.lengan)?.pcs ?? 0,
+      }));
+      return {
+        id: m.id,
+        nama: m.vendor,
+        roll: po.rollCount,
+        kg: baris.reduce((n, b) => n + b.kg, 0),
+        pcs: baris.reduce((n, b) => n + b.pcs, 0),
+        nilai: m.amount,
+        baris: [...baris].sort(banding),
+      };
+    })
+    .sort(banding);
+  const jumlah = (k: "roll" | "kg" | "pcs" | "nilai") => grup.reduce((n, g) => n + g[k], 0);
+  const roll = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 1 });
+  const bulat = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 0 });
+  const kepala = (kolom: KolomUrut, label: string, kanan = true) => (
+    <th aria-sort={urut?.kolom === kolom ? (urut.arah === 1 ? "ascending" : "descending") : "none"} className="border-r border-[#334155] p-0 font-semibold last:border-r-0">
+      <button
+        type="button"
+        onClick={() => setUrut((u) => (u?.kolom === kolom ? { kolom, arah: u.arah === 1 ? -1 : 1 } : { kolom, arah: kolom === "nama" ? 1 : -1 }))}
+        className={"flex w-full items-center gap-1.5 px-3 py-2 uppercase tracking-wider hover:text-white " + (kanan ? "justify-end" : "justify-start")}
+      >
+        {label}
+        <span aria-hidden className={urut?.kolom === kolom ? "text-white" : "opacity-50"}>
+          {urut?.kolom === kolom ? (urut.arah === 1 ? "▲" : "▼") : "↕"}
+        </span>
+      </button>
+    </th>
+  );
+  const sel = "border-b border-r border-[#CBD5DF] px-3 py-1.5 last:border-r-0";
+  const selTotal = "border-r border-t-2 border-r-[#CBD5DF] border-t-accent-blue px-3 py-2 last:border-r-0";
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <PilihPihak item={item} saudara={saudara} onPilih={onPilih} />
+        <label className="flex items-center gap-1.5 font-sans text-[11.5px] font-semibold text-text-muted">
+          Vendor
+          <select className="input !w-auto min-w-[220px] !py-1 !text-[12px] text-text-primary" value={vendor} onChange={(e) => setVendor(e.target.value)}>
+            <option value="">Semua vendor ({namaVendor.length})</option>
+            {namaVendor.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="ml-auto font-sans text-[11px] text-text-muted">
+          {grup.length} dari {members.length} PO
+        </span>
+      </div>
+      <div className="overflow-x-auto rounded-md border border-[#CBD5DF]">
+        <table className="w-full border-collapse font-sans text-[11.5px]">
+          <thead className="bg-[#0E1525] text-[10.5px] text-[#94A3B8]">
+            <tr>
+              {kepala("nama", "Vendor / Warna · lengan", false)}
+              {kepala("roll", "Roll")}
+              {kepala("kg", "Kg (est.)")}
+              {kepala("pcs", "Pcs (est.)")}
+              {kepala("nilai", "Nilai")}
+            </tr>
+          </thead>
+          <tbody>
+            {grup.map((g) => (
+              <Fragment key={g.id}>
+                <tr className="bg-[#F2F5F8] font-semibold text-text-primary">
+                  <td className={sel}>
+                    {g.nama} <span className="ml-1 font-mono text-[10px] font-normal text-text-muted">{g.id}</span>
+                  </td>
+                  <td className={sel + " text-right font-mono"}>{roll(g.roll)}</td>
+                  <td className={sel + " text-right font-mono"}>{bulat(g.kg)}</td>
+                  <td className={sel + " text-right font-mono"}>{bulat(g.pcs)}</td>
+                  <td className={sel + " text-right font-mono"}>{formatRupiah(g.nilai)}</td>
+                </tr>
+                {g.baris.map((b) => (
+                  <tr key={b.nama}>
+                    <td className={sel + " pl-7"}>{b.nama}</td>
+                    <td className={sel + " text-right font-mono"}>{roll(b.roll)}</td>
+                    <td className={sel + " text-right font-mono"}>{bulat(b.kg)}</td>
+                    <td className={sel + " text-right font-mono"}>{bulat(b.pcs)}</td>
+                    <td className={sel} />
+                  </tr>
+                ))}
+              </Fragment>
+            ))}
+            <tr className="bg-info-bg font-semibold text-text-primary">
+              <td className={selTotal}>{vendor ? `Total ${vendor}` : "Total"}</td>
+              <td className={selTotal + " text-right font-mono"}>{roll(jumlah("roll"))}</td>
+              <td className={selTotal + " text-right font-mono"}>{bulat(jumlah("kg"))}</td>
+              <td className={selTotal + " text-right font-mono"}>{bulat(jumlah("pcs"))}</td>
+              <td className={selTotal + " text-right font-mono"}>{formatRupiah(jumlah("nilai"))}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/** Jendela "Lihat detail": ringkasan, alur approval (siapa/kapan), dan rincian PO. `luas` (Procurement): popup lebar, pemilih
+ *  supplier/vendor, dan rincian yang bisa difilter dan diurutkan. */
+function DetailModal({ item, onClose, luas, saudara, onPilih }: { item: Item; onClose: () => void; luas: boolean; saudara: Item[]; onPilih: (it: Item) => void }) {
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const detail = mrpDetailFor(item.mrpId, mrpDetails);
   const st = item.state;
@@ -224,7 +376,7 @@ function DetailModal({ item, onClose }: { item: Item; onClose: () => void }) {
   const totalPcs = item.type === "MATERIAL" ? members.reduce((sum, m) => sum + materialPoPcs(m.po as MaterialPO, detail?.aduanRows ?? []), 0) : 0;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B131B]/45 p-4" onClick={onClose}>
-      <div className="flex max-h-[88vh] w-full max-w-[760px] flex-col rounded-lg bg-white shadow-[0_8px_24px_rgba(11,19,27,.2)]" onClick={(e) => e.stopPropagation()}>
+      <div className={"flex max-h-[88vh] w-full flex-col rounded-lg bg-white shadow-[0_8px_24px_rgba(11,19,27,.2)] " + (luas ? "max-w-[1100px]" : "max-w-[760px]")} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 border-b border-border-subtle px-5 py-3.5">
           <div>
             <div className="font-sans text-[14px] font-semibold text-text-primary">{itemTitle(item)}</div>
@@ -288,7 +440,14 @@ function DetailModal({ item, onClose }: { item: Item; onClose: () => void }) {
 
           <div className="mt-5">
             <SectionLabel>Rincian PO</SectionLabel>
-            {item.type === "MATERIAL" ? (
+            {luas && item.type === "MAKLON" && (
+              <div className="mb-2">
+                <PilihPihak item={item} saudara={saudara} onPilih={onPilih} />
+              </div>
+            )}
+            {luas && item.type === "MATERIAL" ? (
+              <RincianMaterial item={item} aduanRows={detail?.aduanRows ?? []} saudara={saudara} onPilih={onPilih} />
+            ) : item.type === "MATERIAL" ? (
               <div className="flex flex-col gap-4">
                 {members.map((m) => (
                   <div key={m.id} className="overflow-hidden rounded-md border border-[#E4E8EE]">
@@ -701,7 +860,16 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
         tidy={tidy}
       />
 
-      {detailItem && <DetailModal item={detailItem} onClose={() => setDetailItem(null)} />}
+      {detailItem && (
+        <DetailModal
+          key={detailItem.id}
+          item={detailItem}
+          onClose={() => setDetailItem(null)}
+          luas={role === "procurement"}
+          saudara={tableItems.filter((i) => i.type === detailItem.type && i.mrpId === detailItem.mrpId)}
+          onPilih={setDetailItem}
+        />
+      )}
 
       {rejecting && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B131B]/45 p-4" onClick={() => setRejecting(null)}>

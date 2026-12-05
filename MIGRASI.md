@@ -1,5 +1,12 @@
 # Migrasi Project — Status & Riwayat
 
+## Status Approval PO: popup Lihat detail lebih lebar, filter supplier dan vendor, bisa diurutkan (2026-12-05, tanpa migration) [po-popup-filter]
+Owner: popup rincian dibuat lebih lebar, bisa filter vendor dan supplier, dan bisa sort.
+- `components/mrp/po-approval-queue.tsx`, hanya `role="procurement"` (popup SCM dan GM tidak berubah): lebar 760px menjadi 1100px.
+- Pilihan Supplier (PO Material) / Vendor (PO Produksi): pindah ke PO lain di MRP yang sama, seluruh isi popup ikut berganti.
+- Rincian PO Material jadi satu tabel: filter vendor, judul kolom bisa diklik untuk urut (nama, roll, kg, pcs, nilai), baris Total mengikuti filter.
+- Mundur: `git revert` commit [po-popup-filter].
+
 ## Status Approval PO: satu penyetuju satu baris, berurutan (2026-12-05, tanpa migration) [po-status-baris]
 Owner: sub status dibuat berurutan, satu baris satu status.
 - `components/mrp/po-approval-queue.tsx`, hanya `role="procurement"`: rantai penyetuju per PO disusun ke bawah (Procurement Staff sampai General Manager) dengan lebar sama, tanpa tanda `›`. SCM dan GM tidak berubah.
