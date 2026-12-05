@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## PO Produksi disamakan dengan PO Material: Jumlah Vendor, kelompok No. MRP > Vendor, rincian berheader gelap (2026-12-05, tanpa migration) [po-produksi-mirip]
+Owner: tab PO Produksi harus betul-betul mirip PO Material, termasuk isi popup rinciannya.
+- Kolom Vendor menjadi **Jumlah Vendor** ("1 Vendor" / "3 Vendor", nama di tooltip); kelompok bawaan No. MRP > Vendor, seperti No. MRP > Supplier.
+- Popup rincian: header gelap, garis tabel, baris Total selebar tabel dengan jumlah qty Pendek dan Panjang (`MaklonPoWarnaLenganTable` prop `headerGelap`). Finance tidak berubah.
+- Mundur: `git revert` commit [po-produksi-mirip].
+
 ## Purchase Order: tab Status Approval PO memakai tampilan daftar rapi (2026-12-05, tanpa migration) [po-approval-rapi]
 Owner: tampilan dan ciri khas tabel PO Material diterapkan ke tab PO Produksi dan Status Approval PO, tombolnya tidak ikut diubah.
 - Status Approval PO (`components/mrp/po-approval-queue.tsx`, hanya `role="procurement"`): `tidy` + `nowrap` (satu kelompok terbuka, tanpa "N baris", kolom rata tengah, huruf biasa); baris kelompok menampilkan posisi PO (Menunggu Anda / Ditolak / Di langkah lain / Selesai). Portal SCM dan GM tidak berubah.

@@ -362,15 +362,13 @@ export default function PoApprovalPage() {
   const maklonColumns: ColumnDef<MaklonPO>[] = [
     { key: "mrp", label: "No. MRP", default: false, aggregate: aggSame((p) => p.mrpId), render: (p) => p.mrpId },
     {
+      // Sama dengan "Jumlah Supplier" di PO Material (owner 2026-12-05); nama vendor terlihat sebagai kelompok tingkat kedua.
       key: "vendor",
-      label: "Vendor",
+      label: "Jumlah Vendor",
       default: true,
-      // Baris kelompok: nama vendor kalau cuma satu, selain itu jumlahnya (seperti "Jumlah Supplier" di PO Material).
-      aggregate: (rows) => {
-        const ids = Array.from(new Set(rows.map((p) => p.vendorProduksi)));
-        return ids.length === 1 ? vendorName(ids[0]) : `${ids.length} Vendor`;
-      },
-      render: (p) => vendorName(p.vendorProduksi),
+      sortValue: (p) => vendorName(p.vendorProduksi),
+      aggregate: (rows) => `${new Set(rows.map((p) => p.vendorProduksi)).size} Vendor`,
+      render: (p) => <span title={vendorName(p.vendorProduksi)}>1 Vendor</span>,
     },
     { key: "qty", label: "Qty", default: true, aggregate: aggSum((p) => p.qty, formatPcs), render: (p) => formatPcs(p.qty) },
     { key: "nilai", label: "Nilai", default: true, aggregate: aggSum((p) => p.amount, formatRupiah), render: (p) => formatRupiah(p.amount) },
@@ -1010,12 +1008,12 @@ export default function PoApprovalPage() {
           firstColumnRender={(p) => <span className="font-medium">{p.id}</span>}
           filterDefs={maklonFilterDefs}
           filterPreset={poPreset}
-          defaultGroupBy={["No. MRP"]}
+          defaultGroupBy={["No. MRP", "Vendor"]}
           search={{ placeholder: "Cari no PO, MRP, vendor…", getText: (p) => `${p.id} ${p.mrpId} ${vendorName(p.vendorProduksi)} ${maklonStatus(p)}` }}
           renderExpanded={(p) => (
             // Rincian per warna x lengan (qty PDK/PJG, harga maklon per tipe, total) -- komponen yang sama dengan Finance > PO Approval > PO Maklon.
             <>
-              <MaklonPoWarnaLenganTable vendorProduksi={p.vendorProduksi} amount={p.amount} aduanRows={aduanRowsOfPo(mrpDetailFor(p.mrpId, mrpDetails), p, maklonPOs)} hargaMaklon={hargaMaklon} />
+              <MaklonPoWarnaLenganTable headerGelap vendorProduksi={p.vendorProduksi} amount={p.amount} aduanRows={aduanRowsOfPo(mrpDetailFor(p.mrpId, mrpDetails), p, maklonPOs)} hargaMaklon={hargaMaklon} />
               {p.cancelledLines.length > 0 && (
                 <div className="mt-2 font-sans text-[11px] text-danger-fg">
                   {p.cancelledLines.map((c, i) => (
