@@ -550,7 +550,10 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
       continue;
     }
     // Baris Aduan Pola: warna·lengan yang sama, dipakai berurutan (baris yang masih punya jatah roll lebih dulu) -- sama dengan layar Resting di portal.
-    const cands = erp.aduanRows.filter((a) => a.warna === roll.warna && a.lengan === roll.lengan && (!row.kodeAduan || a.kode.toUpperCase() === row.kodeAduan.toUpperCase()));
+    // Utamakan lengan roll-nya; kode aduan yang hanya ada di lengan lain boleh memakai roll ini (owner 2026-12-05).
+    const cocok = erp.aduanRows.filter((a) => a.warna === roll.warna && (!row.kodeAduan || a.kode.toUpperCase() === row.kodeAduan.toUpperCase()));
+    const seLengan = cocok.filter((a) => a.lengan === roll.lengan);
+    const cands = seLengan.length > 0 || !row.kodeAduan ? seLengan : cocok;
     const pick = cands.find((a) => (aduanUsed.get(a.id) ?? 0) < a.qtyRoll) ?? cands[0];
     if (!pick) {
       issues.push({ tab: SHEET_TAB_RESTING, row: row.row, message: `${label}: tidak ada baris Aduan Pola untuk ${roll.warna} ${roll.lengan}${row.kodeAduan ? ` dengan kode ${row.kodeAduan}` : ""} di MRP ini.` });
@@ -574,7 +577,7 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
     g.labels.push(row.codeRoll);
     restGroups.set(row.waktuResting!, g);
     // Roll "virtual" untuk tahap Produksi di putaran yang sama.
-    batchByKey.set(key, { id: pendingBatchRef(row.mrpId, code), mrpId: row.mrpId, codeRoll: code, warna: roll.warna, lengan: roll.lengan, restingAt: row.waktuResting!, cuttingAt: null, closed: false, cut: {}, fg: {}, hasShiftsOrExtras: false });
+    batchByKey.set(key, { id: pendingBatchRef(row.mrpId, code), mrpId: row.mrpId, codeRoll: code, warna: roll.warna, lengan: pick.lengan, restingAt: row.waktuResting!, cuttingAt: null, closed: false, cut: {}, fg: {}, hasShiftsOrExtras: false });
   }
   for (const [restingAt, g] of restGroups) {
     restOps.push({ kind: "REST", label: `Resting ${g.lines.length} roll (${g.labels.join(", ")})`, mrpId: g.mrpId, restingAt, lines: g.lines });

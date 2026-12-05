@@ -1,5 +1,17 @@
 # Migrasi Project — Status & Riwayat
 
+## Cutting: code roll boleh dipakai lintas lengan dalam satu warna (2026-12-05, tanpa migration) [roll-lintas-lengan]
+Owner: di Resting, vendor harus bisa memilih semua code roll warna itu di MRP tersebut, baik yang dibukukan di lengan Pendek maupun Panjang.
+- **Pilih roll:** semua code roll warna itu tampil untuk aduan Pendek maupun Panjang; yang selengan dengan aduan di urutan atas, jadi pilihan otomatis (jumlah) mendahulukannya. Jatah jumlah roll per kode aduan tetap mengikuti rencana PPIC.
+- **Kolam roll** per vendor + warna (`restingRollPoolByColor`), tidak lagi per lengan. Petunjuk "roll salah lengan" dihapus karena roll itu sekarang bisa langsung dipakai.
+- **Target bruto** (W46 ke atas) tetap dari bruto roll dengan faktor sesuai lengan ADUAN (Pendek x4,9, Panjang x4,0).
+- **Penelusuran batch -> roll** (biaya bahan / HPP, klaim cacat saat cutting, koreksi berat Sysadmin, sheet Roll di Form Rasio, sinkron spreadsheet) mencari di semua lengan warna itu. Klaim memakai lengan tempat roll dibukukan.
+- **Sisa bahan dan roll diterima per warna·lengan** (PO Material vendor, peringatan Selesai Produksi, Monitoring Produksi) memperhitungkan roll yang dipakai silang, supaya tidak minus atau muncul "belum diterima" palsu.
+- Mulai Produksi per warna tidak berubah: yang boleh dipilih hanya roll dari lengan yang sudah dimulai, tetapi roll itu boleh untuk aduan lengan mana pun.
+- Tidak ada perubahan database; data lama tidak diubah. Pemakaian tanpa silang menghasilkan angka yang sama seperti sebelumnya.
+- Diuji: 20 kasus logika dengan data contoh, popup pilih roll dan target di browser dengan data contoh, tsc dan eslint tanpa temuan baru. BELUM diuji: tombol Resting sampai tersimpan, klaim cacat, dan koreksi Sysadmin ke database.
+- Mundur: `git revert` commit [roll-lintas-lengan]. Roll yang sudah terlanjur di-resting silang akan kehilangan target bruto dan penelusuran biayanya kalau dikembalikan.
+
 ## Invoice vendor produksi gabungan beberapa MRP dibayar Finance PER MRP (2026-12-05, MIGRATION 0096) [bayar-per-mrp]
 Owner: FAT tidak bisa membayar invoice gabungan sekaligus. Vendor tetap membuat SATU VINV; pembayarannya dipisah per MRP dan vendor melihat bukti bayar per MRP. Denda / reward / temuan reject: Procurement memilih MRP yang menanggung.
 - **Database (0096, dijalankan manual owner SEBELUM kode tayang):** tabel `vendor_invoice_mrp_payments` (jatuh tempo, tanda transaksi, tanggal bayar, PIC, info bukti per invoice x MRP) dan `vendor_invoice_mrp_proofs` (file bukti), kolom `vendor_invoice_adjustments.mrp_id`, trigger penanda perubahan data. Hanya menambah.

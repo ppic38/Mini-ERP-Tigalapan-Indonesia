@@ -1852,18 +1852,48 @@ export function receivedRollCountForColor(mrpId: string, vendorProduksi: string,
   return count;
 }
 
+/** Lengan tempat tiap code roll dibukukan di invoice material (kunci "mrpId|vendor|codeRoll"). */
+function bookedLenganByCode(invoices: RawMaterialInvoice[]): Map<string, Lengan> {
+  const map = new Map<string, Lengan>();
+  for (const inv of invoices) {
+    for (const c of inv.colorEntries) {
+      const key = c.warna + "|" + c.lengan;
+      c.rolls.forEach((_, idx) => {
+        const code = inv.rollReceipts[key]?.[idx]?.codeRoll ?? inv.rollArrivals[key]?.[idx]?.codeRoll;
+        if (code) map.set(inv.mrpId + "|" + inv.destinationVendor + "|" + code, c.lengan);
+      });
+    }
+  }
+  return map;
+}
+
+/** Roll boleh dipakai aduan lengan lain di warna yang sama (owner 2026-12-05). Selisih roll yang berpindah untuk 1 warna·lengan:
+ *  + roll lengan lain yang dipakai aduan lengan ini, - roll lengan ini yang dipakai aduan lengan lain. 0 kalau tidak ada pemakaian silang. */
+export function crossLenganRollShift(mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan, invoices: RawMaterialInvoice[], batches: ProductionBatch[]): number {
+  const booked = bookedLenganByCode(invoices);
+  let shift = 0;
+  for (const b of batches) {
+    if (b.mrpId !== mrpId || b.vendorProduksi !== vendorProduksi || b.warna !== warna || !b.codeRoll) continue;
+    const asal = booked.get(mrpId + "|" + vendorProduksi + "|" + b.codeRoll);
+    if (!asal || asal === b.lengan) continue;
+    if (b.lengan === lengan) shift += b.qtyRoll;
+    else if (asal === lengan) shift -= b.qtyRoll;
+  }
+  return shift;
+}
+
 /** Total roll (diterima ATAU belum) untuk 1 warna·lengan, dijumlah dari semua invoice bahan mentah
  *  MRP·vendor ini -- pasangan `receivedRollCountForColor` di atas buat pembilangnya. Owner 2026-09-30
  *  ("progres pengerjaan rol ... sejalan tuh yang qty dengan roll ... tambahkan kolom material itu
  *  0/n"): dipakai di Monitoring Produksi supaya progres qty FG ada pendampingnya "berapa roll bahan
  *  yang sudah diterima dari total roll yang dipesan" per warna·lengan. */
-export function totalRollCountForColor(mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan, invoices: RawMaterialInvoice[]): number {
+export function totalRollCountForColor(mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan, invoices: RawMaterialInvoice[], batches: ProductionBatch[]): number {
   let count = 0;
   for (const i of invoices) {
     if (i.mrpId !== mrpId || i.destinationVendor !== vendorProduksi) continue;
     count += i.colorEntries.filter((c) => c.warna === warna && c.lengan === lengan).reduce((a, c) => a + c.rolls.length, 0);
   }
-  return count;
+  return count + crossLenganRollShift(mrpId, vendorProduksi, warna, lengan, invoices, batches);
 }
 
 /** Roll yang SUDAH selesai diproduksi (di-"Tutup Roll" -> qty FG-nya terisi) untuk 1 warna·lengan.
@@ -1871,44 +1901,6 @@ export function totalRollCountForColor(mrpId: string, vendorProduksi: string, wa
  *  pengisian qty produksi -- BUKAN roll yang sekadar diterima (itu sudah n/n begitu Good Receive). */
 export function completedRollCountForColor(mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan, batches: ProductionBatch[]): number {
   return batches.filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendorProduksi && b.warna === warna && b.lengan === lengan && b.closedAt).length;
-}
-
-/** Sama dengan `receivedRollCountForColor`, TAPI cuma menghitung roll yang sudah punya
- *  `codeRoll` — dipakai khusus untuk "berapa roll yang BISA dipilih untuk cutting" (lihat
- *  `availableRollsForAduanRow`). Roll yang diterima tanpa codeRoll (field opsional saat Good
- *  Receive) tetap terhitung "sudah diterima" secara fisik oleh `receivedRollCountForColor` biasa
- *  (dipakai di funnel PO→Received→Cutting→FG→Delivery), tapi TIDAK BISA muncul di dropdown Code
- *  Roll saat mulai Resting (lihat `availableCodeRollsForColor`, yang men-skip roll tanpa
- *  codeRoll). Sebelum ada fungsi ini, "Total Roll Tersedia" di tab Produksi memakai hitungan yang
- *  tidak sinkron dengan itu — bisa menampilkan mis. 2 roll tersedia padahal cuma 1 yang punya
- *  code roll untuk dipilih, sehingga baris ke-2 yang ditambah user (dropdown code roll-nya kosong)
- *  gagal tersimpan diam-diam saat "Resting" diklik. */
-function receivedRollCountWithCodeForColor(
-  mrpId: string,
-  vendorProduksi: string,
-  warna: string,
-  lengan: Lengan,
-  invoices: RawMaterialInvoice[],
-  lockedKeys: Set<string> = new Set()
-): number {
-  // Revisi 2026-09-19 (alur Cutting baru, owner): roll TIDAK lagi harus ditimbang/dikonfirmasi dulu
-  // sebelum bisa dipilih -- begitu Good Receive menandai roll diterima (dan punya code roll) roll
-  // langsung masuk pool pemilihan aduan pola; berat bersih baru diinput di list roll saat Resting.
-  // Yang tetap dikecualikan: roll yang terkunci klaim (lockedKeys, lihat lockedClaimKeys).
-  const key = warna + "|" + lengan;
-  let count = 0;
-  for (const i of invoices) {
-    if (i.mrpId !== mrpId || i.destinationVendor !== vendorProduksi) continue;
-    const receipts = i.rollReceipts[key] ?? [];
-    (i.rollArrivals[key] ?? []).forEach((a, idx) => {
-      if (!a) return;
-      const code = receipts[idx]?.codeRoll ?? a.codeRoll;
-      if (!code) return;
-      if (lockedKeys.has(i.id + "|" + key + "|" + idx)) return;
-      count++;
-    });
-  }
-  return count;
 }
 
 /** Roll lain yang SUDAH memakai code roll yang sama (owner 2026-10-05: code roll harus unik -- ada 2 roll fisik
@@ -2025,9 +2017,8 @@ export function restingCandidateRolls(
       const key = c.warna + "|" + c.lengan;
       const receipts = inv.rollReceipts[key] ?? [];
       const arrivals = inv.rollArrivals[key] ?? [];
-      const used = new Set(
-        batches.filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendorId && b.warna === c.warna && b.lengan === c.lengan && b.codeRoll).map((b) => b.codeRoll!)
-      );
+      // Roll boleh dipakai aduan lengan mana pun di warna yang sama (owner 2026-12-05), jadi "sudah dipakai" dicek tanpa lengan.
+      const used = new Set(batches.filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendorId && b.warna === c.warna && b.codeRoll).map((b) => b.codeRoll!));
       c.rolls.forEach((grossKg, idx) => {
         const a = arrivals[idx];
         if (!a) return;
@@ -2130,7 +2121,7 @@ export function movableRollCountForInvoiceColor(inv: RawMaterialInvoice, batches
   const receipts = inv.rollReceipts[key] ?? [];
   const usedCodeRolls = new Set(
     batches
-      .filter((b) => b.mrpId === inv.mrpId && b.vendorProduksi === inv.destinationVendor && b.warna === c.warna && b.lengan === c.lengan && b.codeRoll)
+      .filter((b) => b.mrpId === inv.mrpId && b.vendorProduksi === inv.destinationVendor && b.warna === c.warna && b.codeRoll)
       .map((b) => b.codeRoll!)
   );
   let count = 0;
@@ -2266,9 +2257,7 @@ export function weighedUnconfirmedRolls(mrpId: string, vendorId: string, invoice
       const key = c.warna + "|" + c.lengan;
       const arrivals = inv.rollArrivals[key] ?? [];
       const receipts = inv.rollReceipts[key] ?? [];
-      const usedCodeRolls = new Set(
-        batches.filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendorId && b.warna === c.warna && b.lengan === c.lengan && b.codeRoll).map((b) => b.codeRoll!)
-      );
+      const usedCodeRolls = new Set(batches.filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendorId && b.warna === c.warna && b.codeRoll).map((b) => b.codeRoll!));
       c.rolls.forEach((grossKg, idx) => {
         const receipt = receipts[idx];
         if (!receipt) return;
@@ -2308,9 +2297,7 @@ export function confirmedWeighedRolls(mrpId: string, vendorId: string, invoices:
       const key = c.warna + "|" + c.lengan;
       const arrivals = inv.rollArrivals[key] ?? [];
       const receipts = inv.rollReceipts[key] ?? [];
-      const usedCodeRolls = new Set(
-        batches.filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendorId && b.warna === c.warna && b.lengan === c.lengan && b.codeRoll).map((b) => b.codeRoll!)
-      );
+      const usedCodeRolls = new Set(batches.filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendorId && b.warna === c.warna && b.codeRoll).map((b) => b.codeRoll!));
       c.rolls.forEach((grossKg, idx) => {
         const receipt = receipts[idx];
         if (!receipt || !receipt.weighConfirmedAt) return;
@@ -2393,8 +2380,13 @@ export function startedRollsForAduan(aduanRowId: string, batches: ProductionBatc
   return batches.filter((b) => b.aduanRowId === aduanRowId).reduce((s, b) => s + b.qtyRoll, 0);
 }
 
-/** Kolam roll fisik yang MASIH BEBAS per vendor + warna + lengan satu MRP (kunci "vendor|warna|lengan"): roll yang sudah diterima di Good Receive
- *  (semua invoice MRP itu), punya code roll, tidak terkunci klaim, dikurangi roll yang sudah di-Resting ke kode aduan mana pun. */
+/** Kunci kolam roll bebas: per vendor + warna. Lengan TIDAK ikut -- roll warna yang sama boleh dipakai aduan Pendek maupun Panjang (owner 2026-12-05). */
+export function rollPoolKey(vendor: string, warna: string): string {
+  return vendor + "|" + warna;
+}
+
+/** Kolam roll fisik yang MASIH BEBAS per vendor + warna satu MRP (kunci `rollPoolKey`): roll yang sudah diterima di Good Receive (semua invoice MRP itu,
+ *  lengan mana pun), punya code roll, tidak terkunci klaim, produksinya sudah dimulai, dan belum di-Resting ke kode aduan mana pun. */
 export function restingRollPoolByColor(
   aduanRows: AduanPolaRow[],
   invoices: RawMaterialInvoice[],
@@ -2404,20 +2396,23 @@ export function restingRollPoolByColor(
   maklonPOs?: MaklonPO[]
 ): Map<string, number> {
   const pool = new Map<string, number>();
-  for (const row of aduanRows) {
-    const colorKey = row.vendor + "|" + row.warna + "|" + row.lengan;
-    if (pool.has(colorKey)) continue;
-    const colorStarted = !maklonPOs || colorProductionStarted(mrpId, row.vendor, row.warna, row.lengan, maklonPOs);
-    const received = colorStarted ? receivedRollCountWithCodeForColor(mrpId, row.vendor, row.warna, row.lengan, invoices, lockedKeys) : 0;
-    const sameColorRows = aduanRows.filter((a) => a.vendor === row.vendor && a.warna === row.warna && a.lengan === row.lengan);
-    const startedForColor = sameColorRows.reduce((sum, r) => sum + startedRollsForAduan(r.id, batches), 0);
-    pool.set(colorKey, Math.max(0, received - startedForColor));
+  for (const vendor of new Set(aduanRows.map((a) => a.vendor))) {
+    const free = restingCandidateRolls(mrpId, vendor, invoices, batches, lockedKeys, maklonPOs);
+    for (const row of aduanRows) {
+      const key = rollPoolKey(vendor, row.warna);
+      if (row.vendor !== vendor || pool.has(key)) continue;
+      // Sesi resting lama tanpa code roll tidak bisa ditelusuri ke roll tertentu, jadi dikurangkan sebagai jumlah.
+      const tanpaCode = batches
+        .filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendor && b.warna === row.warna && !b.codeRoll)
+        .reduce((sum, b) => sum + b.qtyRoll, 0);
+      pool.set(key, Math.max(0, free.filter((r) => r.warna === row.warna).length - tanpaCode));
+    }
   }
   return pool;
 }
 
 /** Jatah roll yang BISA di-Resting sekarang untuk tiap baris aduan pola = yang lebih kecil antara sisa kebutuhan baris itu (roll aduan - yang sudah di-Resting)
- *  dan kolam roll fisik bebas warna+lengan itu. Dihitung INDEPENDEN per baris, TIDAK bergantung urutan baris (revisi 2026-11-29, owner): roll belum "milik"
+ *  dan kolam roll fisik bebas warna itu (lengan mana pun). Dihitung INDEPENDEN per baris, TIDAK bergantung urutan baris (revisi 2026-11-29, owner): roll belum "milik"
  *  kode aduan mana pun sampai benar-benar dipilih dan di-Resting, jadi vendor bebas memprioritaskan kode aduan yang mana (mis. 6 roll datang untuk aduan
  *  S-2XL 6 roll dan M-L 3 roll: M-L boleh di-Resting 3 roll lebih dulu dan S-2XL 3 roll, sisanya menunggu invoice berikutnya).
  *  Konsekuensi: jumlah jatah antar baris satu warna bisa melebihi kolam fisik (angka ini bukan alokasi). Yang menjaga data tetap utuh: (1) satu roll hanya bisa di-Resting
@@ -2436,7 +2431,7 @@ export function availableRollsByAduanRow(
   const out: Record<string, number> = {};
   for (const row of aduanRows) {
     const remainingForRow = Math.max(0, row.qtyRoll - startedRollsForAduan(row.id, batches));
-    out[row.id] = Math.min(remainingForRow, pool.get(row.vendor + "|" + row.warna + "|" + row.lengan) ?? 0);
+    out[row.id] = Math.min(remainingForRow, pool.get(rollPoolKey(row.vendor, row.warna)) ?? 0);
   }
   return out;
 }
@@ -3019,9 +3014,12 @@ export function receivedNotYetProducedRows(vendorId: string, invoices: RawMateri
     }
   }
   const usedMap = new Map<string, number>();
+  const booked = bookedLenganByCode(invoices);
   for (const b of batches) {
     if (b.vendorProduksi !== vendorId) continue;
-    const key = b.mrpId + "|" + b.warna + "|" + b.lengan;
+    // Pemakaian dihitung di lengan tempat roll itu dibukukan (bisa beda dari lengan aduannya).
+    const lengan = (b.codeRoll ? booked.get(b.mrpId + "|" + vendorId + "|" + b.codeRoll) : undefined) ?? b.lengan;
+    const key = b.mrpId + "|" + b.warna + "|" + lengan;
     usedMap.set(key, (usedMap.get(key) ?? 0) + b.qtyRoll);
   }
   const out: ReceivedNotProducedRow[] = [];
@@ -3084,7 +3082,7 @@ export function groupCloseSummary(
   const plannedRoll = planned?.plannedRoll ?? 0;
   const plannedPcs = planned?.plannedPcs ?? 0;
   const row = receivedNotYetProducedRows(vendorProduksi, invoices, batches).find((r) => r.mrpId === mrpId && r.warna === warna && r.lengan === lengan);
-  const receivedRoll = row?.received ?? 0;
+  const receivedRoll = Math.max(0, (row?.received ?? 0) + crossLenganRollShift(mrpId, vendorProduksi, warna, lengan, invoices, batches));
   const receivedNotUsedRoll = Math.max(0, row?.remaining ?? 0);
   const fgPcs = Object.values(cumulativeSizeQtyForGroup(mrpId + "|" + warna + "|" + lengan, "FG", results)).reduce((a, b) => a + b, 0);
   const notReceivedRoll = Math.max(0, plannedRoll - receivedRoll);
@@ -4339,7 +4337,7 @@ export function findRawMaterialRollForBatch(batch: ProductionBatch, rawInvoices:
   for (const rawInv of rawInvoices) {
     if (rawInv.destinationVendor !== batch.vendorProduksi) continue;
     for (const c of rawInv.colorEntries) {
-      if (c.warna !== batch.warna || c.lengan !== batch.lengan) continue;
+      if (c.warna !== batch.warna) continue;
       const receipts = rawInv.rollReceipts[c.warna + "|" + c.lengan] ?? [];
       const idx = receipts.findIndex((r) => r?.codeRoll === batch.codeRoll);
       if (idx === -1) continue;
@@ -4363,7 +4361,7 @@ export function rawRollCostShares(
   for (const rawInv of rawInvoices) {
     if (rawInv.destinationVendor !== batch.vendorProduksi) continue;
     for (const c of rawInv.colorEntries) {
-      if (c.warna !== batch.warna || c.lengan !== batch.lengan) continue;
+      if (c.warna !== batch.warna) continue;
       const receipts = rawInv.rollReceipts[c.warna + "|" + c.lengan] ?? [];
       const idx = receipts.findIndex((r) => r?.codeRoll === batch.codeRoll);
       if (idx === -1) continue;

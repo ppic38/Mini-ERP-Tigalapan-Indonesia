@@ -20,6 +20,7 @@ import { alertDialog } from "@/components/ui/confirm-dialog";
 import {
   availableRollsByAduanRow,
   restingRollPoolByColor,
+  rollPoolKey,
   startedRollsForAduan,
   formatDateTime,
   formatDecimal,
@@ -366,8 +367,8 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
     }
   }
 
-  // Jatah tiap baris = min(sisa kebutuhan baris, kolam roll bebas warna+lengan itu), TIDAK bergantung urutan baris (vendor bebas memprioritaskan kode
-  // aduan); baris dengan warna+lengan sama berbagi satu kolam roll fisik, lihat catatan di availableRollsByAduanRow. Jumlah gabungan per warna/lengan
+  // Jatah tiap baris = min(sisa kebutuhan baris, kolam roll bebas warna itu), TIDAK bergantung urutan baris (vendor bebas memprioritaskan kode
+  // aduan); semua baris satu warna (Pendek maupun Panjang) berbagi satu kolam roll fisik, lihat availableRollsByAduanRow. Jumlah gabungan per warna
   // diambil dari kolam (rollPoolByColor), bukan dengan menjumlahkan jatah antar baris.
   const availableByRow = selectedMrpId ? availableRollsByAduanRow(aduanRows, invoices, productionBatches, selectedMrpId, lockedKeys, maklonPOs) : {};
   const rollPoolByColor = selectedMrpId ? restingRollPoolByColor(aduanRows, invoices, productionBatches, selectedMrpId, lockedKeys, maklonPOs) : new Map<string, number>();
@@ -392,33 +393,17 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
 
   const candidates = selectedMrpId ? restingCandidateRolls(selectedMrpId, vendorId, invoices, productionBatches, lockedKeys, maklonPOs) : [];
 
-  // Petunjuk "salah lengan" (2026-10-20): roll yang sudah diterima tapi tercatat di lengan lain. Contoh nyata: aduan
-  // butuh 23 roll Panjang tapi hanya 19 tercatat Panjang, sementara Pendek kelebihan 4 -- label "Belum diterima"
-  // saja menyesatkan karena rollnya ada, hanya salah lengan saat invoice dibukukan.
-  const needByColor = new Map<string, number>();
-  for (const row of aduanRows) {
-    const k = row.warna + "|" + row.lengan;
-    needByColor.set(k, (needByColor.get(k) ?? 0) + Math.max(0, row.qtyRoll - startedRollsForAduan(row.id, productionBatches)));
-  }
-  const candByColor = new Map<string, number>();
-  for (const c of candidates) {
-    const k = c.warna + "|" + c.lengan;
-    candByColor.set(k, (candByColor.get(k) ?? 0) + 1);
-  }
-  // Mulai produksi per warna (2026-10-22): bahan sudah diterima tapi warna ini belum dimulai di Good Receive.
-  function notStartedHint(warna: string, lengan: Lengan): string | null {
-    if (!selectedMrpId || colorProductionStarted(selectedMrpId, vendorId, warna, lengan, maklonPOs)) return null;
-    const hasReceived = invoices.some((inv) => inv.mrpId === selectedMrpId && inv.destinationVendor === vendorId && (inv.rollArrivals[warna + "|" + lengan] ?? []).some((a) => !!a));
-    return hasReceived ? `${warna} · ${lengan}: bahan sudah diterima tetapi produksinya belum dimulai -- tekan "Mulai" untuk warna ini di Good Receive.` : null;
-  }
-  function lenganMismatchHint(warna: string, lengan: Lengan): string | null {
-    const other: Lengan = lengan === "PENDEK" ? "PANJANG" : "PENDEK";
-    const short = (needByColor.get(warna + "|" + lengan) ?? 0) - (candByColor.get(warna + "|" + lengan) ?? 0);
-    const extra = (candByColor.get(warna + "|" + other) ?? 0) - (needByColor.get(warna + "|" + other) ?? 0);
-    if (short > 0 && extra > 0) {
-      return `${warna}: kurang ${short} roll di lengan ${lengan}, tetapi ada ${extra} roll berlebih di lengan ${other}. Kemungkinan roll salah lengan saat invoice dibukukan -- hubungi Procurement untuk koreksi.`;
-    }
-    return null;
+  // Mulai produksi per warna (2026-10-22): bahan sudah diterima tapi belum dimulai. Dicek di kedua lengan karena roll warna yang sama dipakai bersama.
+  function notStartedHint(warna: string): string | null {
+    if (!selectedMrpId) return null;
+    const menunggu = (["PENDEK", "PANJANG"] as const).filter(
+      (l) =>
+        !colorProductionStarted(selectedMrpId, vendorId, warna, l, maklonPOs) &&
+        invoices.some((inv) => inv.mrpId === selectedMrpId && inv.destinationVendor === vendorId && (inv.rollArrivals[warna + "|" + l] ?? []).some((a) => !!a))
+    );
+    return menunggu.length > 0
+      ? `${warna} · ${menunggu.join(" & ")}: bahan sudah diterima tetapi produksinya belum dimulai -- tekan "Mulai" untuk warna ini di Good Receive.`
+      : null;
   }
   // Baris list yang rollnya sudah tidak tersedia lagi (mis. baru saja diklaim/terkunci) gugur otomatis.
   const visibleLines = lines.filter((l) => candidates.some((c) => c.claimKey === l.id));
@@ -475,7 +460,11 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
         const rowsOfWarna = selectedGroup.rows.filter((r) => r.warna === w);
         if (rowsOfWarna.length === 0) return [];
         const available = rowsOfWarna.reduce((sum, r) => sum + r.available, 0);
-        const cands = candidates.filter((c) => c.warna === w && c.lengan === selectedGroup.lengan && !visibleLines.some((l) => l.id === c.claimKey));
+        // Semua code roll warna ini, lengan mana pun (owner 2026-12-05). Yang selengan dengan aduan didahulukan supaya pilihan otomatis (jumlah) tidak
+        // mengambil roll lengan lain selama masih ada yang selengan.
+        const cands = candidates
+          .filter((c) => c.warna === w && !visibleLines.some((l) => l.id === c.claimKey))
+          .sort((a, b) => Number(a.lengan !== selectedGroup.lengan) - Number(b.lengan !== selectedGroup.lengan));
         const quota = Math.max(0, Math.min(cands.length, available - visibleLines.filter((l) => l.roll.warna === w).length));
         return [{ warna: w, cands, quota }];
       })
@@ -710,14 +699,14 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   const lenganWithAduan = (["PENDEK", "PANJANG"] as const).filter((l) => groupList.some((g) => g.lengan === l));
   const activeLengan = lenganWithAduan.includes(aduanLengan) ? aduanLengan : lenganWithAduan[0];
   const visibleLengan = activeLengan ? [activeLengan] : [];
-  // Per warna + lengan: kolam roll bebas vs total sisa kebutuhan semua kode aduan warna itu. Jatah antar kode aduan tidak saling mengurangi, jadi jumlah
-  // yang benar-benar siap di-Resting per warna = min(kolam, total kebutuhan), bukan jumlah jatah per baris.
-  const colorNeeds = (len: "PENDEK" | "PANJANG") => {
+  // Per warna: kolam roll bebas vs total sisa kebutuhan kode aduan warna itu (satu lengan, atau keduanya kalau `len` kosong). Jatah antar kode aduan
+  // tidak saling mengurangi, jadi jumlah yang benar-benar siap di-Resting = min(kolam, total kebutuhan), bukan jumlah jatah per baris.
+  const colorNeeds = (len?: "PENDEK" | "PANJANG") => {
     const byColor = new Map<string, { warna: string; pool: number; need: number; rows: number }>();
     for (const g of groupList) {
-      if (g.lengan !== len) continue;
+      if (len && g.lengan !== len) continue;
       for (const r of g.rows) {
-        const k = r.vendor + "|" + r.warna + "|" + r.lengan;
+        const k = rollPoolKey(r.vendor, r.warna);
         const e = byColor.get(k) ?? { warna: r.warna, pool: rollPoolByColor.get(k) ?? 0, need: 0, rows: 0 };
         const remaining = Math.max(0, r.qtyRoll - startedRollsForAduan(r.id, productionBatches));
         e.need += remaining;
@@ -1146,12 +1135,13 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
             const gl = groupList.filter((g) => g.lengan === len);
             // Roll dipakai bersama semua kode aduan satu warna: kalau roll yang sudah ada kurang dari total kebutuhan beberapa kode aduan, jelaskan supaya
             // vendor memilih kode aduan yang diprioritaskan (jatah per kode tidak saling mengurangi, lihat availableRollsByAduanRow).
-            const sharedShort = colorNeeds(len).filter((c) => c.rows >= 2 && c.pool > 0 && c.need > c.pool);
+            const warnaTabIni = new Set(colorNeeds(len).filter((c) => c.need > 0).map((c) => c.warna));
+            const sharedShort = colorNeeds().filter((c) => warnaTabIni.has(c.warna) && c.rows >= 2 && c.pool > 0 && c.need > c.pool);
             return (
               <div key={len} className="border-b border-[#CFE0EF] last:border-b-0">
                 {sharedShort.length > 0 && (
                   <div className="border-b border-[#F0DFC2] bg-warning-bg px-4 py-2 font-sans text-[11px] leading-[1.5] text-warning-fg">
-                    Roll dipakai bersama semua kode aduan satu warna, jadi pilih kode aduan yang diprioritaskan:{" "}
+                    Roll dipakai bersama semua kode aduan satu warna (lengan Pendek dan Panjang), jadi pilih kode aduan yang diprioritaskan:{" "}
                     {sharedShort.map((c, i) => (
                       <span key={c.warna}>
                         {i > 0 && "; "}
@@ -1248,7 +1238,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                 {gl.map((g) => {
                   const key = g.kode + "|" + g.lengan;
                   const isSel = selectedGroupKey === key;
-                  const mismatchHint = g.totalMissing > 0 ? (g.rows.map((r) => lenganMismatchHint(r.warna, g.lengan) ?? notStartedHint(r.warna, g.lengan)).find((h) => !!h) ?? null) : null;
+                  const mismatchHint = g.totalMissing > 0 ? (g.rows.map((r) => notStartedHint(r.warna)).find((h) => !!h) ?? null) : null;
                   return (
                     <div key={key} className={"vp-aduan m-stack m-grid2 grid grid-cols-6 items-center gap-2 border-b border-[#F1F4F7] px-4 py-[11px] font-sans text-xs text-[#31414F] last:border-b-0 " + (isSel ? "bg-[#F3F8FE]" : "")}>
                       <span className="font-mono font-medium">{g.kode}</span>

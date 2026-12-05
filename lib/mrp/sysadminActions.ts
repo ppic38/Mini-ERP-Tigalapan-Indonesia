@@ -1190,7 +1190,7 @@ async function findRollForBatch(db: ReturnType<typeof supabaseServer>, batch: Ba
   if (invErr) throw new Error(invErr.message);
   const invIds = (invs ?? []).map((i) => i.id);
   if (invIds.length === 0) throw new Error("Invoice material untuk roll ini tidak ditemukan.");
-  const { data: colors, error: colErr } = await db.from("raw_material_invoice_colors").select("id,invoice_id").in("invoice_id", invIds).eq("warna", batch.warna).eq("lengan", batch.lengan);
+  const { data: colors, error: colErr } = await db.from("raw_material_invoice_colors").select("id,invoice_id,lengan").in("invoice_id", invIds).eq("warna", batch.warna);
   if (colErr) throw new Error(colErr.message);
   const colorIds = (colors ?? []).map((c) => c.id);
   if (colorIds.length === 0) throw new Error("Data warna roll tidak ditemukan.");
@@ -1204,7 +1204,7 @@ async function findRollForBatch(db: ReturnType<typeof supabaseServer>, batch: Ba
   const roll = rolls![0];
   const color = (colors ?? []).find((c) => c.id === roll.invoice_color_id)!;
   const inv = (invs ?? []).find((i) => i.id === color.invoice_id)!;
-  return { roll, invoiceId: inv.id, poId: inv.po_id, supplier: inv.supplier as string | null };
+  return { roll, invoiceId: inv.id, poId: inv.po_id, supplier: inv.supplier as string | null, rollLengan: color.lengan as string };
 }
 
 export async function sysadminSetBatchNetWeightAction(batchId: string, netKg: number, reason: string): Promise<ActionResult<void>> {
@@ -1214,7 +1214,7 @@ export async function sysadminSetBatchNetWeightAction(batchId: string, netKg: nu
     if (!Number.isFinite(netKg) || netKg <= 0) throw new Error("Berat bersih harus angka lebih dari 0.");
     const db = supabaseServer();
     const batch = await loadBatchUntouchedByFg(db, batchId);
-    const { roll, invoiceId, poId } = await findRollForBatch(db, batch);
+    const { roll, invoiceId, poId, rollLengan } = await findRollForBatch(db, batch);
     if (roll.claim_defect_at || roll.claim_retur_requested_at) throw new Error("Roll ini punya klaim (cacat fisik / retur) -- berat tidak bisa dikoreksi dari sini.");
     if (roll.gross_kg == null) throw new Error("Berat kotor roll tidak diketahui -- tidak bisa memvalidasi toleransi.");
     // Toleransi diatur SCM (Master Data SCM) -- selalu dibaca segar dari database.
@@ -1233,7 +1233,7 @@ export async function sysadminSetBatchNetWeightAction(batchId: string, netKg: nu
     await writeAuditLog(
       "EDIT_ROLL_NET_WEIGHT",
       "raw_material_invoice_rolls",
-      `${invoiceId}|${batch.warna}|${batch.lengan}|${roll.roll_index}`,
+      `${invoiceId}|${batch.warna}|${rollLengan}|${roll.roll_index}`,
       reason.trim(),
       { netKg: roll.net_kg, batchId },
       { netKg }

@@ -927,7 +927,7 @@ export function buildRasioRollRows(po: MaklonPO, mrpDetails: MrpDetail[], data: 
         const receipt = inv.rollReceipts?.[key]?.[idx] ?? null;
         const codeRoll = arrival?.codeRoll || receipt?.codeRoll || c.codeRolls?.[idx] || "";
         const batch = codeRoll
-          ? data.batches.find((b) => b.mrpId === po.mrpId && b.vendorProduksi === po.vendorProduksi && b.warna === c.warna && b.lengan === c.lengan && b.codeRoll === codeRoll)
+          ? data.batches.find((b) => b.mrpId === po.mrpId && b.vendorProduksi === po.vendorProduksi && b.warna === c.warna && b.codeRoll === codeRoll)
           : undefined;
         const tglRaw = arrival?.arrivedAt ?? receipt?.receivedAt ?? null;
         const tglDate = tglRaw ? new Date(tglRaw) : null;

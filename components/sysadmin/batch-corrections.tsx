@@ -62,13 +62,15 @@ function findRoll(b: ProductionBatch, invoices: RawMaterialInvoice[]): { grossKg
   if (!b.codeRoll) return null;
   for (const inv of invoices) {
     if (inv.mrpId !== b.mrpId || inv.destinationVendor !== b.vendorProduksi) continue;
-    const key = `${b.warna}|${b.lengan}`;
-    const receipts = inv.rollReceipts[key] ?? [];
-    const idx = receipts.findIndex((r) => r?.codeRoll === b.codeRoll);
-    if (idx === -1) continue;
-    const grossKg = inv.colorEntries.find((c) => c.warna === b.warna && c.lengan === b.lengan)?.rolls[idx];
-    const netKg = receipts[idx]?.netKg;
-    if (grossKg != null && netKg != null) return { grossKg, netKg };
+    for (const c of inv.colorEntries) {
+      if (c.warna !== b.warna) continue;
+      const receipts = inv.rollReceipts[`${c.warna}|${c.lengan}`] ?? [];
+      const idx = receipts.findIndex((r) => r?.codeRoll === b.codeRoll);
+      if (idx === -1) continue;
+      const grossKg = c.rolls[idx];
+      const netKg = receipts[idx]?.netKg;
+      if (grossKg != null && netKg != null) return { grossKg, netKg };
+    }
   }
   return null;
 }

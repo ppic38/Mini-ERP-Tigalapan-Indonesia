@@ -90,14 +90,14 @@ export function standardTargetSizes(batch: ProductionBatch, aduanRows: AduanPola
 }
 
 export type RollTargetIndex = {
-  /** "vendor|warna|lengan|codeRoll" -> bruto (kg) dari invoice material. */
+  /** "vendor|warna|codeRoll" -> bruto (kg) dari invoice material. Tanpa lengan: roll boleh dipakai aduan lengan mana pun (faktor target ikut lengan aduan). */
   grossByRoll: Map<string, number>;
   /** id grup lengan -> kategori. */
   kategoriByGroup: Map<string, string>;
 };
 
-export function rollGrossKey(vendor: string, warna: string, lengan: string, codeRoll: string): string {
-  return vendor + "|" + warna + "|" + lengan + "|" + codeRoll;
+export function rollGrossKey(vendor: string, warna: string, codeRoll: string): string {
+  return vendor + "|" + warna + "|" + codeRoll;
 }
 
 /** Bangun indeks dari invoice material (bruto per roll via code roll di rollReceipts) dan grup lengan (kategori). */
@@ -112,7 +112,7 @@ export function buildRollTargetIndex(
       receipts.forEach((r, idx) => {
         if (!r?.codeRoll) return;
         const gross = c.rolls[idx];
-        if (typeof gross === "number" && gross > 0) grossByRoll.set(rollGrossKey(inv.destinationVendor, c.warna, c.lengan, r.codeRoll), gross);
+        if (typeof gross === "number" && gross > 0) grossByRoll.set(rollGrossKey(inv.destinationVendor, c.warna, r.codeRoll), gross);
       });
     }
   }
@@ -165,7 +165,7 @@ export function rollTargetInfo(batch: ProductionBatch, aduanRows: AduanPolaRow[]
   const plain: RollTargetInfo = { awal, baru: awal, totalAwal, totalBaru: totalAwal, delta: 0, grossKg: null, applied: false, outOfRange: false };
   if (!index || !batch.codeRoll || totalAwal <= 0 || !brutoTargetActiveForMrp(batch.mrpId)) return plain;
 
-  const grossKg = index.grossByRoll.get(rollGrossKey(batch.vendorProduksi, batch.warna, batch.lengan, batch.codeRoll)) ?? null;
+  const grossKg = index.grossByRoll.get(rollGrossKey(batch.vendorProduksi, batch.warna, batch.codeRoll)) ?? null;
   if (grossKg === null) return plain;
   const info: RollTargetInfo = { ...plain, grossKg };
 

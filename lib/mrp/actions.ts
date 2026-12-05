@@ -1477,7 +1477,7 @@ export async function transferMaterialAction(
       const receipts = inv.rollReceipts[key] ?? [];
       const usedCodeRolls = new Set(
         snapshot.productionBatches
-          .filter((b) => b.mrpId === inv.mrpId && b.vendorProduksi === fromVendor && b.warna === c.warna && b.lengan === c.lengan && b.codeRoll)
+          .filter((b) => b.mrpId === inv.mrpId && b.vendorProduksi === fromVendor && b.warna === c.warna && b.codeRoll)
           .map((b) => b.codeRoll!)
       );
       // Pilih index roll yang MOVABLE saja (code_roll belum dipakai batch manapun) -- bukan lagi
@@ -2538,27 +2538,31 @@ export async function submitCuttingDefectClaimAction(
       skipped.push(b.id);
       continue;
     }
-    let found: { invoiceId: string; rollIndex: number; invoice: RawMaterialInvoice; codeLot?: string } | null = null;
+    // Roll bisa dibukukan di lengan yang beda dari aduan batch ini (owner 2026-12-05): cari di semua lengan warna itu, klaim memakai lengan roll-nya.
+    let found: { invoiceId: string; rollIndex: number; invoice: RawMaterialInvoice; codeLot?: string; lengan: Lengan } | null = null;
     for (const inv of snapshot.invoices) {
       if (inv.mrpId !== b.mrpId || inv.destinationVendor !== vendorId) continue;
-      const colorKey = b.warna + "|" + b.lengan;
-      const receipts = inv.rollReceipts[colorKey] ?? [];
-      const idx = receipts.findIndex((r) => r?.codeRoll === b.codeRoll);
-      if (idx !== -1) {
-        found = { invoiceId: inv.id, rollIndex: idx, invoice: inv, codeLot: receipts[idx]?.codeLot };
-        break;
+      for (const c of inv.colorEntries) {
+        if (c.warna !== b.warna) continue;
+        const receipts = inv.rollReceipts[c.warna + "|" + c.lengan] ?? [];
+        const idx = receipts.findIndex((r) => r?.codeRoll === b.codeRoll);
+        if (idx !== -1) {
+          found = { invoiceId: inv.id, rollIndex: idx, invoice: inv, codeLot: receipts[idx]?.codeLot, lengan: c.lengan };
+          break;
+        }
       }
+      if (found) break;
     }
     if (!found) {
       skipped.push(b.id);
       continue;
     }
-    const claimKey = `${found.invoiceId}|${b.warna}|${b.lengan}|${found.rollIndex}`;
+    const claimKey = `${found.invoiceId}|${b.warna}|${found.lengan}|${found.rollIndex}`;
     const { error: photoErr } = await db.from("material_claim_photos").upsert({
       claim_key: claimKey,
       invoice_id: found.invoiceId,
       warna: b.warna,
-      lengan: b.lengan,
+      lengan: found.lengan,
       roll_index: found.rollIndex,
       data_url: photo.dataUrl,
       file_name: photo.fileName ?? null,
@@ -2566,7 +2570,7 @@ export async function submitCuttingDefectClaimAction(
     });
     if (photoErr) throw new Error("Gagal menyimpan foto bukti klaim: " + photoErr.message);
 
-    const colorId = `${found.invoiceId}-${b.warna}-${b.lengan}`;
+    const colorId = `${found.invoiceId}-${b.warna}-${found.lengan}`;
     const { error: updErr } = await db
       .from("raw_material_invoice_rolls")
       .update({ claim_defect_note: note.trim(), claim_defect_at: claimedAt, claim_photo_at: claimedAt })
@@ -2586,7 +2590,7 @@ export async function submitCuttingDefectClaimAction(
     // claimed_net_kg/diff_kg/pct dibiarkan kosong (tidak berarti utk klaim fisik, lihat migration
     // 0025) -- `reason`+`defect_note` jadi penanda/keterangannya sebagai ganti.
     try {
-      const colorEntry = found.invoice.colorEntries.find((c) => c.warna === b.warna && c.lengan === b.lengan);
+      const colorEntry = found.invoice.colorEntries.find((c) => c.warna === b.warna && c.lengan === found.lengan);
       const grossKg = colorEntry?.rolls[found.rollIndex];
       const historyId = await nextReadableId("MCH");
       await db.from("material_claim_history").insert({
@@ -2597,7 +2601,7 @@ export async function submitCuttingDefectClaimAction(
         supplier: found.invoice.supplier ?? null,
         vendor_produksi: found.invoice.destinationVendor ?? null,
         warna: b.warna,
-        lengan: b.lengan,
+        lengan: found.lengan,
         roll_index: found.rollIndex,
         code_roll: b.codeRoll,
         code_lot: found.codeLot ?? null,
@@ -2934,8 +2938,8 @@ async function loadBatchTargetSizes(db: ReturnType<typeof supabaseServer>, batch
   if (!kategoriUsesBrutoTarget(grp?.kategori)) return target;
   const { data: rolls } = await db.from("raw_material_invoice_rolls").select("gross_kg,invoice_color_id").eq("code_roll", batch.code_roll);
   if (!rolls || rolls.length === 0) return target;
-  const { data: colors } = await db.from("raw_material_invoice_colors").select("id,invoice_id,warna,lengan").in("id", rolls.map((r) => r.invoice_color_id));
-  const matchedColors = (colors ?? []).filter((c) => c.warna === batch.warna && c.lengan === batch.lengan);
+  const { data: colors } = await db.from("raw_material_invoice_colors").select("id,invoice_id,warna").in("id", rolls.map((r) => r.invoice_color_id));
+  const matchedColors = (colors ?? []).filter((c) => c.warna === batch.warna);
   if (matchedColors.length === 0) return target;
   const { data: invs } = await db.from("raw_material_invoices").select("id,destination_vendor").in("id", matchedColors.map((c) => c.invoice_id));
   const ownInvoiceIds = new Set((invs ?? []).filter((i) => i.destination_vendor === batch.vendor_produksi).map((i) => i.id));

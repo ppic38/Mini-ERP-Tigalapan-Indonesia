@@ -106,7 +106,7 @@ function buildExportGroups(
         daysLeft: info.daysLeft,
         status: statusFor(s.finishGood, s.cutting > 0 ? s.cutting : s.target, s.cutting > 0, info).label,
         rollReceived: completedRollCountForColor(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, batches),
-        rollTotal: totalRollCountForColor(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, invoices),
+        rollTotal: totalRollCountForColor(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, invoices, batches),
         yieldCuttingPct: cuttingYieldForGroup(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, mrpDetails, batches).yieldPct,
         shiftNote: sizeShiftsForGroup(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, batches)
           .map((sh) => `${sh.codeRoll}: ${sh.qty} pcs ${sh.from} → ${sh.to}`)
@@ -292,7 +292,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               const denom = s.cutting > 0 ? s.cutting : s.target;
               const fgPct = s.cutting > 0 ? Math.min(100, (s.finishGood / s.cutting) * 100) : 0;
               const rollReceived = completedRollCountForColor(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, productionBatches);
-              const rollTotal = totalRollCountForColor(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, invoices);
+              const rollTotal = totalRollCountForColor(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, invoices, productionBatches);
               const shifts = sizeShiftsForGroup(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, productionBatches);
               const cut = cuttingYieldForGroup(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, mrpDetails, productionBatches);
               const info = deadlineInfoFor(po.mrpId, po.vendorProduksi, g.warna, invoices);
@@ -489,7 +489,7 @@ function ItemListView({ pos }: { pos: MaklonPO[] }) {
           sizes: groupRows,
           ...s,
           rollReceived: completedRollCountForColor(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, productionBatches),
-          rollTotal: totalRollCountForColor(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, invoices),
+          rollTotal: totalRollCountForColor(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, invoices, productionBatches),
           yieldPct: cuttingYieldForGroup(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, mrpDetails, productionBatches).yieldPct,
           info,
           status: statusFor(s.finishGood, s.cutting > 0 ? s.cutting : s.target, s.cutting > 0, info),
