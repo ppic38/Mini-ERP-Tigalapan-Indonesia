@@ -1,5 +1,12 @@
 # Migrasi Project — Status & Riwayat
 
+## Rincian PO Material: header gelap, garis tabel, baris Total selebar tabel (2026-12-05, tanpa migration) [rincian-po-tabel]
+Owner: popup rincian PO Material dibuat seperti contoh (header gelap, garis kolom dan baris), dan baris Total yang tidak penuh diperbaiki.
+- `app/procurement/po-approval/page.tsx` (`materialPoColorBreakdown`) memakai tabel asli. Penyebab Total terpotong: CSS popup samping mengubah baris grid jadi sel tabel sehingga `col-span-4` tidak berlaku.
+- Baris Total kini juga menampilkan jumlah roll.
+- Tidak diuji di layar (permintaan owner: langsung push); tsc tanpa temuan baru.
+- Mundur: `git revert` commit [rincian-po-tabel].
+
 ## Cutting: code roll boleh dipakai lintas lengan dalam satu warna (2026-12-05, tanpa migration) [roll-lintas-lengan]
 Owner: di Resting, vendor harus bisa memilih semua code roll warna itu di MRP tersebut, baik yang dibukukan di lengan Pendek maupun Panjang.
 - **Pilih roll:** semua code roll warna itu tampil untuk aduan Pendek maupun Panjang; yang selengan dengan aduan di urutan atas, jadi pilihan otomatis (jumlah) mendahulukannya. Jatah jumlah roll per kode aduan tetap mengikuti rencana PPIC.

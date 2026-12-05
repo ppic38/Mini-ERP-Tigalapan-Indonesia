@@ -225,43 +225,57 @@ export default function PoApprovalPage() {
     const rateByWarna = new Map<string, number>();
     for (const [warna, kg] of kgByWarna) rateByWarna.set(warna, hargaKainRate(hargaKain, hargaKainPks, p.supplier, warna, kg));
     const entitasShown = poEntitasFinalized(p);
+    const sel = "border-b border-r border-[#CBD5DF] px-3 py-2 last:border-r-0";
+    const selTotal = "border-r border-t-2 border-r-[#CBD5DF] border-t-accent-blue px-3 py-2 last:border-r-0";
     return (
-      <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white">
-        <div className="grid grid-cols-6 gap-x-2 bg-[#F2F4F7] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted">
-          <span>Warna</span>
-          <span>Lengan</span>
-          <span className="text-right">Roll</span>
-          <span className="text-right">Harga/Kg</span>
-          <span className="text-right">Subtotal</span>
-          <span>Entitas</span>
-        </div>
-        {p.colorBreakdown.map((c, i) => {
-          const rate = rateByWarna.get(c.warna) ?? 0;
-          const subtotal = c.rollCount * ROLL_KG_ESTIMATE * rate;
-          return (
-            <div key={i} className="grid grid-cols-6 gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F]">
-              <span className="font-medium">{c.warna}</span>
-              <span>{c.lengan}</span>
-              <span className="text-right font-mono">{c.rollCount}</span>
-              <span className="text-right font-mono">{formatRupiah(rate)}</span>
-              <span className="text-right font-mono">{formatRupiah(subtotal)}</span>
-              {/* Fix 2026-09-05: dulu langsung render `c.entitas` -- karena colorBreakdown[].entitas
-                 sudah diisi DEFAULT sejak PO dibuat (lihat sendPoToFinanceAction), Procurement
-                 kelihatan seolah entitas per-warna sudah final padahal Finance belum input/approve
-                 apa-apa. Revisi 2026-10-19 (owner): dulu menunggu `p.approved` (SELURUH approval, termasuk
-                 GM di Level 4); sekarang cukup Finance sudah approve (poEntitasFinalized) karena entitas
-                 sudah final sejak itu. */}
-              <span className={entitasShown ? undefined : "text-text-muted"} title={entitasShown ? undefined : "Menunggu input & approval dari Finance"}>
-                {entitasShown ? (c.entitas ?? "—") : "-"}
-              </span>
-            </div>
-          );
-        })}
-        <div className="grid grid-cols-6 gap-x-2 border-t-2 border-accent-blue bg-info-bg px-3 py-1.5 font-sans text-[11.5px] font-semibold text-info-fg">
-          <span className="col-span-4">Total</span>
-          <span className="text-right font-mono">{formatRupiah(p.amount)}</span>
-          <span />
-        </div>
+      // Tabel asli (bukan baris grid): di popup samping baris grid diubah CSS jadi sel tabel sehingga baris Total tidak bisa melebar penuh.
+      // Header gelap dan garis kolom/baris mengikuti contoh dari owner (2026-12-05).
+      <div className="overflow-hidden rounded-md border border-[#CBD5DF] bg-white">
+        <table className="w-full border-collapse font-sans text-[11.5px] text-[#31414F]">
+          <thead>
+            <tr className="bg-[#0E1525] text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+              {["Warna", "Lengan", "Roll", "Harga/Kg", "Subtotal", "Entitas"].map((h, i) => (
+                <th key={h} className={"border-r border-[#334155] px-3 py-2.5 font-semibold last:border-r-0 " + (i >= 2 && i <= 4 ? "text-right" : "text-left")}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {p.colorBreakdown.map((c, i) => {
+              const rate = rateByWarna.get(c.warna) ?? 0;
+              const subtotal = c.rollCount * ROLL_KG_ESTIMATE * rate;
+              return (
+                <tr key={i}>
+                  <td className={sel + " font-medium"}>{c.warna}</td>
+                  <td className={sel}>{c.lengan}</td>
+                  <td className={sel + " text-right font-mono"}>{c.rollCount}</td>
+                  <td className={sel + " text-right font-mono"}>{formatRupiah(rate)}</td>
+                  <td className={sel + " text-right font-mono"}>{formatRupiah(subtotal)}</td>
+                  {/* Fix 2026-09-05: dulu langsung render `c.entitas` -- karena colorBreakdown[].entitas
+                     sudah diisi DEFAULT sejak PO dibuat (lihat sendPoToFinanceAction), Procurement
+                     kelihatan seolah entitas per-warna sudah final padahal Finance belum input/approve
+                     apa-apa. Revisi 2026-10-19 (owner): dulu menunggu `p.approved` (SELURUH approval, termasuk
+                     GM di Level 4); sekarang cukup Finance sudah approve (poEntitasFinalized) karena entitas
+                     sudah final sejak itu. */}
+                  <td className={sel + (entitasShown ? "" : " text-text-muted")} title={entitasShown ? undefined : "Menunggu input & approval dari Finance"}>
+                    {entitasShown ? (c.entitas ?? "—") : "-"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="bg-info-bg font-semibold text-info-fg">
+              <td className={selTotal}>Total</td>
+              <td className={selTotal} />
+              <td className={selTotal + " text-right font-mono"}>{Math.round(p.colorBreakdown.reduce((n, c) => n + c.rollCount, 0) * 100) / 100}</td>
+              <td className={selTotal} />
+              <td className={selTotal + " text-right font-mono"}>{formatRupiah(p.amount)}</td>
+              <td className={selTotal} />
+            </tr>
+          </tfoot>
+        </table>
       </div>
     );
   }
