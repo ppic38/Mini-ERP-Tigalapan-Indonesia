@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { exportResiExcel } from "@/lib/mrp/exportResiExcel";
 import { exportResiTemplateExcel, type ResiSheet, type ResiSheetRow } from "@/lib/mrp/exportResiTemplateExcel";
@@ -80,6 +80,26 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
     if (hppQuery && !(hasHpp(it) && String(Math.round(it.hppPerItem)).includes(hppQuery))) return false;
     return true;
   });
+  // Resi berisi lebih dari satu MRP (owner 2026-12-05): baris dikelompokkan per MRP (lalu nomor koli) dengan baris judul supaya jelas koli mana milik MRP mana. Resi satu MRP tampil seperti biasa.
+  const multiMrp = group.mrpIds.length > 1;
+  const byText = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+  const koliOf = (it: WarehouseReceivableGroup["items"][number]) => it.noKoli ?? it.deliveryKoliId;
+  const sections = multiMrp
+    ? Array.from(new Set(visibleItems.map((it) => it.mrpId ?? "")))
+        .sort(byText)
+        .map((mrpId) => {
+          const items = visibleItems.filter((it) => (it.mrpId ?? "") === mrpId).sort((a, b) => byText(koliOf(a), koliOf(b)));
+          return {
+            mrpId,
+            items,
+            kolis: Array.from(new Set(items.map(koliOf))),
+            qtyAll: items.reduce((s, it) => s + it.qty, 0),
+            nilai: items.filter(hasHpp).reduce((s, it) => s + it.qty * it.hppPerItem, 0),
+          };
+        })
+    : [{ mrpId: "", items: visibleItems, kolis: [] as string[], qtyAll: 0, nilai: 0 }];
+  /** Nomor MRP milik sebuah nomor koli, untuk label di pilihan koli (hanya resi multi MRP). */
+  const mrpOfKoli = (noKoli: string) => (multiMrp ? Array.from(new Set(group.items.filter((it) => koliOf(it) === noKoli).map((it) => it.mrpId ?? ""))).sort(byText).join(", ") : "");
 
   /** `kolis` null = seluruh koli resi; selain itu hanya koli yang dipilih di popup (nama file memuat nomor kolinya). */
   async function handleDownload(kolis: string[] | null) {
@@ -147,6 +167,7 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
           {koliOptions.map((k) => (
             <option key={k} value={k}>
               Koli {k}
+              {mrpOfKoli(k) && ` · ${mrpOfKoli(k)}`}
             </option>
           ))}
         </select>
@@ -190,24 +211,38 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
             </tr>
           </thead>
           <tbody>
-            {visibleItems.map((it, i) => (
-              <tr key={i} className="border-b border-[#EEF1F4] font-sans text-[11.5px] text-[#31414F] last:border-b-0">
-                <td className="px-3 py-1.5 font-mono text-text-muted">{it.noKoli ?? it.deliveryKoliId}</td>
-                <td className="px-3 py-1.5">
-                  {it.warna} · {it.lengan}
-                </td>
-                <td className="px-3 py-1.5">
-                  {it.size}
-                  {it.usia === "KIDS" && <span className="ml-1.5 rounded bg-info-bg px-1.5 py-0.5 font-sans text-[9px] font-semibold text-info-fg">Kids</span>}
-                </td>
-                <td className="px-3 py-1.5">{it.kind === "FG" ? "FG" : it.kind === "REWORK" ? "Rework" : "Reject"}</td>
-                <td className="px-3 py-1.5 text-right font-mono">{formatPcs(it.qty)}</td>
-                <td className="px-3 py-1.5 text-right font-mono">
-                  {hasHpp(it) ? formatRupiah(it.hppPerItem) : "—"}
-                  {hasHpp(it) && it.sementara && <span className="ml-1.5 rounded bg-warning-bg px-1.5 py-0.5 font-sans text-[9px] font-semibold text-warning-fg">Estimasi</span>}
-                </td>
-                <td className="px-3 py-1.5 text-right font-mono font-semibold text-text-primary">{hasHpp(it) ? formatRupiah(it.qty * it.hppPerItem) : "—"}</td>
-              </tr>
+            {sections.map((sec) => (
+              <Fragment key={sec.mrpId}>
+                {multiMrp && (
+                  <tr className="border-b border-[#D5E2F0] bg-[#EAF2FB] font-sans text-[11.5px] font-semibold text-[#1F4A78]">
+                    <td colSpan={4} className="px-3 py-1.5">
+                      MRP {sec.mrpId} <span className="font-normal text-text-muted">· Koli {sec.kolis.join(", ")}</span>
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-mono">{formatPcs(sec.qtyAll)}</td>
+                    <td />
+                    <td className="px-3 py-1.5 text-right font-mono">{sec.nilai > 0 ? formatRupiah(sec.nilai) : "—"}</td>
+                  </tr>
+                )}
+                {sec.items.map((it, i) => (
+                  <tr key={i} className="border-b border-[#EEF1F4] font-sans text-[11.5px] text-[#31414F] last:border-b-0">
+                    <td className="px-3 py-1.5 font-mono text-text-muted">{it.noKoli ?? it.deliveryKoliId}</td>
+                    <td className="px-3 py-1.5">
+                      {it.warna} · {it.lengan}
+                    </td>
+                    <td className="px-3 py-1.5">
+                      {it.size}
+                      {it.usia === "KIDS" && <span className="ml-1.5 rounded bg-info-bg px-1.5 py-0.5 font-sans text-[9px] font-semibold text-info-fg">Kids</span>}
+                    </td>
+                    <td className="px-3 py-1.5">{it.kind === "FG" ? "FG" : it.kind === "REWORK" ? "Rework" : "Reject"}</td>
+                    <td className="px-3 py-1.5 text-right font-mono">{formatPcs(it.qty)}</td>
+                    <td className="px-3 py-1.5 text-right font-mono">
+                      {hasHpp(it) ? formatRupiah(it.hppPerItem) : "—"}
+                      {hasHpp(it) && it.sementara && <span className="ml-1.5 rounded bg-warning-bg px-1.5 py-0.5 font-sans text-[9px] font-semibold text-warning-fg">Estimasi</span>}
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-mono font-semibold text-text-primary">{hasHpp(it) ? formatRupiah(it.qty * it.hppPerItem) : "—"}</td>
+                  </tr>
+                ))}
+              </Fragment>
             ))}
             {hppItems.length > 0 && (
               <tr className="border-t-2 border-accent-blue bg-info-bg font-sans text-[11.5px] font-semibold text-info-fg">
@@ -260,7 +295,9 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
                     }
                     className="accent-[#1F5FA8]"
                   />
-                  Koli {k.noKoli} <span className="font-mono text-[10.5px] text-text-muted">{formatPcs(k.pcs)} pcs</span>
+                  Koli {k.noKoli}
+                  {multiMrp && <span className="font-semibold text-info-fg">{k.mrpId}</span>}
+                  <span className="font-mono text-[10.5px] text-text-muted">{formatPcs(k.pcs)} pcs</span>
                 </label>
               ))}
             </div>

@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## Warehouse Penerimaan: resi berisi lebih dari satu MRP menunjukkan koli milik MRP mana (2026-12-05, tanpa migration) [resi-multi-mrp]
+Owner: pada resi Des03 (3 MRP) rincian tidak menunjukkan koli mana milik MRP mana.
+- Rincian resi: baris dikelompokkan per MRP (lalu nomor koli) dengan baris judul berisi No MRP, nomor koli, qty, dan nilai. Pilihan filter koli, centang Good Receive, dan popup Download juga menyebut No MRP.
+- Hanya untuk resi dengan lebih dari satu MRP; resi satu MRP tampil seperti sebelumnya. Isi file unduhan tidak berubah.
+- `warehouseReceivableGroups` kini membawa `mrpId` per item dan per koli (hanya untuk tampilan).
+
 ## Procurement Purchase Order: garis tepi tipis di label status (2026-12-05, tanpa migration) [po-status-garis]
 Owner: label status diberi border line tipis. Garis mengikuti warna tulisan status (dipudarkan), di tabel PO Material dan PO Maklon (`app/procurement/po-approval/page.tsx`). Belum dilihat di layar.
 

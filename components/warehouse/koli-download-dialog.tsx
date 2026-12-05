@@ -36,10 +36,11 @@ export function KoliDownloadDialog({
   }, [onClose]);
 
   const options = useMemo(() => {
-    const byKoli = new Map<string, { pcs: number; lines: number }>();
+    const byKoli = new Map<string, { pcs: number; lines: number; mrps: Set<string> }>();
     for (const it of group.items) {
       const k = koliOf(it);
-      const cur = byKoli.get(k) ?? { pcs: 0, lines: 0 };
+      const cur = byKoli.get(k) ?? { pcs: 0, lines: 0, mrps: new Set<string>() };
+      if (it.mrpId) cur.mrps.add(it.mrpId);
       cur.pcs += it.qty;
       cur.lines += 1;
       byKoli.set(k, cur);
@@ -98,7 +99,10 @@ export function KoliDownloadDialog({
               {options.map((o) => (
                 <label key={o.koli} className="flex cursor-pointer items-center gap-2 border-b border-[#EEF1F4] px-3 py-2 last:border-b-0 hover:bg-[#FAFBFC]">
                   <Checkbox checked={picked.has(o.koli)} onChange={() => toggle(o.koli)} />
-                  <span className="min-w-0 flex-1 font-sans text-[12px] font-medium text-[#31414F]">Koli {o.koli}</span>
+                  <span className="min-w-0 flex-1 font-sans text-[12px] font-medium text-[#31414F]">
+                    Koli {o.koli}
+                    {group.mrpIds.length > 1 && <span className="ml-2 font-semibold text-info-fg">{Array.from(o.mrps).join(", ")}</span>}
+                  </span>
                   <span className="flex-none font-mono text-[11px] text-text-muted">{formatPcs(o.pcs)} pcs</span>
                 </label>
               ))}

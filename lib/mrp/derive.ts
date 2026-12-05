@@ -5577,6 +5577,8 @@ export function invoiceKoliItemsView(inv: VendorInvoice, allVendorInvoices: Vend
 // =========================================================================
 
 export type WarehouseReceivableItem = {
+  /** No MRP koli asal baris ini (satu koli selalu satu MRP); dipakai tampilan resi yang memuat lebih dari satu MRP. */
+  mrpId?: string;
   /** Nomor koli yang diketik vendor (BEDA dari `deliveryKoliId` = id internal KOLI-xxxx) -- dipakai tampilan dan filter Warehouse. */
   noKoli?: string;
   /** HPP baris ini masih sementara (roll belum ditutup) -- angkanya belum final. */
@@ -5649,7 +5651,7 @@ export type WarehouseReceivableGroup = {
   /** Tanggal Good Receive paling akhir di grup ini (hanya kalau SUDAH). */
   grAt?: string;
   /** Koli dalam grup dengan pcs (tanpa reject) dan tanggal Good Receive-nya, urut nomor koli. */
-  kolis: { id: string; noKoli: string; pcs: number; grAt?: string }[];
+  kolis: { id: string; mrpId: string; noKoli: string; pcs: number; grAt?: string }[];
 };
 
 /** Baris HPP ini "kind"-nya REWORK kalau ditelusuri lewat reworkChunks (bukan roll chunk) --
@@ -5822,7 +5824,7 @@ export function warehouseReceivableGroups(
       for (const it of koli.items) {
         if (it.kind === "REJECT") {
           // Reject (owner 2026-10-23): hanya dicatat -- tanpa HPP, tidak ikut gate invoice, tidak dikirim ke WMS.
-          items.push({ deliveryKoliId: koli.id, noKoli: koli.noKoli, warna: it.warna, lengan: it.lengan, size: it.size, usia: it.usia, kind: it.kind, qty: it.qty, sourceBatchId: it.sourceBatchId, hppPerItem: 0 });
+          items.push({ mrpId: koli.mrpId, deliveryKoliId: koli.id, noKoli: koli.noKoli, warna: it.warna, lengan: it.lengan, size: it.size, usia: it.usia, kind: it.kind, qty: it.qty, sourceBatchId: it.sourceBatchId, hppPerItem: 0 });
           continue;
         }
         const isRework = it.kind === "REWORK";
@@ -5835,7 +5837,7 @@ export function warehouseReceivableGroups(
           const ex = extraKoliItemHpp(hppRowsForVendor(vendorProduksi), nonRevisionInvoices, koli, it, deliveryKolis, ekspedisiRates, productionBatches);
           if (ex.invoiceId) invoiceIdSet.add(ex.invoiceId);
           else anyNoInvoice = true;
-          items.push({ deliveryKoliId: koli.id, noKoli: koli.noKoli, warna: it.warna, lengan: it.lengan, size: it.size, usia: it.usia, kind: it.kind, qty: it.qty, sourceBatchId: it.sourceBatchId, hppPerItem: ex.hppPerItem, sementara: ex.sementara || undefined });
+          items.push({ mrpId: koli.mrpId, deliveryKoliId: koli.id, noKoli: koli.noKoli, warna: it.warna, lengan: it.lengan, size: it.size, usia: it.usia, kind: it.kind, qty: it.qty, sourceBatchId: it.sourceBatchId, hppPerItem: ex.hppPerItem, sementara: ex.sementara || undefined });
           continue;
         }
         if (matches.length === 0) {
@@ -5848,7 +5850,7 @@ export function warehouseReceivableGroups(
             else invoiceIdSet.add(r.invoiceId);
           }
         }
-        items.push({ deliveryKoliId: koli.id, noKoli: koli.noKoli, warna: it.warna, lengan: it.lengan, size: it.size, usia: it.usia, kind: it.kind, qty: it.qty, sourceBatchId: it.sourceBatchId, hppPerItem, sementara: matches.some((r) => r.sementara || estimateIds.has(r.invoiceId)) || undefined });
+        items.push({ mrpId: koli.mrpId, deliveryKoliId: koli.id, noKoli: koli.noKoli, warna: it.warna, lengan: it.lengan, size: it.size, usia: it.usia, kind: it.kind, qty: it.qty, sourceBatchId: it.sourceBatchId, hppPerItem, sementara: matches.some((r) => r.sementara || estimateIds.has(r.invoiceId)) || undefined });
       }
     }
 
@@ -5921,7 +5923,7 @@ export function warehouseReceivableGroups(
       grKoliCount: grKolis.length,
       grAt: grStatus === "SUDAH" ? grKolis.map((k) => k.grAt as string).sort().at(-1) : undefined,
       kolis: kolis
-        .map((k) => ({ id: k.id, noKoli: k.noKoli, pcs: k.items.filter(isBillableKoliItem).reduce((s, it) => s + it.qty, 0), grAt: k.grAt }))
+        .map((k) => ({ id: k.id, mrpId: k.mrpId, noKoli: k.noKoli, pcs: k.items.filter(isBillableKoliItem).reduce((s, it) => s + it.qty, 0), grAt: k.grAt }))
         .sort((a, b) => compareNoKoli(a.noKoli, b.noKoli)),
     });
   }
