@@ -1,5 +1,10 @@
 # Migrasi Project — Status & Riwayat
 
+## Status Approval PO: satu penyetuju satu baris, berurutan (2026-12-05, tanpa migration) [po-status-baris]
+Owner: sub status dibuat berurutan, satu baris satu status.
+- `components/mrp/po-approval-queue.tsx`, hanya `role="procurement"`: rantai penyetuju per PO disusun ke bawah (Procurement Staff sampai General Manager) dengan lebar sama, tanpa tanda `›`. SCM dan GM tidak berubah.
+- Mundur: `git revert` commit [po-status-baris].
+
 ## Status Approval PO: tampilan status dikembalikan seperti semula (2026-12-05, tanpa migration) [po-status-semula]
 Owner: kolom status kembali seperti sebelum [po-status-ringkas].
 - `components/mrp/po-approval-queue.tsx`: status per PO kembali memakai rantai penyetuju lama (`ApprovalProgress`), baris kelompok kembali menyebut Menunggu Anda / Ditolak / Di langkah lain / Selesai.

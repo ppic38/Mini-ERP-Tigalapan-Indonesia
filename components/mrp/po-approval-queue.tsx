@@ -122,10 +122,29 @@ function approvalBoxes(po: MaterialPO | MaklonPO, state: PoApprovalState): PoApp
 }
 
 /** Bagan ringkas siapa saja yang harus menyetujui: "Procurement ✓ › SCM ✓ › SCM … FAT … › GM ○" (nama + tanggal di tooltip). */
-function ApprovalProgress({ po, state, center }: { po: MaterialPO | MaklonPO; state: PoApprovalState; center?: boolean }) {
+function ApprovalProgress({ po, state, satuPerBaris }: { po: MaterialPO | MaklonPO; state: PoApprovalState; satuPerBaris?: boolean }) {
   const boxes = approvalBoxes(po, state);
+  // Procurement (owner 2026-12-05): satu penyetuju satu baris, berurutan dari atas, lebar sama supaya ikonnya lurus.
+  if (satuPerBaris) {
+    return (
+      <div className="inline-flex flex-col gap-[3px] text-left align-middle">
+        {boxes.map((b, i) => {
+          const tone = boxTone(b, state);
+          return (
+            <span
+              key={i}
+              title={`${b.role} — ${b.name}${b.date ? ` · ${formatDate(b.date)}` : ""}`}
+              className={"w-[150px] whitespace-nowrap rounded px-2 py-[2px] font-sans text-[10.5px] font-semibold " + TONE_CLASS[tone]}
+            >
+              {TONE_ICON[tone]} {b.short}
+            </span>
+          );
+        })}
+      </div>
+    );
+  }
   return (
-    <div className={"flex flex-wrap items-center gap-x-1 gap-y-1" + (center ? " justify-center" : "")}>
+    <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
       {boxes.map((b, i) => {
         const tone = boxTone(b, state);
         const prev = boxes[i - 1];
@@ -549,7 +568,7 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
       aggregate: tidy ? positionTally : undefined,
       render: (it) => (
         <div>
-          <ApprovalProgress po={it.po} state={it.state} center={tidy} />
+          <ApprovalProgress po={it.po} state={it.state} satuPerBaris={tidy} />
           {it.state.slaDueAt && !it.state.approved && (
             <div className={"mt-1 text-[10px] " + (it.state.overdue ? "font-semibold text-danger-fg" : "text-text-muted")}>
               {it.state.overdue ? "⚠ Lewat SLA · " : "Batas SLA · "}
