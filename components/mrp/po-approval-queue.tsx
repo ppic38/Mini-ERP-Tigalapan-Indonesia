@@ -165,6 +165,51 @@ function ApprovalProgress({ po, state, satuPerBaris }: { po: MaterialPO | Maklon
   );
 }
 
+/** Alur approval di popup Procurement sebagai bar status berbentuk panah (owner 2026-12-05): tiap langkah sama lebar dan bar
+ *  selalu memenuhi lebar popup, berapa pun jumlah langkahnya. Warna = status langkah. */
+function AlurStatus({ boxes, state }: { boxes: PoApprovalSignBox[]; state: PoApprovalState }) {
+  const tones = boxes.map((b) => boxTone(b, state));
+  // Level 3 berurutan (SCM Manager dulu, lalu FAT): yang sedang giliran hanya langkah "current" pertama.
+  const giliran = tones.indexOf("current");
+  const label = { done: "Disetujui", current: "Menunggu persetujuan", todo: "Belum giliran", rejected: "Ditolak" } as const;
+  return (
+    <ol className="flex flex-col gap-1 md:flex-row md:gap-0">
+      {boxes.map((b, i) => {
+        const tone = tones[i] === "current" && i !== giliran ? "todo" : tones[i];
+        const awal = i === 0;
+        const akhir = i === boxes.length - 1;
+        const bentuk =
+          awal && akhir
+            ? ""
+            : awal
+              ? "md:[clip-path:polygon(0_0,calc(100%_-_14px)_0,100%_50%,calc(100%_-_14px)_100%,0_100%)]"
+              : akhir
+                ? "md:[clip-path:polygon(0_0,100%_0,100%_100%,0_100%,14px_50%)]"
+                : "md:[clip-path:polygon(0_0,calc(100%_-_14px)_0,100%_50%,calc(100%_-_14px)_100%,0_100%,14px_50%)]";
+        return (
+          <li
+            key={i}
+            className={
+              "flex min-w-0 flex-1 basis-0 flex-col items-center justify-center rounded-md px-5 py-2.5 text-center md:rounded-none " +
+              (awal ? "md:rounded-l-md " : "md:-ml-[10px] ") +
+              (akhir ? "md:rounded-r-md " : "") +
+              TONE_CLASS[tone] +
+              " " +
+              bentuk
+            }
+          >
+            <div className="font-sans text-[11.5px] font-bold">
+              {TONE_ICON[tone]} {b.step === 1 && b.state === "SUBMITTED" ? "Diajukan · Procurement" : b.role}
+            </div>
+            <div className="mt-0.5 font-sans text-[11px] font-semibold text-text-primary">{b.state === "PENDING" ? label[tone] : b.name}</div>
+            <div className="font-sans text-[10.5px] text-text-muted">{b.date ? formatDate(b.date) : b.state === "PENDING" ? b.name : "\u00a0"}</div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /** Tabel matriks (referensi) -- ditampilkan collapsible di atas antrean. */
 function MatrixReference() {
   const [open, setOpen] = useState(false);
@@ -421,22 +466,7 @@ function DetailModal({ item, onClose, luas, saudara, onPilih }: { item: Item; on
           <div className="mt-5">
             <SectionLabel>Alur approval</SectionLabel>
             {luas ? (
-              // Procurement (owner 2026-12-05): satu baris ke samping, satu kotak per penyetuju, kolomnya sejajar kartu ringkasan di atas.
-              <ol className="grid grid-cols-2 gap-3 md:grid-cols-5">
-                {boxes.map((b, i) => {
-                  const tone = boxTone(b, st);
-                  return (
-                    <li key={i} className="flex min-w-0 items-start gap-2 rounded-md border border-[#E4E8EE] px-2.5 py-2">
-                      <span className={"mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-sans text-[11px] font-bold " + TONE_CLASS[tone]}>{TONE_ICON[tone]}</span>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-sans text-[11.5px] font-semibold text-text-primary">{b.step === 1 && b.state === "SUBMITTED" ? "Diajukan · Procurement" : b.role}</div>
-                        <div className="font-sans text-[11px] text-[#31414F]">{b.state === "PENDING" ? <span className="text-text-muted">Menunggu {b.name}</span> : b.name}</div>
-                        {b.date && <div className="mt-0.5 font-sans text-[10.5px] text-text-muted">{formatDate(b.date)}</div>}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
+              <AlurStatus boxes={boxes} state={st} />
             ) : (
               <ol className="flex flex-col">
                 {boxes.map((b, i) => {

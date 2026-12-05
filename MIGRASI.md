@@ -1,5 +1,10 @@
 # Migrasi Project — Status & Riwayat
 
+## Status Approval PO: alur approval di popup jadi bar status yang memenuhi lebar (2026-12-05, tanpa migration) [po-alur-bar]
+Owner: alur approval jangan mirip kartu ringkasan; tampil seperti status, dan memenuhi lebar wadah walau langkahnya sedikit.
+- `components/mrp/po-approval-queue.tsx` `AlurStatus`, hanya `role="procurement"`: bar panah berwarna per status, tiap langkah sama lebar. Level 3: hanya penyetuju yang sedang giliran yang kuning.
+- Mundur: `git revert` commit [po-alur-bar].
+
 ## Status Approval PO: tombol Lihat detail juga di baris MRP (2026-12-05, tanpa migration) [po-aksi-mrp]
 Owner: tombol aksi juga ditampilkan di baris kelompok.
 - `components/mrp/po-approval-queue.tsx`, hanya `role="procurement"`: baris MRP punya "Lihat detail" yang membuka PO pertama MRP itu; supplier/vendor lain dipilih di dalam popup. Tidak tampil kalau pengelompokan diubah sehingga satu baris berisi beberapa MRP.
