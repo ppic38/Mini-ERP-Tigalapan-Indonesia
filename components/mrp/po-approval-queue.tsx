@@ -766,6 +766,21 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
       key: "aksi",
       label: "Aksi",
       default: true,
+      // Baris MRP juga punya "Lihat detail" (owner 2026-12-05): membuka PO pertama MRP itu, supplier/vendor lain dipilih di dalam popup.
+      aggregate: tidy
+        ? (rows: Item[]) =>
+            new Set(rows.map((r) => r.mrpId)).size === 1 ? (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDetailItem(rows[0]);
+                }}
+                className={DETAIL_BTN}
+              >
+                Lihat detail
+              </button>
+            ) : null
+        : undefined,
       render: (it) => {
         const busy = busyIds.has(it.id);
         const pos = positionOf(it);

@@ -1,5 +1,10 @@
 # Migrasi Project — Status & Riwayat
 
+## Status Approval PO: tombol Lihat detail juga di baris MRP (2026-12-05, tanpa migration) [po-aksi-mrp]
+Owner: tombol aksi juga ditampilkan di baris kelompok.
+- `components/mrp/po-approval-queue.tsx`, hanya `role="procurement"`: baris MRP punya "Lihat detail" yang membuka PO pertama MRP itu; supplier/vendor lain dipilih di dalam popup. Tidak tampil kalau pengelompokan diubah sehingga satu baris berisi beberapa MRP.
+- Mundur: `git revert` commit [po-aksi-mrp].
+
 ## Approval PO Level 3 dan 4 tidak lagi lewat Asisten Manager SCM (2026-12-05, tanpa migration) [po-level-scm01]
 Owner: PO Rp 50-200 juta dan di atas Rp 200 juta cukup SCM Manager (scm01), tidak perlu scm02.
 - Jalur sekarang: Level 2 scm02; Level 3 scm01 lalu FAT; Level 4 scm01, FAT, GM. Berlaku untuk PO Material dan PO Produksi. Approval MRP tetap scm02.
