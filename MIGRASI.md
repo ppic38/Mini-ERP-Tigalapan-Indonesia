@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## Status Approval PO: tampilan status dikembalikan seperti semula (2026-12-05, tanpa migration) [po-status-semula]
+Owner: kolom status kembali seperti sebelum [po-status-ringkas].
+- `components/mrp/po-approval-queue.tsx`: status per PO kembali memakai rantai penyetuju lama (`ApprovalProgress`), baris kelompok kembali menyebut Menunggu Anda / Ditolak / Di langkah lain / Selesai.
+- Kolom pertama No. MRP dan Jumlah Supplier / Jumlah Vendor tetap.
+- Mundur: `git revert` commit [po-status-semula].
+
 ## Status Approval PO: kolom pertama No. MRP, Jumlah Supplier/Vendor, status satu baris (2026-12-05, tanpa migration) [po-status-ringkas]
 Owner: tab Status Approval PO dibuat seperti daftar PO Material/PO Produksi, tanpa kolom No PO / Vendor, dan rantai penyetuju yang bertumpuk diganti keterangan nyangkut di mana.
 - `components/mrp/po-approval-queue.tsx`, hanya `role="procurement"` (SCM dan GM tidak berubah): kolom pertama No. MRP; kolom No PO / Vendor diganti Jumlah Supplier / Jumlah Vendor.

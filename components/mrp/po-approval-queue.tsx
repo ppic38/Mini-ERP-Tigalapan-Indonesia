@@ -122,10 +122,10 @@ function approvalBoxes(po: MaterialPO | MaklonPO, state: PoApprovalState): PoApp
 }
 
 /** Bagan ringkas siapa saja yang harus menyetujui: "Procurement ✓ › SCM ✓ › SCM … FAT … › GM ○" (nama + tanggal di tooltip). */
-function ApprovalProgress({ po, state }: { po: MaterialPO | MaklonPO; state: PoApprovalState }) {
+function ApprovalProgress({ po, state, center }: { po: MaterialPO | MaklonPO; state: PoApprovalState; center?: boolean }) {
   const boxes = approvalBoxes(po, state);
   return (
-    <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
+    <div className={"flex flex-wrap items-center gap-x-1 gap-y-1" + (center ? " justify-center" : "")}>
       {boxes.map((b, i) => {
         const tone = boxTone(b, state);
         const prev = boxes[i - 1];
@@ -483,54 +483,17 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
   const tidy = role === "procurement";
   const angka = (teks: string, kelas = "font-mono") => (tidy ? teks : <span className={kelas}>{teks}</span>);
   const total = (n: number, format: (n: number) => string) => (tidy ? format(n) : <span className="font-semibold">{format(n)}</span>);
-  // "Nyangkut di mana" (owner 2026-12-05): satu label per PO, bukan seluruh rantai penyetuju yang ditumpuk.
-  // Level 3 berurutan (SCM Manager dulu, lalu FAT): yang sedang giliran hanya kotak "current" PERTAMA, sisanya belum.
-  const tonesOf = (it: Item) => {
-    const boxes = approvalBoxes(it.po, it.state);
-    const tones = boxes.map((b) => boxTone(b, it.state));
-    const giliran = tones.indexOf("current");
-    return { boxes, tones: tones.map((t, i) => (t === "current" && i !== giliran ? ("todo" as const) : t)) };
-  };
-  const stuckAt = (it: Item): { label: string; tone: "success" | "danger" | "warning" } => {
-    if (it.state.approved) return { label: "Selesai", tone: "success" };
-    const { boxes, tones } = tonesOf(it);
-    const di = (tone: "current" | "rejected") => boxes[tones.indexOf(tone)]?.short ?? "";
-    if (it.state.rejected) return { label: `Ditolak ${di("rejected")}`.trim(), tone: "danger" };
-    return { label: `Menunggu ${di("current")}`.trim(), tone: "warning" };
-  };
-  const stuckPill = (label: string, tone: "success" | "danger" | "warning", teks: string = label) => (
-    <StatusPill key={label} tone={tone} className="w-[200px] justify-center whitespace-nowrap border border-current/40">
-      {teks}
-    </StatusPill>
-  );
-  // Isi Status di baris kelompok: satu tempat satu baris (jumlah PO ditulis kalau tempatnya lebih dari satu), "Selesai" paling bawah.
-  const stuckTally = (rows: Item[]) => {
-    const tally = new Map<string, { tone: "success" | "danger" | "warning"; n: number }>();
-    for (const r of rows) {
-      const { label, tone } = stuckAt(r);
-      tally.set(label, { tone, n: (tally.get(label)?.n ?? 0) + 1 });
-    }
-    const entries = Array.from(tally).sort((a, b) => Number(a[1].tone === "success") - Number(b[1].tone === "success"));
-    return <span className="inline-flex flex-col items-center gap-1 align-middle">{entries.map(([label, v]) => stuckPill(label, v.tone, entries.length > 1 ? `${v.n} ${label}` : label))}</span>;
-  };
-  // Status satu PO: pill tempat nyangkut + garis kecil per langkah (rincian nama dan tanggal di tooltip dan "Lihat detail").
-  const ringkasStatus = (it: Item) => {
-    const { boxes, tones } = tonesOf(it);
-    const { label, tone } = stuckAt(it);
-    const selesai = tones.filter((t) => t === "done").length;
-    const warna = { done: "bg-success-fg", current: "bg-warning-fg", todo: "bg-[#CBD5DF]", rejected: "bg-danger-fg" } as const;
-    const rincian = boxes.map((b, i) => `${TONE_ICON[tones[i]]} ${b.short} — ${b.name}${b.date ? ` · ${formatDate(b.date)}` : ""}`).join("\n");
+  // Isi Status di baris kelompok: posisi semua PO di kelompok itu, satu posisi satu baris (jumlah ditulis kalau lebih dari satu posisi).
+  const positionTally = (rows: Item[]) => {
+    const tone: Record<string, "warning" | "danger" | "neutral" | "success"> = { [POS_MINE]: "warning", [POS_REJECTED]: "danger", [POS_OTHER]: "neutral", [POS_DONE]: "success" };
+    const entries = [POS_MINE, POS_REJECTED, POS_OTHER, POS_DONE].map((p) => [p, rows.filter((r) => positionOf(r) === p).length] as const).filter(([, n]) => n > 0);
     return (
-      <span className="inline-flex flex-col items-center gap-1" title={rincian}>
-        {stuckPill(label, tone)}
-        <span className="flex items-center gap-1.5">
-          <span className="flex gap-[3px]" aria-hidden>
-            {tones.map((t, i) => (
-              <span key={i} className={"h-[4px] w-[16px] rounded-full " + warna[t]} />
-            ))}
-          </span>
-          <span className="font-sans text-[10px] text-text-muted">{selesai}/{boxes.length}</span>
-        </span>
+      <span className="inline-flex flex-col items-center gap-1 align-middle">
+        {entries.map(([label, n]) => (
+          <StatusPill key={label} tone={tone[label]} className="w-[128px] justify-center whitespace-nowrap border border-current/40">
+            {entries.length > 1 ? `${n} ${label}` : label}
+          </StatusPill>
+        ))}
       </span>
     );
   };
@@ -583,10 +546,10 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
       key: "status",
       label: "Status Approval",
       default: true,
-      aggregate: tidy ? stuckTally : undefined,
+      aggregate: tidy ? positionTally : undefined,
       render: (it) => (
         <div>
-          {tidy ? ringkasStatus(it) : <ApprovalProgress po={it.po} state={it.state} />}
+          <ApprovalProgress po={it.po} state={it.state} center={tidy} />
           {it.state.slaDueAt && !it.state.approved && (
             <div className={"mt-1 text-[10px] " + (it.state.overdue ? "font-semibold text-danger-fg" : "text-text-muted")}>
               {it.state.overdue ? "⚠ Lewat SLA · " : "Batas SLA · "}
