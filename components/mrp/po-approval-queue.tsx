@@ -419,23 +419,42 @@ function DetailModal({ item, onClose, luas, saudara, onPilih }: { item: Item; on
 
           <div className="mt-5">
             <SectionLabel>Alur approval</SectionLabel>
-            <ol className="flex flex-col">
-              {boxes.map((b, i) => {
-                const tone = boxTone(b, st);
-                return (
-                  <li key={i} className="flex items-start gap-3 border-t border-[#F1F4F7] py-2 first:border-t-0">
-                    <span className={"mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-sans text-[11px] font-bold " + TONE_CLASS[tone]}>{TONE_ICON[tone]}</span>
-                    <div className="min-w-0 flex-1">
-                      <div className="font-sans text-[12px] font-semibold text-text-primary">{b.step === 1 && b.state === "SUBMITTED" ? "Diajukan · Procurement" : b.role}</div>
-                      <div className="font-sans text-[11.5px] text-[#31414F]">
-                        {b.state === "PENDING" ? <span className="text-text-muted">Belum disetujui — menunggu {b.name}</span> : b.name}
+            {luas ? (
+              // Procurement (owner 2026-12-05): satu baris ke samping, satu kotak per penyetuju, kolomnya sejajar kartu ringkasan di atas.
+              <ol className="grid grid-cols-2 gap-3 md:grid-cols-5">
+                {boxes.map((b, i) => {
+                  const tone = boxTone(b, st);
+                  return (
+                    <li key={i} className="flex min-w-0 items-start gap-2 rounded-md border border-[#E4E8EE] px-2.5 py-2">
+                      <span className={"mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-sans text-[11px] font-bold " + TONE_CLASS[tone]}>{TONE_ICON[tone]}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-sans text-[11.5px] font-semibold text-text-primary">{b.step === 1 && b.state === "SUBMITTED" ? "Diajukan · Procurement" : b.role}</div>
+                        <div className="font-sans text-[11px] text-[#31414F]">{b.state === "PENDING" ? <span className="text-text-muted">Menunggu {b.name}</span> : b.name}</div>
+                        {b.date && <div className="mt-0.5 font-sans text-[10.5px] text-text-muted">{formatDate(b.date)}</div>}
                       </div>
-                    </div>
-                    <div className="shrink-0 font-sans text-[11px] text-text-muted">{b.date ? formatDate(b.date) : ""}</div>
-                  </li>
-                );
-              })}
-            </ol>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <ol className="flex flex-col">
+                {boxes.map((b, i) => {
+                  const tone = boxTone(b, st);
+                  return (
+                    <li key={i} className="flex items-start gap-3 border-t border-[#F1F4F7] py-2 first:border-t-0">
+                      <span className={"mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-sans text-[11px] font-bold " + TONE_CLASS[tone]}>{TONE_ICON[tone]}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-sans text-[12px] font-semibold text-text-primary">{b.step === 1 && b.state === "SUBMITTED" ? "Diajukan · Procurement" : b.role}</div>
+                        <div className="font-sans text-[11.5px] text-[#31414F]">
+                          {b.state === "PENDING" ? <span className="text-text-muted">Belum disetujui — menunggu {b.name}</span> : b.name}
+                        </div>
+                      </div>
+                      <div className="shrink-0 font-sans text-[11px] text-text-muted">{b.date ? formatDate(b.date) : ""}</div>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
           </div>
 
           <div className="mt-5">

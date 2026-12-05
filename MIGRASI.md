@@ -1,5 +1,10 @@
 # Migrasi Project — Status & Riwayat
 
+## Status Approval PO: alur approval di popup jadi satu baris ke samping (2026-12-05, tanpa migration) [po-alur-sebaris]
+Owner: daftar penyetuju di popup dibuat satu baris saja.
+- `components/mrp/po-approval-queue.tsx`, hanya `role="procurement"`: "Alur approval" di Lihat detail jadi 5 kotak sejajar (nama peran, nama orang, tanggal). Popup SCM dan GM tidak berubah.
+- Mundur: `git revert` commit [po-alur-sebaris].
+
 ## Status Approval PO: popup Lihat detail lebih lebar, filter supplier dan vendor, bisa diurutkan (2026-12-05, tanpa migration) [po-popup-filter]
 Owner: popup rincian dibuat lebih lebar, bisa filter vendor dan supplier, dan bisa sort.
 - `components/mrp/po-approval-queue.tsx`, hanya `role="procurement"` (popup SCM dan GM tidak berubah): lebar 760px menjadi 1100px.
