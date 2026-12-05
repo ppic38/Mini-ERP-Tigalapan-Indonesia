@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Procurement Purchase Order: garis tepi tipis di label status (2026-12-05, tanpa migration) [po-status-garis]
+Owner: label status diberi border line tipis. Garis mengikuti warna tulisan status (dipudarkan), di tabel PO Material dan PO Maklon (`app/procurement/po-approval/page.tsx`). Belum dilihat di layar.
+
 ## Procurement > Purchase Order: status diringkas jadi Belum Approve / Sudah Approve / Sudah Dibayar (2026-12-04, tanpa migration) [po-status-bayar]
 Owner: di halaman PO cukup tahu mana yang sudah di-approve, belum, dan sudah dibayar. Kolom, filter, dan pencarian Status di tab PO Material dan PO Produksi memakai tiga status: **Belum Approve** (merah, termasuk yang ditolak), **Sudah Approve** (kuning, belum lunas, termasuk dibayar sebagian), **Sudah Dibayar** (hijau). PO Material lunas = semua roll sudah ada Paying Voucher dan tidak ada yang menunggu bayar (`invoiceAwaitingPayment`, jadi material yang diantar sebelum lunas tidak dianggap dibayar). PO Produksi lunas = FULLY_PAID dari `maklonPoDisplayStatus` (semua invoice vendor MRP + vendor itu lunas sesudah status pengiriman). PO Produksi qty 0 = Dipindahkan (abu-abu). Label 128 px, satu status per baris di baris kelompok.
 - Hanya `app/procurement/po-approval/page.tsx`. `materialPoFullStatus` / `maklonPoBadgeWithApproval` dan halaman lain (Tracking Item, Material Tracking, Finance, Produksi) tidak diubah. Filter / favorit tersimpan yang memuat nama status lama perlu dipilih ulang.

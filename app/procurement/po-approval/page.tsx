@@ -99,7 +99,7 @@ function maklonPoPayStatus(po: MaklonPO, vendorInvoices: VendorInvoice[]): strin
 
 function statusPill(label: string, text: string = label) {
   return (
-    <StatusPill key={label} tone={STATUS_TONE[label] ?? "neutral"} className="w-[128px] justify-center whitespace-nowrap">
+    <StatusPill key={label} tone={STATUS_TONE[label] ?? "neutral"} className="w-[128px] justify-center whitespace-nowrap border border-current/40">
       {text}
     </StatusPill>
   );
