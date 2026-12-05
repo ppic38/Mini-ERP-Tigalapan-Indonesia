@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
+import { StatusPill } from "@/components/ui/status-pill";
 import { Tabs } from "@/components/ui/tabs";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { DataTable, aggSame, aggSum, type ColumnDef } from "@/components/mrp/data-table";
@@ -121,10 +122,10 @@ function approvalBoxes(po: MaterialPO | MaklonPO, state: PoApprovalState): PoApp
 }
 
 /** Bagan ringkas siapa saja yang harus menyetujui: "Procurement ✓ › SCM ✓ › SCM … FAT … › GM ○" (nama + tanggal di tooltip). */
-function ApprovalProgress({ po, state }: { po: MaterialPO | MaklonPO; state: PoApprovalState }) {
+function ApprovalProgress({ po, state, center }: { po: MaterialPO | MaklonPO; state: PoApprovalState; center?: boolean }) {
   const boxes = approvalBoxes(po, state);
   return (
-    <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
+    <div className={"flex flex-wrap items-center gap-x-1 gap-y-1" + (center ? " justify-center" : "")}>
       {boxes.map((b, i) => {
         const tone = boxTone(b, state);
         const prev = boxes[i - 1];
@@ -478,6 +479,25 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
   const cardClick = (card: string, pos: string) =>
     setPreset((p) => (p.card === card ? { nonce: p.nonce + 1, filters: {} as Record<string, string[]>, card: "" } : { nonce: p.nonce + 1, filters: { Posisi: [pos] }, card }));
 
+  // Tampilan daftar rapi seperti tabel PO Material (owner 2026-12-05), hanya di halaman Purchase Order Procurement; portal SCM dan GM tetap.
+  const tidy = role === "procurement";
+  const angka = (teks: string, kelas = "font-mono") => (tidy ? teks : <span className={kelas}>{teks}</span>);
+  const total = (n: number, format: (n: number) => string) => (tidy ? format(n) : <span className="font-semibold">{format(n)}</span>);
+  // Isi Status di baris kelompok: posisi semua PO di kelompok itu, satu posisi satu baris (jumlah ditulis kalau lebih dari satu posisi).
+  const positionTally = (rows: Item[]) => {
+    const tone: Record<string, "warning" | "danger" | "neutral" | "success"> = { [POS_MINE]: "warning", [POS_REJECTED]: "danger", [POS_OTHER]: "neutral", [POS_DONE]: "success" };
+    const entries = [POS_MINE, POS_REJECTED, POS_OTHER, POS_DONE].map((p) => [p, rows.filter((r) => positionOf(r) === p).length] as const).filter(([, n]) => n > 0);
+    return (
+      <span className="inline-flex flex-col items-center gap-1 align-middle">
+        {entries.map(([label, n]) => (
+          <StatusPill key={label} tone={tone[label]} className="w-[128px] justify-center whitespace-nowrap border border-current/40">
+            {entries.length > 1 ? `${n} ${label}` : label}
+          </StatusPill>
+        ))}
+      </span>
+    );
+  };
+
   const columns: ColumnDef<Item>[] = [
     {
       key: "sysadmin",
@@ -486,15 +506,15 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
       sysadmin: true,
       render: (it) => (it.type === "MATERIAL" ? (it.members ?? [it]).map((m) => <SysadminPanel key={m.id} actions={materialPoCorrections(m.po as MaterialPO)} />) : <SysadminPanel actions={maklonPoCorrections(it.po as MaklonPO)} />),
     },
-    { key: "mrp", label: "No. MRP", default: false, aggregate: aggSame((i) => i.mrpId), render: (i) => <span className="font-mono">{i.mrpId}</span> },
-    { key: "po", label: "No PO / Vendor", default: true, render: (i) => <span className="block max-w-[360px] truncate font-mono text-[11px] text-text-muted" title={itemSubtitle(i)}>{itemSubtitle(i)}</span> },
+    { key: "mrp", label: "No. MRP", default: false, aggregate: aggSame((i) => i.mrpId), render: (i) => angka(i.mrpId) },
+    { key: "po", label: "No PO / Vendor", default: true, render: (i) => <span className={"block max-w-[360px] truncate " + (tidy ? "mx-auto" : "font-mono text-[11px] text-text-muted")} title={itemSubtitle(i)}>{itemSubtitle(i)}</span> },
     {
       key: "qty",
       label: showPcs ? "Roll" : "Qty (pcs)",
       default: true,
       align: "right",
-      aggregate: aggSum((i) => qtyOfItem(i), (n) => <span className="font-semibold">{formatPcs(n)}</span>),
-      render: (i) => <span className="font-mono">{formatPcs(qtyOfItem(i))}</span>,
+      aggregate: aggSum((i) => qtyOfItem(i), (n) => total(n, formatPcs)),
+      render: (i) => angka(formatPcs(qtyOfItem(i))),
     },
     ...(showPcs
       ? [
@@ -504,19 +524,20 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
             default: true,
             align: "right" as const,
             info: { title: "Qty Produksi", body: <p>Estimasi pcs dari roll PO ini: jumlah roll x pcs per roll di aduan pola vendor produksi yang sama (target rencana MRP).</p> },
-            aggregate: aggSum<Item>((i) => pcsOfItem(i), (n) => <span className="font-semibold">{formatPcs(n)}</span>),
-            render: (i: Item) => <span className="font-mono">{formatPcs(pcsOfItem(i))}</span>,
+            aggregate: aggSum<Item>((i) => pcsOfItem(i), (n) => total(n, formatPcs)),
+            render: (i: Item) => angka(formatPcs(pcsOfItem(i))),
           },
         ]
       : []),
-    { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((i) => i.amount, (n) => <span className="font-semibold">{formatRupiah(n)}</span>), render: (i) => <span className="font-mono font-medium">{formatRupiah(i.amount)}</span> },
+    { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((i) => i.amount, (n) => total(n, formatRupiah)), render: (i) => angka(formatRupiah(i.amount), "font-mono font-medium") },
     {
       key: "status",
       label: "Status Approval",
       default: true,
+      aggregate: tidy ? positionTally : undefined,
       render: (it) => (
         <div>
-          <ApprovalProgress po={it.po} state={it.state} />
+          <ApprovalProgress po={it.po} state={it.state} center={tidy} />
           {it.state.slaDueAt && !it.state.approved && (
             <div className={"mt-1 text-[10px] " + (it.state.overdue ? "font-semibold text-danger-fg" : "text-text-muted")}>
               {it.state.overdue ? "⚠ Lewat SLA · " : "Batas SLA · "}
@@ -524,7 +545,7 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
             </div>
           )}
           {it.state.rejected && it.state.rejectNote && (
-            <div className="mt-1 max-w-[320px] whitespace-normal rounded-md border border-[#EFC9C4] bg-danger-bg px-2 py-1 text-[10.5px] text-danger-fg">
+            <div className={(tidy ? "mx-auto " : "") + "mt-1 max-w-[320px] whitespace-normal rounded-md border border-[#EFC9C4] bg-danger-bg px-2 py-1 text-[10.5px] text-danger-fg"}>
               Ditolak {it.state.rejectedBy ? APPROVAL_ROLE_LABEL[it.state.rejectedBy] : ""}: {it.state.rejectNote}
             </div>
           )}
@@ -633,7 +654,7 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
         rows={tableItems}
         keyOf={(i) => i.id}
         firstColumnLabel={tab === "MATERIAL" ? "Supplier" : "Vendor Produksi"}
-        firstColumnRender={(i) => <span className="font-semibold">{i.type === "MATERIAL" ? i.supplier ?? i.vendor : i.vendor}</span>}
+        firstColumnRender={(i) => <span className={tidy ? "font-medium" : "font-semibold"}>{i.type === "MATERIAL" ? i.supplier ?? i.vendor : i.vendor}</span>}
         filterDefs={[
           { label: "Posisi", options: [POS_MINE, POS_REJECTED, POS_OTHER, POS_DONE].filter((p) => tableItems.some((i) => positionOf(i) === p)), test: (i, v) => positionOf(i) === v },
           { label: "No. MRP", options: Array.from(new Set(tableItems.map((i) => i.mrpId))), test: (i, v) => i.mrpId === v },
@@ -645,6 +666,8 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
         search={{ placeholder: "Cari No. MRP, vendor, supplier, atau No. PO…", getText: (i) => [i.mrpId, i.vendor, i.supplier ?? "", i.id, ...(i.members ?? []).flatMap((m) => [m.vendor, m.id])].join(" ") }}
         onFilteredRows={(list) => setShownKeys(new Set(list.map((i) => i.id)))}
         emptyText={`Tidak ada ${noun} untuk filter ini.`}
+        nowrap={tidy}
+        tidy={tidy}
       />
 
       {detailItem && <DetailModal item={detailItem} onClose={() => setDetailItem(null)} />}

@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## Purchase Order: tab Status Approval PO memakai tampilan daftar rapi (2026-12-05, tanpa migration) [po-approval-rapi]
+Owner: tampilan dan ciri khas tabel PO Material diterapkan ke tab PO Produksi dan Status Approval PO, tombolnya tidak ikut diubah.
+- Status Approval PO (`components/mrp/po-approval-queue.tsx`, hanya `role="procurement"`): `tidy` + `nowrap` (satu kelompok terbuka, tanpa "N baris", kolom rata tengah, huruf biasa); baris kelompok menampilkan posisi PO (Menunggu Anda / Ditolak / Di langkah lain / Selesai). Portal SCM dan GM tidak berubah.
+- PO Produksi: sudah memakai gaya ini; baris kelompok kolom Vendor kini menyebut nama atau jumlah vendor.
+- Mundur: `git revert` commit [po-approval-rapi].
+
 ## Rincian PO Material: header gelap, garis tabel, baris Total selebar tabel (2026-12-05, tanpa migration) [rincian-po-tabel]
 Owner: popup rincian PO Material dibuat seperti contoh (header gelap, garis kolom dan baris), dan baris Total yang tidak penuh diperbaiki.
 - `app/procurement/po-approval/page.tsx` (`materialPoColorBreakdown`) memakai tabel asli. Penyebab Total terpotong: CSS popup samping mengubah baris grid jadi sel tabel sehingga `col-span-4` tidak berlaku.

@@ -361,7 +361,17 @@ export default function PoApprovalPage() {
   ];
   const maklonColumns: ColumnDef<MaklonPO>[] = [
     { key: "mrp", label: "No. MRP", default: false, aggregate: aggSame((p) => p.mrpId), render: (p) => p.mrpId },
-    { key: "vendor", label: "Vendor", default: true, aggregate: aggSame((p) => vendorName(p.vendorProduksi)), render: (p) => vendorName(p.vendorProduksi) },
+    {
+      key: "vendor",
+      label: "Vendor",
+      default: true,
+      // Baris kelompok: nama vendor kalau cuma satu, selain itu jumlahnya (seperti "Jumlah Supplier" di PO Material).
+      aggregate: (rows) => {
+        const ids = Array.from(new Set(rows.map((p) => p.vendorProduksi)));
+        return ids.length === 1 ? vendorName(ids[0]) : `${ids.length} Vendor`;
+      },
+      render: (p) => vendorName(p.vendorProduksi),
+    },
     { key: "qty", label: "Qty", default: true, aggregate: aggSum((p) => p.qty, formatPcs), render: (p) => formatPcs(p.qty) },
     { key: "nilai", label: "Nilai", default: true, aggregate: aggSum((p) => p.amount, formatRupiah), render: (p) => formatRupiah(p.amount) },
     {
