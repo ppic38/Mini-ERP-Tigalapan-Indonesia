@@ -1,5 +1,10 @@
 # Migrasi Project — Status & Riwayat
 
+## Vendor Good Receive: tombol "Scan / unggah surat jalan" disembunyikan sementara (2026-12-07, tanpa migration) [sj-sembunyi]
+Owner: hilangkan dulu tombol scan / unggah surat jalan di Good Receive vendor.
+- `app/vendor-maklon/receiving/page.tsx`: konstanta `SHOW_SURAT_JALAN_SCAN = false` menyembunyikan kedua tombol (kotak kuning level invoice dan kepala daftar roll) serta kalimat yang menyebut scan / foto / unggah. Vendor tetap mengisi code roll manual. Modal, aksi server, dan unggah surat jalan Procurement tidak berubah.
+- Mengaktifkan lagi: ubah konstanta itu ke `true`. Mundur: `git revert` commit [sj-sembunyi].
+
 ## Status Approval PO: alur approval di popup jadi bar status yang memenuhi lebar (2026-12-05, tanpa migration) [po-alur-bar]
 Owner: alur approval jangan mirip kartu ringkasan; tampil seperti status, dan memenuhi lebar wadah walau langkahnya sedikit.
 - `components/mrp/po-approval-queue.tsx` `AlurStatus`, hanya `role="procurement"`: bar panah berwarna per status, tiap langkah sama lebar. Level 3: hanya penyetuju yang sedang giliran yang kuning.

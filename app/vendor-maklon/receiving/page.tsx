@@ -28,6 +28,10 @@ import { countGoodReceiveEligibleForMrp, pendingMarker } from "@/lib/shell/badge
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { invoiceForSuratJalan, invoiceUsesSuratJalan, suratJalanActiveForMrp } from "@/lib/invoice-import/surat-jalan";
 import { SuratJalanScanModal } from "@/components/vendor-maklon/surat-jalan-scan-modal";
+
+/** Tombol "Scan / unggah surat jalan" disembunyikan sementara (owner 2026-12-07). Ubah ke true untuk menampilkannya lagi;
+ *  modal, aksi server, dan isian code roll manual tidak berubah. */
+const SHOW_SURAT_JALAN_SCAN = false;
 import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { RollCodeEditor } from "@/components/sysadmin/roll-code-editor";
 import { rollArrivalCorrections } from "@/components/sysadmin/vendor-corrections";
@@ -503,9 +507,10 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#F0DDB0] bg-[#FFF9EC] px-3 py-2 max-md:flex-col max-md:items-stretch">
                 <span className="min-w-0 flex-1 font-sans text-[11.5px] text-warning-fg">
                   <b>Wajib isi code roll.</b> {selectedNoCode} roll di invoice {selectedInvoice.noInvoiceVendor || selectedInvoice.id} belum punya code roll. Isi di tiap roll (lihat label pada roll fisik) sebelum diterima.
-                  {viaSj ? " Format: 1 huruf + 8-12 angka, mis. R2611101758. Kalau punya surat jalan dari supplier, boleh difoto atau diunggah sekali untuk semua warna." : ""}
+                  {viaSj ? " Format: 1 huruf + 8-12 angka, mis. R2611101758." : ""}
+                  {viaSj && SHOW_SURAT_JALAN_SCAN ? " Kalau punya surat jalan dari supplier, boleh difoto atau diunggah sekali untuk semua warna." : ""}
                 </span>
-                {viaSj && (
+                {viaSj && SHOW_SURAT_JALAN_SCAN && (
                   <Button onClick={() => setScanOpen(true)} variant="primary" size="sm" className="max-md:min-h-11 max-md:rounded-full max-md:text-[13px]">
                     Scan / unggah surat jalan
                   </Button>
@@ -770,8 +775,8 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                         </span>
                         {pendingRolls.length > 0 && (
                           <span className="flex items-center gap-3 max-md:w-full max-md:flex-wrap">
-                            {rollsMissingCode.length > 0 && <span className="font-sans text-[11px] text-warning-fg">{rollsMissingCode.length} roll belum diisi code roll{viaSj ? " (scan/unggah surat jalan, atau isi manual)" : ""}</span>}
-                            {viaSj && rollsMissingCode.length > 0 && !sysadminMode && (
+                            {rollsMissingCode.length > 0 && <span className="font-sans text-[11px] text-warning-fg">{rollsMissingCode.length} roll belum diisi code roll{viaSj && SHOW_SURAT_JALAN_SCAN ? " (scan/unggah surat jalan, atau isi manual)" : ""}</span>}
+                            {SHOW_SURAT_JALAN_SCAN && viaSj && rollsMissingCode.length > 0 && !sysadminMode && (
                               <Button onClick={() => setScanOpen(true)} variant="ghost" size="sm" className="max-md:min-h-11 max-md:flex-1 max-md:rounded-full max-md:text-[13px]">
                                 Scan / unggah surat jalan
                               </Button>
