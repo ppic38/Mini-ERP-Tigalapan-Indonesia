@@ -468,7 +468,16 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
     try {
       const detail = mrpDetailFor(p.mrpId, mrpDetails);
       await exportVendorSheetTemplate(
-        { mrpId: p.mrpId, vendorId: p.vendorProduksi, batches: productionBatches, aduanRows: detail?.aduanRows ?? [], metas: productionGroupMeta, results: productionResults, invoices },
+        {
+          mrpId: p.mrpId,
+          vendorId: p.vendorProduksi,
+          batches: productionBatches,
+          aduanRows: detail?.aduanRows ?? [],
+          metas: productionGroupMeta,
+          results: productionResults,
+          invoices,
+          kategoriByGroup: Object.fromEntries((detail?.lenganGroups ?? []).map((g) => [g.id, g.kategori])),
+        },
         `Template-Sheet-${p.mrpId}-${p.vendorProduksi}.xlsx`
       );
     } catch (err) {

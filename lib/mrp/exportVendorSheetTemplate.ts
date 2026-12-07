@@ -1,5 +1,6 @@
 import type { CellFormulaValue, DataValidation, Workbook, Worksheet } from "exceljs";
 import { targetSizesForBatch } from "./derive";
+import { estimateRollTarget } from "./rollTarget";
 import {
   PENERIMAAN_HEADERS,
   PRODUKSI_HEADERS,
@@ -42,6 +43,8 @@ export type VendorSheetTemplateInput = {
   metas: ProductionGroupMeta[];
   results: ProductionResult[];
   invoices: RawMaterialInvoice[];
+  /** Kategori per kelompok lengan (id kelompok -> kategori, dari detail MRP). Menentukan apakah target roll dihitung dari bruto (lib/mrp/rollTarget.ts). */
+  kategoriByGroup?: Record<string, string>;
 };
 
 type RollInfo = {
@@ -235,8 +238,8 @@ export async function buildVendorSheetTemplate(input: VendorSheetTemplateInput):
     const pick = cands.find((a) => (usedByAduan.get(a.id) ?? 0) < a.qtyRoll) ?? cands[0];
     if (!pick || pick.qtyRoll <= 0) return;
     usedByAduan.set(pick.id, (usedByAduan.get(pick.id) ?? 0) + 1);
-    const target: Record<string, number> = {};
-    for (const s of pick.sizes) target[s.size] = Math.round(s.qty / pick.qtyRoll);
+    // Sama dengan layar Resting / Form Rasio: kategori COMBED 24S di MRP minggu >= 46 memakai target dari bruto, selain itu target awal dari aduan.
+    const target: Record<string, number> = { ...estimateRollTarget(pick, x.lengan, x.grossKg, input.kategoriByGroup?.[pick.lenganGroupId], input.mrpId).baru };
     items.push({ n: i + 2, roll: x, ok: !!x.code && !!x.arrivedAt, code: x.code, warna: x.warna, lengan: x.lengan, target, cut: {}, fg: {} });
   });
   // Batch yang kodenya tidak ada di invoice mana pun (mis. roll pengganti): tetap ditulis sebagai nilai tetap.
@@ -267,7 +270,7 @@ export async function buildVendorSheetTemplate(input: VendorSheetTemplateInput):
   if (r > 2) prod.autoFilter = { from: { row: 1, column: 1 }, to: { row: prodLast, column: PRODUKSI_HEADERS.length } };
   greyUnreceived(prod, `G2:I${prodLast}`);
   noteHeader(prod, 2, "Terisi otomatis dari tab Penerimaan begitu roll itu punya Code Roll DAN Tgl Terima. Jangan diketik di sini.");
-  noteHeader(prod, 6, "Target potong per size (dari Aduan Pola), hanya acuan.");
+  noteHeader(prod, 6, "Target potong per size, hanya acuan (tidak dibaca ERP). Kategori COMBED 24S di MRP minggu 46 ke atas: total target roll = bruto x 4,9 (Pendek) atau x 4,0 (Panjang), dibulatkan ke kelipatan 2, dibagi ke size menurut rasio aduan. Kategori lain: target awal dari aduan.");
   noteHeader(prod, 7, "Tanggal + jam WIB. Contoh: 2026-11-10 14:30. Wajib untuk hasil cutting baru.");
   noteHeader(prod, 8, "Jumlah pcs hasil cutting (bilangan bulat 0 atau lebih). Contoh: 64.");
   noteHeader(prod, 9, "Jumlah pcs finish good (bilangan bulat, tidak boleh lebih dari Hasil Cutting). Contoh: 60.");

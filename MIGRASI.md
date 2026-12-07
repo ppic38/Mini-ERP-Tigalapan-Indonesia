@@ -1,5 +1,12 @@
 # Migrasi Project — Status & Riwayat
 
+## Template Sheet BAYU: kolom Target di tab Produksi mengikuti target cutting dari bruto (2026-12-07, tanpa migration) [sheet-target-bruto]
+Owner: Target di tab Produksi harus memakai target cutting by bruto, bukan target awal.
+- `lib/mrp/exportVendorSheetTemplate.ts`: untuk roll yang belum punya batch, target per size kini dihitung dengan `estimateRollTarget` (sama dengan layar Resting / Form Rasio): kategori COMBED 24S dan MRP minggu >= 46 -> total = 2 x round(bruto x faktor / 2) (Pendek 4,9; Panjang 4,0), dibagi ke size menurut bobot aduan; selain itu target awal (qty aduan / jumlah roll). Contoh: bruto 24,67 kg Panjang -> total 98 (bukan 100). Roll yang sudah punya batch tetap memakai `targetSizesForBatch` (sudah memakai bruto). Catatan di judul kolom Target diperbarui.
+- `VendorSheetTemplateInput` mendapat `kategoriByGroup` (opsional); `app/vendor-maklon/po-produksi/page.tsx` mengisinya dari `lenganGroups` detail MRP. Kolom Target hanya acuan: pembaca sheet tidak membacanya, jadi sinkron data tidak berubah.
+- Hanya file Template Sheet baru yang diunduh yang berubah; sheet yang sudah dipublikasikan tidak.
+- Mundur: `git revert` commit [sheet-target-bruto].
+
 ## Template Sheet BAYU: Resting/Produksi terisi otomatis dari Penerimaan, contoh dan petunjuk format di tiap tab (2026-12-07, tanpa migration) [sheet-otomatis]
 Owner: sematkan preview nilai di tab Resting sampai Rework supaya vendor tahu format isian, dan Code Roll yang sudah diterima di Penerimaan otomatis pindah ke tab lain.
 - `lib/mrp/exportVendorSheetTemplate.ts` (hanya file Template Sheet baru yang diunduh; sheet yang sudah dipublikasikan tidak berubah): Resting dan Produksi kini punya SATU BARIS PER ROLL (bukan hanya roll yang sudah berkode), sejajar dengan baris Penerimaan. Kolom Code Roll, No MRP, Warna, Lengan (Resting juga Berat Kotor; Produksi juga Size dan Target) memakai RUMUS yang mengacu ke Penerimaan: baru terisi setelah roll itu punya Code Roll DAN Tgl Terima (syarat yang sama dengan pembacaan Penerimaan di ERP); sebelum itu baris kosong dan kolom isian berlatar abu-abu. Roll yang sudah punya batch di ERP tetap ditulis sebagai nilai tetap. Tab Reject kini memuat semua warna·lengan roll MRP itu.
