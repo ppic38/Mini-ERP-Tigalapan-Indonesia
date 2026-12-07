@@ -51,7 +51,7 @@ import { rollCap, rebalanceInvoiced } from "./rollJatah";
 import { getFlowSnapshot, getFlowSnapshotWithMeta } from "./repo/snapshot";
 import { scopeStateToVendor, stripVendorActorNames } from "./vendorScope";
 import { loadWeightTolerancePct, WEIGHT_TOLERANCE_KEY } from "./weightToleranceServer";
-import { brutoTargetActiveForMrp, brutoTargetTotal, distributeByWeights, kategoriUsesBrutoTarget } from "./rollTarget";
+import { brutoTargetActiveForMrp, brutoTargetTotalFromAwal, distributeByWeights, kategoriUsesBrutoTarget } from "./rollTarget";
 import { assertRollCodesUnique } from "./rollCodeServer";
 import { invoiceUsesSuratJalan, suratJalanActiveForMrp } from "../invoice-import/surat-jalan";
 import { normalizeProposal, validateProposal } from "./proposal";
@@ -2945,7 +2945,7 @@ async function loadBatchTargetSizes(db: ReturnType<typeof supabaseServer>, batch
   const ownInvoiceIds = new Set((invs ?? []).filter((i) => i.destination_vendor === batch.vendor_produksi).map((i) => i.id));
   const colorIds = new Set(matchedColors.filter((c) => ownInvoiceIds.has(c.invoice_id)).map((c) => c.id));
   const gross = Number(rolls.find((r) => colorIds.has(r.invoice_color_id))?.gross_kg ?? 0);
-  const total = brutoTargetTotal(batch.lengan, gross);
+  const total = brutoTargetTotalFromAwal(batch.lengan, gross, Object.values(target).reduce((a, b) => a + b, 0));
   if (total === null) return target;
   return distributeByWeights((rowSizes ?? []).map((s) => ({ size: s.size, w: Number(s.qty) })), total);
 }

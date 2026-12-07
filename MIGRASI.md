@@ -1,5 +1,12 @@
 # Migrasi Project — Status & Riwayat
 
+## Target bruto = pergeseran dari target awal aduan (acuan 25 kg), bukan total tabel (2026-12-07, tanpa migration) [target-geser-awal]
+Owner: tabel range bruto hanya berlaku untuk aduan yang acuan 25 kg-nya 122 (Pendek) / 100 (Panjang). Aduan lain (mis. 3XL Pendek 84, ada yang 110) harus bergeser dari target awalnya, bukan dipaksa ke 122.
+- `lib/mrp/rollTarget.ts`: fungsi baru `brutoTargetTotalFromAwal(lengan, bruto, totalAwal)` = 2 x round(totalAwal x tabel(bruto) / tabel(25 kg) / 2). Dipakai `estimateRollTarget`, `rollTargetInfo`, dan `loadBatchTargetSizes` (`lib/mrp/actions.ts`, server), jadi List roll, Cutting, Yield, validasi server, dan Template Sheet memakai satu aturan. Pembagian ke size tetap menurut bobot aduan (sisa terbesar).
+- Aduan standar (awal 122 / 100) hasilnya TIDAK berubah: sama persis dengan tabel range. Contoh 3XL Pendek (awal 84): bruto 25,00 dan 25,10 kg -> 84; 25,90 kg (tabel 126 vs 122) -> 86; 26,00 kg (tabel 128) -> 88.
+- Karena target dihitung langsung dari data (tidak disimpan), roll yang sudah di-resting dari MRP W46 ke atas ikut memakai aturan baru: target, yield, dan alert aduan non-standar (mis. 3XL) berubah. Aduan 122 / 100 tidak berubah. Syarat lain tetap: kategori COMBED 24S, MRP W46 ke atas, 1 roll ber-bruto.
+- Mundur: `git revert` commit [target-geser-awal].
+
 ## Template Sheet BAYU: kolom Target di tab Produksi mengikuti target cutting dari bruto (2026-12-07, tanpa migration) [sheet-target-bruto]
 Owner: Target di tab Produksi harus memakai target cutting by bruto, bukan target awal.
 - `lib/mrp/exportVendorSheetTemplate.ts`: untuk roll yang belum punya batch, target per size kini dihitung dengan `estimateRollTarget` (sama dengan layar Resting / Form Rasio): kategori COMBED 24S dan MRP minggu >= 46 -> total = 2 x round(bruto x faktor / 2) (Pendek 4,9; Panjang 4,0), dibagi ke size menurut bobot aduan; selain itu target awal (qty aduan / jumlah roll). Contoh: bruto 24,67 kg Panjang -> total 98 (bukan 100). Roll yang sudah punya batch tetap memakai `targetSizesForBatch` (sudah memakai bruto). Catatan di judul kolom Target diperbarui.

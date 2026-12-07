@@ -8,6 +8,11 @@
 //   faktor: Lengan Pendek 4,9 pcs/kg, Lengan Panjang 4,0 pcs/kg
 // Berlaku HANYA untuk kategori COMBED 24S. Kategori lain tidak diubah (tetap target awal dari PPIC/Aduan Pola).
 //
+// Penyesuaian bruto = PERGESERAN dari target awal (owner 2026-12-07): target awal tiap aduan di form rasio berasal dari acuan roll 25 kg, dan
+// acuan itu tidak selalu 122 (Pendek) / 100 (Panjang): aduan 3XL Pendek hanya 84, ada aduan lain 110, dst. Tabel range hanya berlaku untuk aduan
+// yang acuannya 122 / 100, jadi total target roll = target awal x (hasil tabel pada bruto roll / hasil tabel pada 25 kg), dibulatkan ke kelipatan 2.
+// Untuk aduan standar (awal 122 / 100) hasilnya sama persis dengan tabel; untuk aduan 84 dst. bergeser sebanding.
+//
 // "Target awal" = hitungan lama (qty aduan pola diprorata jumlah roll) dan SELALU dipertahankan sebagai acuan,
 // supaya terlihat berapa target berubah dari target awal ke target baru.
 //
@@ -47,11 +52,23 @@ export function kategoriUsesBrutoTarget(kategori: string | undefined | null): bo
   return (BRUTO_TARGET_KATEGORI as readonly string[]).includes(k);
 }
 
-/** Total target 1 roll (pcs) dari bruto. null = lengan tidak punya faktor atau bruto tidak valid. */
+/** Bruto acuan (kg) tempat target awal di form rasio ditetapkan PPIC. */
+export const BRUTO_ACUAN_KG = 25;
+
+/** Total target 1 roll (pcs) menurut TABEL RANGE (acuan aduan standar: 122 Pendek / 100 Panjang pada 25 kg). null = lengan tidak punya faktor atau bruto tidak valid. */
 export function brutoTargetTotal(lengan: string, grossKg: number): number | null {
   const factor = BRUTO_TARGET_FACTOR[lenganKey(lengan)];
   if (!factor || !Number.isFinite(grossKg) || grossKg <= 0) return null;
   return 2 * Math.round((grossKg * factor) / 2);
+}
+
+/** Total target 1 roll bila target awal aduan = `totalAwal` pada acuan 25 kg: digeser sebanding dengan tabel range. Aduan standar (122 / 100) = hasil tabel;
+ *  aduan lain (mis. 3XL Pendek 84) bergeser sebanding. null = lengan tidak punya faktor, bruto tidak valid, atau target awal kosong. */
+export function brutoTargetTotalFromAwal(lengan: string, grossKg: number, totalAwal: number): number | null {
+  const now = brutoTargetTotal(lengan, grossKg);
+  const ref = brutoTargetTotal(lengan, BRUTO_ACUAN_KG);
+  if (now === null || ref === null || ref <= 0 || !(totalAwal > 0)) return null;
+  return 2 * Math.round((totalAwal * now) / ref / 2);
 }
 
 export function brutoOutOfRange(lengan: string, grossKg: number): boolean {
@@ -148,7 +165,7 @@ export function estimateRollTarget(aduanRow: AduanPolaRow, lengan: string, gross
   const totalAwal = sumOf(awal);
   const plain: RollTargetInfo = { awal, baru: awal, totalAwal, totalBaru: totalAwal, delta: 0, grossKg, applied: false, outOfRange: false };
   if (grossKg === null || totalAwal <= 0 || !brutoTargetActiveForMrp(mrpId) || !kategoriUsesBrutoTarget(kategori)) return plain;
-  const total = brutoTargetTotal(lengan, grossKg);
+  const total = brutoTargetTotalFromAwal(lengan, grossKg, totalAwal);
   if (total === null) return plain;
   const baru = distributeByWeights(
     aduanRow.sizes.map((s) => ({ size: s.size, w: s.qty })),
@@ -173,7 +190,7 @@ export function rollTargetInfo(batch: ProductionBatch, aduanRows: AduanPolaRow[]
   if (!aduanRow || batch.qtyRoll !== 1) return info; // bruto hanya berlaku untuk 1 roll
   if (!kategoriUsesBrutoTarget(index.kategoriByGroup.get(aduanRow.lenganGroupId))) return info;
 
-  const total = brutoTargetTotal(batch.lengan, grossKg);
+  const total = brutoTargetTotalFromAwal(batch.lengan, grossKg, totalAwal);
   if (total === null) return info;
   const baru = distributeByWeights(
     aduanRow.sizes.map((s) => ({ size: s.size, w: s.qty })),
