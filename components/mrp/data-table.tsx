@@ -350,7 +350,9 @@ export function DataTable<T>({
   // useSyncExternalStore: render server memakai bawaan (null), klien membaca localStorage setelah hidrasi,
   // dan perubahan dari tab lain ikut terbaca.
   const colPrefsRaw = useSyncExternalStore(subscribeColPrefs, () => readColPrefsRaw(storageKey), () => null);
-  const colPrefs = useMemo(() => parseColPrefs(colPrefsRaw), [colPrefsRaw]);
+  // Portal vendor tidak punya penyimpanan (storageKey kosong): pilihan kolom disimpan di memori selama halaman terbuka, supaya menu Kolom tetap bekerja.
+  const [memColPrefs, setMemColPrefs] = useState<ColPrefs>(NO_COL_PREFS);
+  const colPrefs = useMemo(() => (storageKey ? parseColPrefs(colPrefsRaw) : memColPrefs), [storageKey, colPrefsRaw, memColPrefs]);
   const favsRaw = useSyncExternalStore(subscribeColPrefs, () => readColPrefsRaw(favKey), () => null);
   const favs = useMemo(() => parseFavs(favsRaw), [favsRaw]);
   function writeStore(key: string | null, value: unknown, empty: boolean) {
@@ -364,6 +366,10 @@ export function DataTable<T>({
     window.dispatchEvent(new Event(COL_PREFS_EVENT));
   }
   function saveColPrefs(next: ColPrefs) {
+    if (!storageKey) {
+      setMemColPrefs(next);
+      return;
+    }
     writeStore(storageKey, next, next.shown.length === 0 && next.hidden.length === 0 && next.order.length === 0);
   }
   function saveFavs(next: FavStore) {

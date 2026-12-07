@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## Portal vendor: menu Kolom bisa diklik lagi; "Qty vs Kapasitas" di PO Produksi Saya disembunyikan bawaan (2026-12-07, tanpa migration) [kolom-vendor]
+Owner: centang di menu Kolom portal vendor tidak bisa diklik; kolom Qty vs Kapasitas disembunyikan.
+- Penyebab: `components/mrp/data-table.tsx` hanya membaca pilihan kolom dari localStorage, dan di portal vendor kuncinya sengaja kosong (tanpa ingatan kolom), jadi klik tidak mengubah apa pun. Kini bila kuncinya kosong pilihan disimpan di memori selama halaman terbuka (tidak diingat setelah halaman ditutup, sama seperti niat semula). Berlaku untuk semua tabel di portal vendor; modul internal tidak berubah.
+- `app/vendor-maklon/po-produksi/page.tsx`: kolom Qty vs Kapasitas `default: false` (tetap ada di menu Kolom).
+- Mundur: `git revert` commit [kolom-vendor].
+
 ## Vendor Good Receive: tombol "Scan / unggah surat jalan" disembunyikan sementara (2026-12-07, tanpa migration) [sj-sembunyi]
 Owner: hilangkan dulu tombol scan / unggah surat jalan di Good Receive vendor.
 - `app/vendor-maklon/receiving/page.tsx`: konstanta `SHOW_SURAT_JALAN_SCAN = false` menyembunyikan kedua tombol (kotak kuning level invoice dan kepala daftar roll) serta kalimat yang menyebut scan / foto / unggah. Vendor tetap mengisi code roll manual. Modal, aksi server, dan unggah surat jalan Procurement tidak berubah.

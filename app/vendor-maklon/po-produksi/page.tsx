@@ -489,7 +489,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
     {
       key: "qtyVsKapasitas",
       label: "Qty vs Kapasitas",
-      default: true,
+      default: false, // disembunyikan bawaan (owner 2026-12-07); tetap bisa ditampilkan lewat menu Kolom
       align: "right",
       render: (p) => {
         if (!weeklyCapacity) return <span className="font-sans text-[11px] text-text-muted">—</span>;
