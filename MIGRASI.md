@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## PO Produksi Saya (BAYU): "Sinkron semua MRP" jadi tombol biru di samping tombol Kolom (2026-12-07, tanpa migration) [sinkron-tombol]
+Owner: sinkron semua cukup berupa tombol biru di samping tombol Kolom, bukan kartu di atas tabel.
+- `components/vendor-maklon/sheet-sync-card.tsx`: komponen baru `SheetSyncAllButton` (aksi sama: `syncVendorSheetNowAction(null)`, lalu muat ulang tautan dan data bila ada perubahan). Hasil sinkron, galat, atau jumlah MRP yang perlu diperiksa tampil sebagai teks kecil di sebelah tombol (hasil hilang sendiri setelah 10 detik). Tombol nonaktif bila belum ada MRP tersambung.
+- `app/vendor-maklon/po-produksi/page.tsx`: kartu "Sinkron Spreadsheet" (petunjuk panjang + tombol) dihapus dari halaman; tombol dipasang lewat `headerActions` tabel, hanya untuk vendor sinkron spreadsheet (BAYU). Komponen kartu lama tetap ada di file, tidak dipakai.
+- Mundur: `git revert` commit [sinkron-tombol].
+
 ## Portal vendor: menu Kolom bisa diklik lagi; "Qty vs Kapasitas" di PO Produksi Saya disembunyikan bawaan (2026-12-07, tanpa migration) [kolom-vendor]
 Owner: centang di menu Kolom portal vendor tidak bisa diklik; kolom Qty vs Kapasitas disembunyikan.
 - Penyebab: `components/mrp/data-table.tsx` hanya membaca pilihan kolom dari localStorage, dan di portal vendor kuncinya sengaja kosong (tanpa ingatan kolom), jadi klik tidak mengubah apa pun. Kini bila kuncinya kosong pilihan disimpan di memori selama halaman terbuka (tidak diingat setelah halaman ditutup, sama seperti niat semula). Berlaku untuk semua tabel di portal vendor; modul internal tidak berubah.

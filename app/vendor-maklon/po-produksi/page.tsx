@@ -7,7 +7,7 @@ import { ChevronDown, ChevronRight, Download } from "lucide-react";
 import { exportMaklonPoRasioExcel, poPartsOfVendor } from "@/lib/mrp/exportPoExcel";
 import { exportVendorSheetTemplate } from "@/lib/mrp/exportVendorSheetTemplate";
 import { isSheetSyncVendor } from "@/lib/mrp/vendorSheet";
-import { SheetLinkCell, SheetLinkDialog, SheetSyncSummaryCard, useSheetLinks } from "@/components/vendor-maklon/sheet-sync-card";
+import { SheetLinkCell, SheetLinkDialog, SheetSyncAllButton, useSheetLinks } from "@/components/vendor-maklon/sheet-sync-card";
 import { AppShell } from "@/components/shell/app-shell";
 import { StatusPill, type PillTone } from "@/components/ui/status-pill";
 import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
@@ -674,7 +674,6 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
       entityOverride="Vendor Produksi"
     >
       <div className="vp-po-page">
-      {isSheetSyncVendor(vendorId) && <SheetSyncSummaryCard links={sheetLinks.links} loaded={sheetLinks.loaded} error={sheetLinks.error} reload={sheetLinks.reload} />}
       {sheetDialogMrp && (
         <SheetLinkDialog
           mrpId={sheetDialogMrp}
@@ -685,6 +684,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
       )}
       <DataTable
         title="PO produksi saya"
+        headerActions={isSheetSyncVendor(vendorId) ? <SheetSyncAllButton links={sheetLinks.links} loaded={sheetLinks.loaded} error={sheetLinks.error} reload={sheetLinks.reload} /> : undefined}
         mobileCards
         rowClassName={() => "m-grid2 vp-card vp-pop vp-pop-tap vp-po-card"}
         columns={columns}

@@ -78,7 +78,54 @@ export function SheetLinkCell({ link, onOpen }: { link?: VendorMrpSheetLink; onO
   );
 }
 
-/** Kartu ringkasan di atas tabel PO: petunjuk singkat, jumlah MRP tersambung, dan "Sinkron semua". */
+/** Tombol biru "Sinkron semua MRP" di samping tombol Kolom tabel PO (owner 2026-12-07, menggantikan kartu di atas tabel). Hasil sinkron tampil sebagai teks kecil di sebelahnya. */
+export function SheetSyncAllButton({ links, loaded, error, reload }: { links: VendorMrpSheetLink[]; loaded: boolean; error: string; reload: () => Promise<void> }) {
+  const refresh = useMrpStore((s) => s.refresh);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const problems = links.filter((l) => l.lastStatus === "ADA_MASALAH" || l.lastStatus === "GAGAL").length;
+
+  useEffect(() => {
+    if (!message) return;
+    const t = window.setTimeout(() => setMessage(null), 10000);
+    return () => window.clearTimeout(t);
+  }, [message]);
+
+  async function syncAll() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = unwrapAction(await syncVendorSheetNowAction(null));
+      const applied = res.reduce((s, r) => s + r.summary.applied, 0);
+      await reload();
+      if (applied > 0) await refresh();
+      setMessage({ tone: "ok", text: `Selesai: ${res.length} MRP dibaca, ${applied} perubahan diterapkan.` });
+    } catch (e) {
+      setMessage({ tone: "err", text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const info = error || message?.text || (problems > 0 ? `${problems} MRP perlu diperiksa` : "");
+  const infoTone = error || message?.tone === "err" || (!message && problems > 0) ? (error || message?.tone === "err" ? "text-danger-fg" : "text-warning-fg") : "text-success-fg";
+  return (
+    <>
+      {info && <span className={"max-w-[320px] font-sans text-[11px] font-medium " + infoTone}>{info}</span>}
+      <button
+        onClick={() => void syncAll()}
+        disabled={busy || links.length === 0}
+        title={!loaded ? "Memuat tautan spreadsheet…" : links.length === 0 ? "Belum ada MRP yang tersambung ke spreadsheet" : `Baca ulang spreadsheet ${links.length} MRP yang tersambung`}
+        className="inline-flex items-center gap-1.5 rounded-md bg-action-primary px-2.5 py-[6px] font-sans text-[11.5px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+      >
+        <RefreshCw size={12} className={busy ? "animate-spin" : ""} />
+        {busy ? "Menyinkron…" : "Sinkron semua MRP"}
+      </button>
+    </>
+  );
+}
+
+/** Kartu ringkasan di atas tabel PO: petunjuk singkat, jumlah MRP tersambung, dan "Sinkron semua". (Tidak dipakai lagi di PO Produksi Saya sejak 2026-12-07.) */
 export function SheetSyncSummaryCard({ links, loaded, error, reload }: { links: VendorMrpSheetLink[]; loaded: boolean; error: string; reload: () => Promise<void> }) {
   const refresh = useMrpStore((s) => s.refresh);
   const [busy, setBusy] = useState(false);
