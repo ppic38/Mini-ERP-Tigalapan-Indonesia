@@ -1,5 +1,13 @@
 # Migrasi Project — Status & Riwayat
 
+## Template Sheet BAYU: Resting/Produksi terisi otomatis dari Penerimaan, contoh dan petunjuk format di tiap tab (2026-12-07, tanpa migration) [sheet-otomatis]
+Owner: sematkan preview nilai di tab Resting sampai Rework supaya vendor tahu format isian, dan Code Roll yang sudah diterima di Penerimaan otomatis pindah ke tab lain.
+- `lib/mrp/exportVendorSheetTemplate.ts` (hanya file Template Sheet baru yang diunduh; sheet yang sudah dipublikasikan tidak berubah): Resting dan Produksi kini punya SATU BARIS PER ROLL (bukan hanya roll yang sudah berkode), sejajar dengan baris Penerimaan. Kolom Code Roll, No MRP, Warna, Lengan (Resting juga Berat Kotor; Produksi juga Size dan Target) memakai RUMUS yang mengacu ke Penerimaan: baru terisi setelah roll itu punya Code Roll DAN Tgl Terima (syarat yang sama dengan pembacaan Penerimaan di ERP); sebelum itu baris kosong dan kolom isian berlatar abu-abu. Roll yang sudah punya batch di ERP tetap ditulis sebagai nilai tetap. Tab Reject kini memuat semua warna·lengan roll MRP itu.
+- Petunjuk format: catatan (note) di judul kolom isian, kolom 'CONTOH PENGISIAN' di kanan baris 1 (kolom tak dikenal dan baris 1 diabaikan pembacaan, jadi tidak jadi data), validasi bergaya peringatan (angka, bilangan bulat, daftar Pendek/Panjang dan Kids/Dewasa, format code roll). Judul kolom dan nama tab TIDAK berubah. Tab Petunjuk diperbarui.
+- Pembaca (`lib/mrp/vendorSheet.ts`, `actions.ts`) tidak diubah: sel rumus dibaca lewat hasilnya, baris yang seluruh selnya kosong dilewati.
+- Syarat: jangan sort/sisipkan/hapus baris di Penerimaan, Resting, Produksi (barisnya terhubung lewat rumus). Rumus dihitung Google Sheets; hasil akhirnya yang dibaca ERP lewat Publish to web.
+- Mundur: `git revert` commit [sheet-otomatis].
+
 ## PO Produksi Saya (BAYU): "Sinkron semua MRP" jadi tombol biru di samping tombol Kolom (2026-12-07, tanpa migration) [sinkron-tombol]
 Owner: sinkron semua cukup berupa tombol biru di samping tombol Kolom, bukan kartu di atas tabel.
 - `components/vendor-maklon/sheet-sync-card.tsx`: komponen baru `SheetSyncAllButton` (aksi sama: `syncVendorSheetNowAction(null)`, lalu muat ulang tautan dan data bila ada perubahan). Hasil sinkron, galat, atau jumlah MRP yang perlu diperiksa tampil sebagai teks kecil di sebelah tombol (hasil hilang sendiri setelah 10 detik). Tombol nonaktif bila belum ada MRP tersambung.
