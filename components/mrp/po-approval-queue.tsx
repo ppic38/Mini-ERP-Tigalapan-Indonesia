@@ -712,13 +712,27 @@ export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
   const angka = (teks: string, kelas = "font-mono") => (tidy ? teks : <span className={kelas}>{teks}</span>);
   const total = (n: number, format: (n: number) => string) => (tidy ? format(n) : <span className="font-semibold">{format(n)}</span>);
   // Isi Status di baris kelompok: posisi semua PO di kelompok itu, satu posisi satu baris (jumlah ditulis kalau lebih dari satu posisi).
+  // PO yang sedang di langkah penyetuju lain ditulis dengan NAMA penyetuju yang ditunggu (owner 2026-12-07), mis. "Menunggu FAT Manager", bukan "Di langkah lain".
+  const approverName = (r: string, step: number | null): string =>
+    r === "finance" ? "FAT Manager" : r === "scm" ? (step === 2 ? "Asisten Manager SCM" : "SCM Manager") : r === "gm" ? "General Manager" : "Procurement";
+  const labelOf = (i: Item): string => {
+    const p = positionOf(i);
+    if (p !== POS_OTHER) return p;
+    const who = i.state.pendingRoles.map((r) => approverName(r, i.state.currentStep)).join(" + ");
+    return who ? `Menunggu ${who}` : p;
+  };
   const positionTally = (rows: Item[]) => {
-    const tone: Record<string, "warning" | "danger" | "neutral" | "success"> = { [POS_MINE]: "warning", [POS_REJECTED]: "danger", [POS_OTHER]: "neutral", [POS_DONE]: "success" };
-    const entries = [POS_MINE, POS_REJECTED, POS_OTHER, POS_DONE].map((p) => [p, rows.filter((r) => positionOf(r) === p).length] as const).filter(([, n]) => n > 0);
+    const toneOf = (label: string): "warning" | "danger" | "neutral" | "success" =>
+      label === POS_MINE ? "warning" : label === POS_REJECTED ? "danger" : label === POS_DONE ? "success" : "neutral";
+    // Urutan: Menunggu Anda, Ditolak, lalu tiap penyetuju yang ditunggu (urutan kemunculan), terakhir Selesai.
+    const counts = new Map<string, number>();
+    for (const r of rows) counts.set(labelOf(r), (counts.get(labelOf(r)) ?? 0) + 1);
+    const rank = (l: string) => (l === POS_MINE ? 0 : l === POS_REJECTED ? 1 : l === POS_DONE ? 3 : 2);
+    const entries = Array.from(counts.entries()).sort((a, b) => rank(a[0]) - rank(b[0]));
     return (
       <span className="inline-flex flex-col items-center gap-1 align-middle">
         {entries.map(([label, n]) => (
-          <StatusPill key={label} tone={tone[label]} className="w-[128px] justify-center whitespace-nowrap border border-current/40">
+          <StatusPill key={label} tone={toneOf(label)} className="min-w-[128px] justify-center whitespace-nowrap border border-current/40">
             {entries.length > 1 ? `${n} ${label}` : label}
           </StatusPill>
         ))}

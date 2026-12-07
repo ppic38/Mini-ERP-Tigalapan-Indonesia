@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## Status Approval baris MRP: tulis penyetuju yang ditunggu, bukan "Di langkah lain" (2026-12-07, tanpa migration) [status-penyetuju]
+Owner: status di baris kelompok MRP (Purchase Order Procurement) jangan "Di langkah lain", tulis siapa yang belum menyetujui.
+- `components/mrp/po-approval-queue.tsx`: `positionTally` (isi Status di baris kelompok) kini menulis PO yang berada di langkah penyetuju lain sebagai "Menunggu <penyetuju>" dari `state.pendingRoles` (FAT Manager, SCM Manager, Asisten Manager SCM, General Manager, Procurement). PO dengan penyetuju berbeda dipisah per baris dengan jumlahnya. Menunggu Anda / Ditolak / Selesai tidak berubah.
+- Yang TIDAK diubah: kartu ringkasan "Di langkah lain", filter Posisi, dan logika posisi (`positionOf`), jadi pengelompokan dan filter tetap sama; hanya teks pil di baris kelompok. Rantai penyetuju per PO (kolom Status Approval di baris PO) sudah menunjukkan langkah dan tidak diubah.
+- Mundur: `git revert` commit [status-penyetuju].
+
 ## Target bruto = pergeseran dari target awal aduan (acuan 25 kg), bukan total tabel (2026-12-07, tanpa migration) [target-geser-awal]
 Owner: tabel range bruto hanya berlaku untuk aduan yang acuan 25 kg-nya 122 (Pendek) / 100 (Panjang). Aduan lain (mis. 3XL Pendek 84, ada yang 110) harus bergeser dari target awalnya, bukan dipaksa ke 122.
 - `lib/mrp/rollTarget.ts`: fungsi baru `brutoTargetTotalFromAwal(lengan, bruto, totalAwal)` = 2 x round(totalAwal x tabel(bruto) / tabel(25 kg) / 2). Dipakai `estimateRollTarget`, `rollTargetInfo`, dan `loadBatchTargetSizes` (`lib/mrp/actions.ts`, server), jadi List roll, Cutting, Yield, validasi server, dan Template Sheet memakai satu aturan. Pembagian ke size tetap menurut bobot aduan (sisa terbesar).
