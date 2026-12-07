@@ -13,6 +13,7 @@ import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { fgConfirmCorrections, rollReopenCorrections } from "@/components/sysadmin/vendor-corrections";
 import { useSysadminMode } from "@/lib/shell/use-sysadmin-mode";
 import { useMrpStore } from "@/lib/mrp/store";
+import { compareSize, sortSizes } from "@/lib/mrp/sizeOrder";
 import { useVendorProduction } from "@/lib/mrp/useVendorProduction";
 import { usePendingActions } from "@/lib/mrp/usePendingActions";
 import {
@@ -688,7 +689,7 @@ export function ProductionResultPanel({ vendorId, kind, title, canRework = false
                 // Target reject = sisa dari target finish good (target cutting dikurangi FG yang sudah diinput).
                 const totalTarget = kind === "REJECT" ? Math.max(0, totalCuttingTarget - totalFgRecorded) : totalCuttingTarget;
                 const grossReject = kind === "REJECT" ? Object.values(rejectGrossForGroup(groupKey, productionResults)).reduce((a, b) => a + b, 0) : 0;
-                const sizes = Array.from(new Set([...Object.keys(target), ...Object.keys(recorded)]));
+                const sizes = sortSizes(new Set([...Object.keys(target), ...Object.keys(recorded)]));
                 const expanded = expandedGroupKey === groupKey;
                 const meta = productionGroupMetaFor(groupKey, productionGroupMeta);
                 // isFgConfirmed = TAHAP 1 (tab ini) sudah diklik -- reject sudah dihitung, input FG
@@ -976,6 +977,7 @@ export function ProductionResultPanel({ vendorId, kind, title, canRework = false
                           </div>
                           {Object.entries(recorded)
                             .filter(([, q]) => q > 0)
+                            .sort(([a], [b]) => compareSize(a, b))
                             .map(([size, q]) => (
                               <div key={size} className="grid grid-cols-2 items-center gap-x-2 border-t border-[#F1F4F7] px-4 py-1.5 font-sans text-xs text-[#31414F]">
                                 <span className="font-mono font-medium">{size}</span>
@@ -1078,7 +1080,7 @@ export function ProductionResultPanel({ vendorId, kind, title, canRework = false
                           // biasa. Roll tetap sumber kebenaran untuk HPP -- cuma sudah tidak ada
                           // lagi UI editnya di sini, murni dipetakan otomatis dari input by size.
                           const openBatches = groupBatches.filter((b) => !b.closedAt);
-                          const sizesOpen = Array.from(new Set(openBatches.flatMap((b) => Object.keys(b.sizeQty ?? {}))));
+                          const sizesOpen = sortSizes(new Set(openBatches.flatMap((b) => Object.keys(b.sizeQty ?? {}))));
                           const quickSaveKey = groupKey + "-quicksave";
                           // Kapasitas SISA (target dikurangi progres yang SUDAH tersimpan) per
                           // roll TERBUKA -- ini batas maksimal yang BISA diisi sekarang. Target

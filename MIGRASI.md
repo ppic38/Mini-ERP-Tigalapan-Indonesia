@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Vendor > Produksi > Finish Good: size diurutkan kecil ke besar (2026-12-07, tanpa migration) [size-urut]
+Owner (gambar tabel "Finish Good per size" BEIGE 24S KID Pendek, urutan M, L, XL, XS, S, 2XL): size harus XS, S, M, L, XL, 2XL. Penyebabnya urutan baris mengikuti urutan roll (roll M-L-XL lebih dulu dari roll XS-S-2XL). `components/mrp/production-result-panel.tsx`: daftar size tabel Finish Good per size (juga tombol Cek Koli, rekap rework) dan kartu "Input qty per size" kini diurutkan lewat `lib/mrp/sizeOrder.ts` (`sortSizes`, `compareSize`: XXS, XS, S, M, L, XL, 2XL, 3XL, ...; size tak dikenal paling akhir). Hanya urutan tampilan; angka dan data tidak berubah. tsc bersih; BELUM dilihat di layar.
+
 ## Status Approval baris MRP: tulis penyetuju yang ditunggu, bukan "Di langkah lain" (2026-12-07, tanpa migration) [status-penyetuju]
 Owner: status di baris kelompok MRP (Purchase Order Procurement) jangan "Di langkah lain", tulis siapa yang belum menyetujui.
 - `components/mrp/po-approval-queue.tsx`: `positionTally` (isi Status di baris kelompok) kini menulis PO yang berada di langkah penyetuju lain sebagai "Menunggu <penyetuju>" dari `state.pendingRoles` (FAT Manager, SCM Manager, Asisten Manager SCM, General Manager, Procurement). PO dengan penyetuju berbeda dipisah per baris dengan jumlahnya. Menunggu Anda / Ditolak / Selesai tidak berubah.
