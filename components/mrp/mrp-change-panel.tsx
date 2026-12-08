@@ -532,6 +532,9 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
   const kerahMansetSettings = useMrpStore((s) => s.kerahMansetSettings);
   const inputRef = useRef<HTMLInputElement>(null);
   const [vendorCode, setVendorCode] = useState("");
+  // Saringan tampilan tabel (tidak mengubah isian yang sudah dipilih).
+  const [filterWarna, setFilterWarna] = useState("");
+  const [filterAduan, setFilterAduan] = useState("");
   const [picks, setPicks] = useState<Record<string, RasioPick>>({});
   const [parsed, setParsed] = useState<ParsedMrpImport | null>(null);
   const [fileName, setFileName] = useState("");
@@ -560,6 +563,9 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
     [states, vendorCode]
   );
   const vendorName = VENDOR_PRODUKSI[vendorCode]?.name ?? vendorCode;
+  const warnaOptions = Array.from(new Set(vendorRows.map((s) => s.warna)));
+  const aduanOptions = Array.from(new Set(vendorRows.filter((s) => !filterWarna || s.warna === filterWarna).map((s) => s.kode))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true }));
+  const shownRows = vendorRows.filter((s) => (!filterWarna || s.warna === filterWarna) && (!filterAduan || s.kode === filterAduan));
   const num = (v: string | undefined) => Number((v ?? "").replace(",", ".")) || 0;
   const pickOf = (id: string): RasioPick => picks[id] ?? { rolls: "", lapangan: "0" };
   const setPick = (id: string, p: Partial<RasioPick>) => setPicks((cur) => ({ ...cur, [id]: { ...pickOf(id), ...p } }));
@@ -680,6 +686,8 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
           disabled={blocked}
           onChange={(e) => {
             setVendorCode(e.target.value);
+            setFilterWarna("");
+            setFilterAduan("");
             setPicks({});
             setParsed(null);
             setFileName("");
@@ -698,6 +706,47 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
       {vendorCode && (
         <>
           <div className="font-semibold text-text-primary">2. Roll yang diubah — {vendorName}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={filterWarna}
+              onChange={(e) => {
+                setFilterWarna(e.target.value);
+                setFilterAduan("");
+              }}
+              className="rounded-md border border-[#DDE4EB] px-2.5 py-1.5"
+            >
+              <option value="">Semua warna</option>
+              {warnaOptions.map((w) => (
+                <option key={w} value={w}>
+                  {w}
+                </option>
+              ))}
+            </select>
+            <select value={filterAduan} onChange={(e) => setFilterAduan(e.target.value)} className="rounded-md border border-[#DDE4EB] px-2.5 py-1.5">
+              <option value="">Semua aduan</option>
+              {aduanOptions.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+            {(filterWarna || filterAduan) && (
+              <Button
+                size="sm"
+                variant="muted"
+                onClick={() => {
+                  setFilterWarna("");
+                  setFilterAduan("");
+                }}
+              >
+                Hapus saringan
+              </Button>
+            )}
+            <span className="text-text-muted">
+              {shownRows.length} dari {vendorRows.length} baris
+              {selected.length > 0 && ` · ${selected.length} baris dipilih (${selected.filter((x) => !shownRows.includes(x)).length} tersembunyi oleh saringan)`}
+            </span>
+          </div>
           <div className="overflow-x-auto rounded-md border border-border-subtle">
             <table className="w-full min-w-[860px] border-collapse">
               <thead>
@@ -708,13 +757,13 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
                   <th className="px-3 py-2">Rasio sekarang (per roll)</th>
                   <th className="px-3 py-2 text-right">Total roll</th>
                   <th className="px-3 py-2 text-right">Sudah resting</th>
-                  <th className="px-3 py-2 text-right">Sudah di lapangan</th>
                   <th className="px-3 py-2 text-right">Belum resting</th>
                   <th className="px-3 py-2 text-right">Roll diubah</th>
+                  <th className="px-3 py-2 text-right">Sudah di lapangan</th>
                 </tr>
               </thead>
               <tbody>
-                {vendorRows.map((s) => {
+                {shownRows.map((s) => {
                   const p = pickOf(s.id);
                   const avail = rollsAvailableForRasio(s, num(p.lapangan));
                   const over = num(p.rolls) > avail + EPS_ROLL;
@@ -726,9 +775,6 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
                       <td className="px-3 py-2 font-mono text-[11px]">{perRollText(s)}</td>
                       <td className="px-3 py-2 text-right font-mono">{fmt(s.qtyRoll)}</td>
                       <td className="px-3 py-2 text-right font-mono">{fmt(s.rested)}</td>
-                      <td className="px-3 py-2 text-right">
-                        <input value={p.lapangan} onChange={(e) => setPick(s.id, { lapangan: e.target.value })} inputMode="decimal" disabled={blocked} className="input w-[64px] text-right text-[11.5px]" />
-                      </td>
                       <td className="px-3 py-2 text-right font-mono font-semibold">{fmt(avail)}</td>
                       <td className="px-3 py-2 text-right">
                         <input
@@ -739,6 +785,9 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
                           placeholder="0"
                           className={"input w-[64px] text-right text-[11.5px] " + (over ? "border-danger text-danger-fg" : "")}
                         />
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <input value={p.lapangan} onChange={(e) => setPick(s.id, { lapangan: e.target.value })} inputMode="decimal" disabled={blocked} className="input w-[64px] text-right text-[11.5px]" />
                       </td>
                     </tr>
                   );

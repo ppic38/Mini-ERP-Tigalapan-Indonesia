@@ -1,5 +1,10 @@
 # Migrasi Project — Status & Riwayat
 
+## Ubah rasio MRP berjalan: saringan warna dan aduan di tabel roll (2026-12-08, tanpa migration) [rasio-filter]
+Owner: tabel roll per aduan panjang, perlu bisa disaring dulu per warna dan per aduan.
+- `components/mrp/mrp-change-panel.tsx`: dua pilihan "Semua warna" dan "Semua aduan" (pilihan aduan mengikuti warna) di atas tabel, tombol Hapus saringan, dan penanda berapa baris terpilih yang tersembunyi. Saringan hanya mengubah tampilan: isian roll yang sudah diisi tetap ikut diajukan. Kolom "Roll diubah" dipindah sebelum "Sudah di lapangan" supaya selalu terlihat tanpa menggeser tabel.
+- Mundur: `git revert` commit [rasio-filter].
+
 ## Ubah rasio MRP berjalan: pilih vendor dulu, tabel roll, lalu unggah file hasil perubahan (2026-12-08, tanpa migration) [rasio-vendor]
 Owner: PPIC sudah tahu vendor, warna, dan roll yang mau diubah; tampilkan tabel roll sudah/belum resting, pilih jumlah roll, baru unggah file template MRP yang berisi hasil perubahan, jumlah roll file harus sama dengan yang dipilih.
 - `components/mrp/mrp-change-panel.tsx` (RasioForm ditulis ulang): 1) pilih vendor; 2) tabel per aduan (warna, lengan, aduan, rasio sekarang per roll, total roll, sudah resting ERP, sudah di lapangan, belum resting) dengan isian roll diubah; 3) unggah .xlsx template Import MRP. Rasio baru dibaca dari file (qty per size dibagi roll file, per kunci warna+lengan+aduan). Pemeriksaan: tiap aduan dipilih harus ada di file dengan jumlah roll sama, file tidak boleh berisi aduan yang tidak dipilih, vendor di file harus sama; tabel pencocokan roll dipilih vs roll file. Lalu ringkasan dari-apa-ke-apa, konfirmasi vendor, alasan, ajukan.
