@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## Riwayat Paying Voucher (Procurement): tombol Download Excel untuk memantau PV sudah dibayar / belum (2026-12-08, tanpa migration) [pv-excel]
+Owner: tambahkan download Excel di Riwayat PV supaya bisa memantau mana yang sudah paid dan mana yang belum.
+- `lib/mrp/exportPvRiwayatExcel.ts` (baru): sheet "Riwayat PV" (satu baris per PV: No. MRP, supplier, vendor tujuan, no. invoice, no. PO, entitas, kode transaksi, nilai, DP, sisa belum dibayar, status PV, **Pembayaran** Sudah dibayar / Belum dibayar [sel hijau / merah], diantar sebelum lunas, tgl PV, tgl bayar, dibayar oleh, umur belum dibayar dalam hari, bukti bayar, tgl upload bukti, lampiran PV, tgl delivery, ID internal; baris TOTAL, filter, kolom kiri dibekukan) dan sheet "Ringkasan" per No. MRP + Supplier (jumlah PV, PV belum dibayar, nilai, sudah dibayar, sisa, % terbayar).
+- `components/procurement/paying-voucher-material-panel.tsx`: tombol "Download Excel" di kepala tabel Riwayat Paying Voucher. Isi = baris yang sedang tampil (mengikuti filter dan pencarian tabel; tanpa filter = semua PV). Definisi sudah dibayar sama dengan layar: bukan menunggu pembayaran (`invoiceAwaitingPayment`); sisa belum dibayar = nilai PV dikurangi DP/deposit yang terpakai (`outstandingAmountForInvoice`), 0 untuk PV yang sudah dibayar.
+- Hanya membaca data yang sudah ada di layar; tidak ada perubahan data. Mundur: `git revert` commit [pv-excel].
+
 ## Vendor > Produksi > Finish Good: size diurutkan kecil ke besar (2026-12-07, tanpa migration) [size-urut]
 Owner (gambar tabel "Finish Good per size" BEIGE 24S KID Pendek, urutan M, L, XL, XS, S, 2XL): size harus XS, S, M, L, XL, 2XL. Penyebabnya urutan baris mengikuti urutan roll (roll M-L-XL lebih dulu dari roll XS-S-2XL). `components/mrp/production-result-panel.tsx`: daftar size tabel Finish Good per size (juga tombol Cek Koli, rekap rework) dan kartu "Input qty per size" kini diurutkan lewat `lib/mrp/sizeOrder.ts` (`sortSizes`, `compareSize`: XXS, XS, S, M, L, XL, 2XL, 3XL, ...; size tak dikenal paling akhir). Hanya urutan tampilan; angka dan data tidak berubah. tsc bersih; BELUM dilihat di layar.
 

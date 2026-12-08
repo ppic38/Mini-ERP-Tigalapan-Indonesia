@@ -23,6 +23,7 @@ import { viewAttachments } from "@/lib/mrp/attachments";
 // catatan panjang di lib/mrp/clientFiles.ts.
 import { viewInvoiceBuktiPv } from "@/lib/mrp/viewInvoicePv";
 import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
+import { exportPvRiwayatExcel, type PvRiwayatExportRow } from "@/lib/mrp/exportPvRiwayatExcel";
 import { materialInvoiceVoidCorrections } from "@/components/sysadmin/procurement-corrections";
 
 // Owner 2026-12-01: di panel ini "Receiving Material" ditampilkan sebagai "Good Receipt" dan tiap status punya warna sendiri
@@ -324,6 +325,44 @@ export function PayingVoucherMaterialPanel() {
     { key: "tglBukti", label: "Tgl Upload Bukti", default: true, render: (inv) => <span className="font-sans text-[11px]">{inv.buktiBayarAt ? formatDateTime(inv.buktiBayarAt) : "—"}</span> },
   ];
 
+  // Download Excel Riwayat PV (owner 2026-12-08): memantau PV yang sudah dibayar dan yang belum. Isinya baris yang sedang tampil (mengikuti filter dan pencarian tabel).
+  const [downloading, setDownloading] = useState(false);
+  const pvExportRow = (i: RawMaterialInvoice): PvRiwayatExportRow => {
+    const sudahDibayar = !invoiceAwaitingPayment(i);
+    return {
+      mrpId: i.mrpId,
+      supplier: supplierOf(i.supplier),
+      vendorTujuan: vendorName(i.destinationVendor),
+      noInvoice: i.noInvoiceVendor || i.id,
+      noPo: poDisplayNo(i.poId, i.entity),
+      entitas: i.entity,
+      kodeTransaksi: i.kodeTransaksi,
+      nilai: i.totalBiaya,
+      dp: downpaymentForInvoice(i.id, vendorDeposits),
+      sisa: sudahDibayar ? 0 : outstandingAmountForInvoice(i, vendorDeposits),
+      statusPv: invStatus(i).label,
+      sudahDibayar,
+      diantarSebelumLunas: deliveredUnpaid(i),
+      tglPv: i.bookedAt,
+      tglBayar: i.paidAt,
+      dibayarOleh: i.paidBy,
+      buktiBayar: !!i.buktiBayarAt,
+      tglBukti: i.buktiBayarAt,
+      lampiranPv: !!i.buktiPvAvailable,
+      tglDelivery: i.deliveredAt,
+      invoiceId: i.id,
+    };
+  };
+  async function downloadPvExcel() {
+    setDownloading(true);
+    try {
+      const all = shownInv.length === sortedInvoices.length;
+      await exportPvRiwayatExcel(shownInv.map(pvExportRow), all ? "semua PV" : "sesuai filter dan pencarian tabel");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <>
       <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
@@ -373,6 +412,11 @@ export function PayingVoucherMaterialPanel() {
 
       <DataTable<RawMaterialInvoice>
         title="Riwayat Paying Voucher"
+        headerActions={
+          <Button onClick={() => void downloadPvExcel()} disabled={downloading || shownInv.length === 0} variant="muted" size="xs" title="Download Riwayat PV ke Excel (baris yang sedang tampil): status sudah dibayar atau belum, sisa tagihan, tanggal bayar, dan ringkasan per MRP dan supplier">
+            {downloading ? "Menyiapkan…" : "Download Excel"}
+          </Button>
+        }
         columns={invColumns}
         rows={sortedInvoices}
         keyOf={(i) => i.id}
