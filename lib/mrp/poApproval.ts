@@ -366,3 +366,99 @@ export function poApprovalPrintInfo(po: PoApprovalSubject): PoApprovalPrintInfo 
   }
   return { role: `Level ${state.level}`, name: row.approver, pendingText: poApprovalSummary(state), submitter, approverNames: names.length > 0 ? names.join(" + ") : undefined };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PO Produksi mengikuti PO Material (owner 2026-11-08; penyusulan 2026-12-08, owner: "PO Produksi belum ikut padahal PO Material sudah approve")
+// ---------------------------------------------------------------------------------------------------------------------
+// Aturan: kalau SEMUA PO Material (belum dibatalkan) satu vendor produksi di satu MRP sudah melewati langkah yang sedang ditunggu PO Produksi vendor itu
+// (peran dan langkah yang sama), PO Produksi ikut disetujui di langkah itu. Level PO Produksi sendiri tetap dihormati. Dulu hanya dicoba SEKALI, tepat saat
+// PO Material disetujui; kalau saat itu ada syarat yang belum terpenuhi, PO Produksi tertahan sampai disetujui manual. Fungsi murni ini dipakai server (saat
+// approval dan penyusulan) dan layar (mendeteksi PO Produksi yang perlu disusulkan).
+
+export type MaklonFollowDecision = { follow: boolean; actorName?: string };
+
+/** Apakah PO Produksi yang menunggu `role` di langkah `step` boleh ikut persetujuan PO Material vendor itu.
+ *  `materials` = semua PO Material vendor itu di MRP yang sama, TANPA yang dibatalkan. `notBefore` = awal siklus approval PO Produksi (pengajuan terakhir):
+ *  persetujuan PO Material yang menyelesaikan langkah itu harus terjadi SETELAH itu, supaya PO Produksi yang diajukan ulang sesudah ditolak (mis. karena
+ *  harga) tidak lolos otomatis hanya karena PO Material-nya sudah lama disetujui.
+ *  - PO Material ditolak atau PO lama tanpa level yang belum disetujui: tidak ikut.
+ *  - PO Material yang sudah disetujui penuh dengan level di bawah `step` tidak pernah butuh langkah itu: dilewati (tidak menahan, tidak jadi bukti).
+ *  - Selain itu PO Material harus sudah menyetujui langkah itu (peran yang sama, atau peran lama yang sah di langkah itu), atau sudah melewatinya.
+ *  - Minimal satu PO Material harus punya bukti persetujuan di langkah itu (PO Produksi tidak pernah ikut tanpa persetujuan nyata). */
+export function maklonMayFollowMaterial(materials: PoApprovalSubject[], step: number, role: ApprovalRole, notBefore?: string): MaklonFollowDecision {
+  if (materials.length === 0) return { follow: false };
+  const accepted: ApprovalRole[] = [role, ...(APPROVAL_STEP_LEGACY_ROLES[step] ?? [])];
+  let evidence = false;
+  let actorName: string | undefined;
+  let latest = "";
+  for (const m of materials) {
+    const st = poApprovalState(m);
+    if (st.rejected) return { follow: false };
+    if (st.legacy) {
+      if (m.approved) continue;
+      return { follow: false };
+    }
+    if (st.approved && (st.level ?? 0) < step) continue;
+    let hit = [...st.cycle].reverse().find((e) => e.step === step && e.action === "APPROVED" && accepted.includes(e.role));
+    // Langkah yang memang dilewati level PO Material itu (Level 3 dan 4 tidak lewat Asisten Manager SCM di langkah 2, revisi 2026-12-05): persetujuan peran yang
+    // sama di langkah yang LEBIH TINGGI (SCM Manager di langkah 3) mencakup langkah itu. Tanpa ini PO Produksi Level 2 tidak pernah punya persetujuan langkah 2 untuk
+    // diikuti dan tertahan di Asisten Manager padahal PO Material-nya sudah disetujui SCM Manager.
+    const skipped = !approvalStepsFor(st.level ?? 0).includes(step);
+    if (!hit && skipped) hit = [...st.cycle].reverse().find((e) => e.step > step && e.action === "APPROVED" && e.role === role);
+    if (hit) {
+      evidence = true;
+      if (hit.at > latest) latest = hit.at;
+      actorName ??= hit.actorName;
+      continue;
+    }
+    // Sudah disetujui penuh (level di atas langkah ini) atau sudah di langkah berikutnya lewat jalur lain. Langkah yang dilewati level itu tidak dihitung "sudah lewat".
+    if (!skipped && (st.approved || (st.currentStep != null && st.currentStep > step))) {
+      evidence = true;
+      const last = st.cycle[st.cycle.length - 1]?.at ?? "";
+      if (last > latest) latest = last;
+      continue;
+    }
+    return { follow: false };
+  }
+  if (!evidence) return { follow: false };
+  if (notBefore && latest && latest < notBefore) return { follow: false };
+  return { follow: true, actorName };
+}
+
+type FollowMaterial = PoApprovalSubject & { mrpId: string; vendorProduksi: string; status?: string };
+type FollowMaklon = PoApprovalSubject & { id: string; mrpId: string; vendorProduksi: string; status?: string; isFob?: boolean };
+
+/** Langkah berikutnya yang boleh diikuti sebuah PO Produksi, atau null. */
+export function maklonFollowStep(maklon: FollowMaklon, materialsOfVendor: FollowMaterial[]): { step: number; role: ApprovalRole; actorName?: string } | null {
+  if (maklon.approved || maklon.isFob || maklon.status === "CANCELLED") return null;
+  const st = poApprovalState(maklon);
+  if (st.legacy || st.rejected || st.currentStep == null) return null;
+  const active = materialsOfVendor.filter((p) => p.status !== "CANCELLED");
+  const notBefore = st.cycle[0]?.at;
+  for (const role of st.pendingRoles) {
+    const d = maklonMayFollowMaterial(active, st.currentStep, role, notBefore);
+    if (d.follow) return { step: st.currentStep, role, actorName: d.actorName };
+  }
+  return null;
+}
+
+/** Id MRP yang punya PO Produksi yang bisa disusulkan sekarang (dipakai layar untuk memutuskan perlu memanggil server atau tidak). Murah: satu putaran. */
+export function maklonFollowCandidates(materialPOs: FollowMaterial[], maklonPOs: FollowMaklon[]): { mrpIds: string[]; keys: string[] } {
+  const byVendor = new Map<string, FollowMaterial[]>();
+  for (const p of materialPOs) {
+    const k = `${p.mrpId}|${p.vendorProduksi}`;
+    const arr = byVendor.get(k);
+    if (arr) arr.push(p);
+    else byVendor.set(k, [p]);
+  }
+  const mrpIds = new Set<string>();
+  const keys: string[] = [];
+  for (const m of maklonPOs) {
+    if (m.approved) continue;
+    const next = maklonFollowStep(m, byVendor.get(`${m.mrpId}|${m.vendorProduksi}`) ?? []);
+    if (!next) continue;
+    mrpIds.add(m.mrpId);
+    keys.push(`${m.id}|${next.step}|${next.role}`);
+  }
+  return { mrpIds: Array.from(mrpIds), keys };
+}

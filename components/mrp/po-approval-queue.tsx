@@ -30,6 +30,7 @@ import {
   type PoApprovalState,
 } from "@/lib/mrp/poApproval";
 import type { MaklonPO, MaterialPO } from "@/lib/mrp/types";
+import { useMaklonFollowSync } from "@/components/mrp/use-maklon-follow-sync";
 
 /** `members`: PO Material satu supplier dalam satu MRP digabung jadi SATU baris (approval PO Material berlaku per supplier,
  *  levelnya dari total supplier); `id` = PO pertama (target aksi -- server menerapkannya ke semua PO satu supplier). */
@@ -557,6 +558,7 @@ function DetailModal({ item, onClose, luas, saudara, onPilih }: { item: Item; on
  *  PO ditolak yang perlu diajukan ulang, (3) sedang berjalan di langkah lain (info), (4) sudah selesai. Aksi lewat
  *  approvePoStep / rejectPoStep / resubmitPo (Matriks Approval PO, migration 0055). */
 export function PoApprovalQueue({ role }: { role: ApprovalRole }) {
+  useMaklonFollowSync();
   const materialPOs = useMrpStore((s) => s.materialPOs);
   const maklonPOs = useMrpStore((s) => s.maklonPOs);
   const mrpDetails = useMrpStore((s) => s.mrpDetails);

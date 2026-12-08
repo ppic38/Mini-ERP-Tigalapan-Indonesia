@@ -9,8 +9,10 @@ import { PoMaklonPanel } from "@/components/finance/po-maklon-panel";
 import { useMrpStore } from "@/lib/mrp/store";
 import { countPendingMaklonPO, countPendingMaterialPO, countPoInProgress } from "@/lib/shell/badges";
 import { poApprovalState } from "@/lib/mrp/poApproval";
+import { useMaklonFollowSync } from "@/components/mrp/use-maklon-follow-sync";
 
 export default function FinancePoApprovalPage() {
+  useMaklonFollowSync();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 

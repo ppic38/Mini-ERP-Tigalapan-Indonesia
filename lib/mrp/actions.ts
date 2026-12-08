@@ -125,6 +125,7 @@ import {
   APPROVAL_STEP_LABEL,
   APPROVAL_STEP_SLA_DAYS,
   approvalLevelForAmount,
+  maklonFollowStep,
   poApprovalState,
   SCM_POSITION_FOR_STEP,
   SCM_POSITION_LABEL,
@@ -9053,49 +9054,76 @@ async function finalizeMaterialPo(db: SupabaseClient, id: string): Promise<void>
   await checkPoApproved(po.mrpId);
 }
 
-/** PO Produksi mengikuti PO Material TIAP TAHAP approval (owner 2026-11-08, revisi dari versi "hanya persetujuan akhir"): kalau SEMUA PO Material (semua supplier,
- *  tanpa yang CANCELLED) satu vendor produksi di satu MRP sudah melewati tahap yang sama (peran `role` di langkah `step`, atau sudah disetujui penuh), PO Produksi
- *  vendor itu di MRP yang sama ikut disetujui di tahap itu juga, kalau PO Produksi memang sedang menunggu peran itu di langkah itu. Alasan: tim Finance kadang lupa
- *  menyetujui PO Produksi sehingga tidak pernah naik ke approver berikutnya (mis. General Manager). Level PO Produksi sendiri tetap dihormati (selesai di levelnya,
- *  atau lanjut ke langkah berikutnya bersama PO Material); PO Produksi yang DITOLAK atau PO lama (tanpa level) tidak disentuh. Kegagalan tidak menggagalkan approval
- *  PO Material; Procurement diberi notifikasi supaya PO Produksi disetujui manual. */
-async function mirrorMaklonStepWithMaterial(db: SupabaseClient, mrpId: string, vendorProduksi: string, role: ApprovalRole, step: number, actorName?: string): Promise<void> {
+/** PO Produksi mengikuti PO Material TIAP TAHAP approval (owner 2026-11-08; disusulkan ulang 2026-12-08): kalau SEMUA PO Material (semua supplier, tanpa yang CANCELLED)
+ *  satu vendor produksi di satu MRP sudah melewati langkah yang sedang ditunggu PO Produksi vendor itu (peran dan langkah yang sama), PO Produksi ikut disetujui di
+ *  langkah itu, lalu lanjut ke langkah berikutnya bila PO Material juga sudah melewatinya. Aturannya murni di lib/mrp/poApproval.ts (`maklonFollowStep`): level PO Produksi
+ *  sendiri tetap dihormati, PO Produksi yang DITOLAK / PO lama / FOB tidak disentuh, dan persetujuan PO Material harus terjadi SETELAH PO Produksi diajukan (PO Produksi yang
+ *  diajukan ulang sesudah ditolak tidak lolos otomatis). Dulu hanya dicoba sekali tepat saat PO Material disetujui, jadi satu syarat yang belum terpenuhi saat itu membuat PO
+ *  Produksi tertahan sampai disetujui manual; kini juga dipanggil dari layar (syncMaklonPoApprovalsAction) sehingga urutan klik tidak lagi menentukan hasil.
+ *  `vendorProduksi` kosong = semua vendor di MRP itu. Mengembalikan jumlah langkah yang disusulkan. Kegagalan tidak menggagalkan pemanggil; Procurement diberi notifikasi. */
+async function syncMaklonApprovalWithMaterial(db: SupabaseClient, mrpId: string, vendorProduksi?: string, fallbackActor?: string): Promise<number> {
+  let applied = 0;
   try {
+    let q = db.from("maklon_pos").select("id,vendor_produksi,is_fob").eq("mrp_id", mrpId).eq("approved", false);
+    if (vendorProduksi) q = q.eq("vendor_produksi", vendorProduksi);
+    const { data: maklons, error: mkErr } = await q;
+    if (mkErr) throw new Error(mkErr.message);
+    const candidates = (maklons ?? []).filter((m) => !m.is_fob);
+    if (candidates.length === 0) return 0;
+    const vendors = Array.from(new Set(candidates.map((m) => m.vendor_produksi as string)));
     const { data: mats, error } = await db
       .from("material_pos")
-      .select("id,approved,status,approval_level,approval_log,approval_submitted_at")
+      .select("id,mrp_id,vendor_produksi,approved,status,approval_level,approval_log,approval_submitted_at")
       .eq("mrp_id", mrpId)
-      .eq("vendor_produksi", vendorProduksi);
+      .in("vendor_produksi", vendors);
     if (error) throw new Error(error.message);
-    const active = (mats ?? []).filter((p) => p.status !== "CANCELLED");
-    if (active.length === 0) return;
-    const cleared = (p: (typeof active)[number]): boolean => {
-      if (p.approved) return true;
-      const st = poApprovalState({
+    const matsByVendor = new Map<string, { mrpId: string; vendorProduksi: string; status?: string; approved: boolean; approvalLevel?: number; approvalLog?: PoApprovalEntry[]; approvalSubmittedAt?: string }[]>();
+    for (const p of mats ?? []) {
+      const arr = matsByVendor.get(p.vendor_produksi) ?? [];
+      arr.push({
+        mrpId: p.mrp_id,
+        vendorProduksi: p.vendor_produksi,
+        status: p.status,
         approved: p.approved,
         approvalLevel: p.approval_level ?? undefined,
         approvalLog: (p.approval_log ?? []) as PoApprovalEntry[],
         approvalSubmittedAt: p.approval_submitted_at ?? undefined,
       });
-      if (st.legacy || st.rejected) return false;
-      if (st.cycle.some((e) => e.step === step && e.role === role && e.action === "APPROVED")) return true;
-      return st.currentStep != null && st.currentStep > step;
-    };
-    if (!active.every(cleared)) return;
-    const { data: maklons, error: mkErr } = await db.from("maklon_pos").select("id").eq("mrp_id", mrpId).eq("vendor_produksi", vendorProduksi).eq("approved", false);
-    if (mkErr) throw new Error(mkErr.message);
-    for (const m of maklons ?? []) {
-      const subject = await loadApprovalSubject(db, "MAKLON", m.id);
-      if (!subject || subject.approved) continue;
-      const state = poApprovalState(subject);
-      if (state.legacy || state.rejected || state.currentStep !== step || !state.pendingRoles.includes(role)) continue;
-      await recordApprovalStep(db, "MAKLON", subject, role, "APPROVED", `Mengikuti persetujuan seluruh PO Material vendor ${vendorProduksi} (${mrpId})`, actorName);
+      matsByVendor.set(p.vendor_produksi, arr);
+    }
+    for (const m of candidates) {
+      const materials = matsByVendor.get(m.vendor_produksi) ?? [];
+      if (materials.length === 0) continue;
+      // Maksimal 4 langkah per PO (Level 1-4); batas ini hanya pengaman supaya tidak berputar selamanya.
+      for (let guard = 0; guard < 6; guard++) {
+        const subject = await loadApprovalSubject(db, "MAKLON", m.id);
+        if (!subject || subject.approved) break;
+        const next = maklonFollowStep({ ...subject, vendorProduksi: m.vendor_produksi }, materials);
+        if (!next) break;
+        await recordApprovalStep(db, "MAKLON", subject, next.role, "APPROVED", `Mengikuti persetujuan seluruh PO Material vendor ${m.vendor_produksi} (${mrpId})`, next.actorName ?? fallbackActor);
+        applied++;
+      }
     }
   } catch (err) {
+    // Dua penyusulan bersamaan (mis. dua pengguna membuka halaman yang sama): yang kedua mendapati PO sudah tidak menunggu approval -- bukan masalah, jangan diberitakan.
+    if (err instanceof Error && /tidak sedang menunggu approval/.test(err.message)) return applied;
     await insertNotification(
-      notif(`PO Produksi vendor ${vendorProduksi} (${mrpId}) GAGAL mengikuti persetujuan PO Material (${err instanceof Error ? err.message : String(err)}) — setujui manual dari menu Approval PO`, ["procurement"])
+      notif(`PO Produksi vendor ${vendorProduksi ?? "(semua)"} (${mrpId}) GAGAL mengikuti persetujuan PO Material (${err instanceof Error ? err.message : String(err)}) — setujui manual dari menu Approval PO`, ["procurement"])
     );
   }
+  return applied;
+}
+
+/** Dipanggil layar approval PO: susulkan persetujuan PO Produksi yang sudah berhak ikut PO Material (lihat syncMaklonApprovalWithMaterial). Aman dipanggil berulang (idempoten) dan
+ *  oleh peran approval mana pun: aksi ini TIDAK memberi hak baru, hanya menerapkan persetujuan PO Material yang sudah tercatat atas nama penyetujunya. Mengembalikan jumlah langkah yang disusulkan. */
+export async function syncMaklonPoApprovalsAction(mrpIds: string[]): Promise<number> {
+  requireAnyInternalRole(await requireSession(), ["procurement", "finance", "scm", "gm"]);
+  const ids = Array.from(new Set(mrpIds.filter((x) => typeof x === "string" && x.length > 0))).slice(0, 20);
+  if (ids.length === 0) return 0;
+  const db = supabaseServer();
+  let total = 0;
+  for (const id of ids) total += await syncMaklonApprovalWithMaterial(db, id);
+  return total;
 }
 
 /** Persetujuan FINAL PO Produksi: cuma flip `approved` (status produksi dipertahankan) + kabari vendor. */
@@ -9182,8 +9210,8 @@ async function recordApprovalStep(
   } else if (notify) {
     await notifyNextApprovers(subject, next);
   }
-  // PO Produksi vendor yang sama ikut tahap ini kalau semua PO Material vendor itu sudah melewatinya (lihat mirrorMaklonStepWithMaterial).
-  if (materialVendor) await mirrorMaklonStepWithMaterial(db, subject.mrpId, materialVendor, role, entry.step, actorName);
+  // PO Produksi vendor yang sama ikut tahap ini kalau semua PO Material vendor itu sudah melewatinya (lihat syncMaklonApprovalWithMaterial).
+  if (materialVendor) await syncMaklonApprovalWithMaterial(db, subject.mrpId, materialVendor, actorName);
 }
 
 /** Approval Finance (FAT Manager) untuk PO Material -- dipakai tombol "Approve" lama Finance (tunggal & massal).

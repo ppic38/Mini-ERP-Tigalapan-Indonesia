@@ -41,6 +41,7 @@ import {
 } from "@/lib/mrp/derive";
 import { countMaterialRowsWithoutSupplierForMrp, countPoInProgress, pendingMarker } from "@/lib/shell/badges";
 import { PoApprovalQueue } from "@/components/mrp/po-approval-queue";
+import { useMaklonFollowSync } from "@/components/mrp/use-maklon-follow-sync";
 import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { useSysadminMode } from "@/lib/shell/use-sysadmin-mode";
 import { sysadminSwitchAduanVendorAction } from "@/lib/mrp/sysadminActions";
@@ -121,6 +122,7 @@ function statusTally<T>(labelOf: (row: T) => string) {
 }
 
 export default function PoApprovalPage() {
+  useMaklonFollowSync();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
