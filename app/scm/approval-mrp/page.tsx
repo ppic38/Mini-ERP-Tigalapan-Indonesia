@@ -6,6 +6,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
 import { MrpWarnaBreakdownTable } from "@/components/mrp/mrp-warna-breakdown-table";
 import { HppEstimateSection } from "@/components/mrp/hpp-estimate-section";
+import { MrpChangeScmSection } from "@/components/mrp/mrp-change-panel";
 import { mrpProgressColumns, mrpProgressFilters, useMrpProgressRows, type MrpProgressRow } from "@/components/mrp/mrp-progress";
 import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { mrpApprovalCorrections } from "@/components/sysadmin/ppic-corrections";
@@ -113,6 +114,8 @@ export default function ScmApprovalMrpPage() {
         )}
         emptyText="Tidak ada MRP yang menunggu approval saat ini."
       />
+
+      <MrpChangeScmSection mayDecide={mayDecide} />
 
       <DataTable<Row>
         title="Riwayat Material Requirement Planning"

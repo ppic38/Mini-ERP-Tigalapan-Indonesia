@@ -57,6 +57,23 @@ import { invoiceUsesSuratJalan, suratJalanActiveForMrp } from "../invoice-import
 import { normalizeProposal, validateProposal } from "./proposal";
 import { detachBatchExtras, normalizeExtras, persistBatchExtras, removeBatchExtras, saveBatchExtraFg } from "./cuttingExtras";
 import type { CuttingExtra, CuttingExtraStored, EkspedisiInvoice, EkspedisiOperan } from "./types";
+import {
+  MRP_CHANGE_OPEN_STATUSES,
+  colorKey as mrpChangeColorKey,
+  rollsAvailableForRasio,
+  splitAduanRowForRasio,
+  summarizeAddColors,
+  summarizeRasio,
+  validateAddColors,
+  validateRasio,
+  type AddColorsPayload,
+  type MrpChangeFileKind,
+  type MrpChangePayload,
+  type MrpChangeRecord,
+  type MrpChangeStatus,
+  type RasioPayload,
+  type RasioRowState,
+} from "./mrpChange";
 import { isEkspedisiBerbiaya } from "./ekspedisiInvoice";
 import {
   localDateString,
@@ -9706,4 +9723,533 @@ export async function syncVendorSheetsIfDueAction(): Promise<ActionResult<{ star
     }
     return { started: claimed.map((c) => `${c.vendorId}|${c.mrpId}`) };
   });
+}
+
+
+// =========================================================================
+// Perubahan MRP berjalan (owner 2026-12-08, migration 0097) -- aturan murni dan tipe ada di lib/mrp/mrpChange.ts.
+// PPIC mengajukan (DRAFT -> lampiran -> WAITING_SCM), SCM02 menyetujui; perubahan baru ditulis ke data saat disetujui.
+// Penulisan memakai daftar "pemulihan" (undo): kalau satu langkah gagal, langkah sebelumnya dikembalikan, jadi tidak ada perubahan setengah jalan.
+// =========================================================================
+
+const MRP_CHANGE_TABLE_MISSING = "Jalankan migration 0097 (tabel mrp_change_requests) di Supabase dulu.";
+const MRP_CHANGE_MAX_FILES_PER_KIND = 3;
+type UndoStep = () => Promise<void>;
+
+/** Jalankan daftar pemulihan dari belakang ke depan; kegagalan satu langkah tidak menghentikan yang lain. */
+async function runUndo(undo: UndoStep[]): Promise<void> {
+  for (let i = undo.length - 1; i >= 0; i--) {
+    try {
+      await undo[i]();
+    } catch (e) {
+      console.error("[mrp-change undo]", e instanceof Error ? e.message : e);
+    }
+  }
+}
+
+/** Bungkus satu penulisan Supabase: galat dilempar sebagai Error berpesan jelas. */
+function mustWrite(res: { error: { message: string } | null }, what: string): void {
+  if (res.error) throw new Error(`${what}: ${res.error.message}`);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapMrpChangeRow(r: any, files: { kind: MrpChangeFileKind; fileName: string }[]): MrpChangeRecord {
+  return {
+    id: r.id,
+    mrpId: r.mrp_id,
+    jenis: r.jenis,
+    status: r.status,
+    alasan: r.alasan ?? "",
+    ringkasan: (r.ringkasan ?? []) as string[],
+    createdBy: r.created_by ?? "",
+    createdAt: r.created_at,
+    decidedBy: r.decided_by ?? undefined,
+    decidedAt: r.decided_at ?? undefined,
+    decisionNote: r.decision_note ?? undefined,
+    appliedAt: r.applied_at ?? undefined,
+    applyReport: (r.apply_report ?? []) as string[],
+    files,
+  };
+}
+
+/** Catatan perubahan (terbaru di atas). `mrpId` kosong = semua MRP. Boleh dibaca semua modul internal yang terkait. */
+export async function listMrpChangesAction(mrpId: string | null): Promise<ActionResult<MrpChangeRecord[]>> {
+  return toActionResultKeepAuth(async () => {
+    requireAnyInternalRole(await requireSession(), ["ppic", "scm", "procurement", "finance", "gm", "sysadmin"]);
+    const db = supabaseServer();
+    let q = db.from("mrp_change_requests").select("*").order("created_at", { ascending: false }).limit(300);
+    if (mrpId) q = q.eq("mrp_id", mrpId);
+    const { data, error } = await q;
+    if (error) throw new Error(/does not exist|schema cache/i.test(error.message) ? MRP_CHANGE_TABLE_MISSING : error.message);
+    const rows = data ?? [];
+    const filesByCr = new Map<string, { kind: MrpChangeFileKind; fileName: string }[]>();
+    if (rows.length > 0) {
+      const { data: files } = await db.from("mrp_change_files").select("cr_id,kind,file_name").in("cr_id", rows.map((r) => r.id as string));
+      for (const f of files ?? []) filesByCr.set(f.cr_id, [...(filesByCr.get(f.cr_id) ?? []), { kind: f.kind as MrpChangeFileKind, fileName: f.file_name ?? "" }]);
+    }
+    return rows.map((r) => mapMrpChangeRow(r, filesByCr.get(r.id as string) ?? []));
+  });
+}
+
+/** Keadaan baris aduan MRP untuk pemeriksaan perubahan rasio: roll yang sudah di-resting menurut ERP (jumlah roll semua batch baris itu). */
+async function loadRasioStates(db: SupabaseClient, mrpId: string): Promise<{ states: Map<string, RasioRowState>; rows: AduanPolaRow[] }> {
+  const [rows, batchRes] = await Promise.all([fetchAduanRowsForMrp(db, mrpId), db.from("production_batches").select("aduan_row_id,qty_roll").eq("mrp_id", mrpId)]);
+  if (batchRes.error) throw new Error(batchRes.error.message);
+  const rested = new Map<string, number>();
+  for (const b of batchRes.data ?? []) rested.set(b.aduan_row_id as string, (rested.get(b.aduan_row_id as string) ?? 0) + Number(b.qty_roll ?? 0));
+  const states = new Map<string, RasioRowState>();
+  for (const a of rows) states.set(a.id, { id: a.id, kode: a.kode, warna: a.warna, lengan: a.lengan, vendor: a.vendor, qtyRoll: a.qtyRoll, sizes: a.sizes, rested: rested.get(a.id) ?? 0 });
+  return { states, rows };
+}
+
+/** Buat permintaan perubahan (status DRAFT). Lampiran diunggah sesudahnya, lalu `submitMrpChangeAction`. */
+export async function createMrpChangeAction(mrpId: string, payload: MrpChangePayload, alasan: string): Promise<ActionResult<string>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("ppic");
+    const db = supabaseServer();
+    if (!alasan.trim()) throw new Error("Alasan perubahan wajib diisi.");
+    const { data: mrp, error: mrpErr } = await db.from("mrp").select("id,ppic_approval").eq("id", mrpId).maybeSingle();
+    if (mrpErr) throw new Error(mrpErr.message);
+    if (!mrp) throw new Error("MRP tidak ditemukan.");
+    if (mrp.ppic_approval !== "PPIC_APPROVED") throw new Error("Perubahan hanya untuk MRP yang sudah disetujui SCM. MRP yang belum disetujui diperbaiki lewat impor ulang.");
+    const { data: open, error: openErr } = await db.from("mrp_change_requests").select("id,status").eq("mrp_id", mrpId).in("status", MRP_CHANGE_OPEN_STATUSES);
+    if (openErr) throw new Error(/does not exist|schema cache/i.test(openErr.message) ? MRP_CHANGE_TABLE_MISSING : openErr.message);
+    if ((open ?? []).length > 0) throw new Error(`MRP ini masih punya permintaan perubahan yang belum diputuskan (${open![0].id}). Tarik atau tunggu keputusan SCM02 dulu.`);
+
+    let ringkasan: string[];
+    if (payload.jenis === "TAMBAH_WARNA") {
+      const { data: lg, error } = await db.from("lengan_groups").select("warna,lengan").eq("mrp_id", mrpId);
+      if (error) throw new Error(error.message);
+      const errs = validateAddColors(payload, new Set((lg ?? []).map((r) => mrpChangeColorKey(r.warna, r.lengan))));
+      if (errs.length > 0) throw new Error(errs.join("\n"));
+      for (const a of payload.aduanRows) if (a.vendor !== "-" && !VENDOR_PRODUKSI[a.vendor]) throw new Error(`Vendor ${a.vendor} tidak dikenal.`);
+      ringkasan = summarizeAddColors(payload);
+    } else {
+      const { states } = await loadRasioStates(db, mrpId);
+      const errs = validateRasio(payload, states);
+      if (errs.length > 0) throw new Error(errs.join("\n"));
+      ringkasan = summarizeRasio(payload, states);
+    }
+    const id = await nextReadableId("CR");
+    const { error } = await db.from("mrp_change_requests").insert({ id, mrp_id: mrpId, jenis: payload.jenis, status: "DRAFT", alasan: alasan.trim(), payload, ringkasan, created_by: actor.actorName });
+    if (error) throw new Error(error.message);
+    return id;
+  });
+}
+
+async function loadMrpChangeRow(db: SupabaseClient, crId: string) {
+  const { data, error } = await db.from("mrp_change_requests").select("*").eq("id", crId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("Permintaan perubahan tidak ditemukan.");
+  return data;
+}
+
+/** Tambah satu lampiran ke permintaan yang masih DRAFT (invoice supplier, bukti bayar, bukti konfirmasi vendor). */
+export async function addMrpChangeFileAction(crId: string, kind: MrpChangeFileKind, file: AttachmentFileInput): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    await requireInternalRole(await requireSession(), "ppic");
+    const db = supabaseServer();
+    const cr = await loadMrpChangeRow(db, crId);
+    if (cr.status !== "DRAFT") throw new Error("Lampiran hanya bisa ditambah saat permintaan masih draf.");
+    if (!file.dataUrl.startsWith("data:")) throw new Error("File tidak valid.");
+    const { count } = await db.from("mrp_change_files").select("id", { count: "exact", head: true }).eq("cr_id", crId).eq("kind", kind);
+    if ((count ?? 0) >= MRP_CHANGE_MAX_FILES_PER_KIND) throw new Error(`Maksimal ${MRP_CHANGE_MAX_FILES_PER_KIND} file untuk satu jenis lampiran.`);
+    mustWrite(await db.from("mrp_change_files").insert({ cr_id: crId, kind, file_name: file.fileName ?? null, data_url: file.dataUrl }), "Gagal menyimpan lampiran");
+  });
+}
+
+/** Isi file lampiran sebuah permintaan (untuk "Lihat / Download"). */
+export async function getMrpChangeFilesAction(crId: string, kind?: MrpChangeFileKind): Promise<ActionResult<AttachmentFileInput[]>> {
+  return toActionResultKeepAuth(async () => {
+    requireAnyInternalRole(await requireSession(), ["ppic", "scm", "procurement", "finance", "gm", "sysadmin"]);
+    let q = supabaseServer().from("mrp_change_files").select("data_url,file_name").eq("cr_id", crId).order("id");
+    if (kind) q = q.eq("kind", kind);
+    const { data, error } = await q;
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((f) => ({ dataUrl: f.data_url as string, fileName: (f.file_name as string | null) ?? undefined }));
+  });
+}
+
+/** Hapus lampiran draf (mis. salah unggah) sebelum diajukan. */
+export async function clearMrpChangeFilesAction(crId: string, kind: MrpChangeFileKind): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    await requireInternalRole(await requireSession(), "ppic");
+    const db = supabaseServer();
+    const cr = await loadMrpChangeRow(db, crId);
+    if (cr.status !== "DRAFT") throw new Error("Lampiran hanya bisa diubah saat permintaan masih draf.");
+    mustWrite(await db.from("mrp_change_files").delete().eq("cr_id", crId).eq("kind", kind), "Gagal menghapus lampiran");
+  });
+}
+
+/** Ajukan ke SCM02. Warna yang sudah dibayar wajib melampirkan invoice dan bukti bayar. */
+export async function submitMrpChangeAction(crId: string): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    await requireInternalRoleWithActor("ppic");
+    const db = supabaseServer();
+    const cr = await loadMrpChangeRow(db, crId);
+    if (cr.status !== "DRAFT") throw new Error("Permintaan ini sudah diajukan atau ditutup.");
+    const payload = cr.payload as MrpChangePayload;
+    if (payload.jenis === "TAMBAH_WARNA" && payload.colors.some((c) => c.sudahDibayar)) {
+      const { data: files } = await db.from("mrp_change_files").select("kind").eq("cr_id", crId);
+      const kinds = new Set((files ?? []).map((f) => f.kind as string));
+      const missing = [!kinds.has("INVOICE") && "invoice supplier", !kinds.has("BUKTI_BAYAR") && "bukti bayar"].filter(Boolean);
+      if (missing.length > 0) throw new Error(`Warna yang sudah dibayar wajib melampirkan: ${missing.join(", ")}.`);
+    }
+    mustWrite(await db.from("mrp_change_requests").update({ status: "WAITING_SCM" }).eq("id", crId).eq("status", "DRAFT"), "Gagal mengajukan");
+    await insertNotification(notif(`Permintaan perubahan MRP ${cr.mrp_id} (${crId}) menunggu persetujuan SCM02: ${(cr.ringkasan as string[])[0] ?? ""}`, ["scm"]));
+  });
+}
+
+export async function withdrawMrpChangeAction(crId: string): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    await requireInternalRole(await requireSession(), "ppic");
+    const db = supabaseServer();
+    const cr = await loadMrpChangeRow(db, crId);
+    if (!MRP_CHANGE_OPEN_STATUSES.includes(cr.status as MrpChangeStatus)) throw new Error("Permintaan ini sudah diputuskan atau ditarik.");
+    mustWrite(await db.from("mrp_change_requests").update({ status: "WITHDRAWN", decided_at: nowIso() }).eq("id", crId).in("status", MRP_CHANGE_OPEN_STATUSES), "Gagal menarik permintaan");
+  });
+}
+
+export async function rejectMrpChangeAction(crId: string, reason: string): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    await requireScmMrpApprover();
+    if (!reason.trim()) throw new Error("Alasan penolakan wajib diisi.");
+    const actor = await requireInternalRoleWithActor("scm");
+    const db = supabaseServer();
+    const cr = await loadMrpChangeRow(db, crId);
+    if (cr.status !== "WAITING_SCM") throw new Error("Permintaan ini tidak sedang menunggu keputusan.");
+    mustWrite(
+      await db.from("mrp_change_requests").update({ status: "REJECTED", decided_by: actor.actorName, decided_at: nowIso(), decision_note: reason.trim() }).eq("id", crId).eq("status", "WAITING_SCM"),
+      "Gagal menolak"
+    );
+    await insertNotification(notif(`Perubahan MRP ${cr.mrp_id} (${crId}) DITOLAK SCM02 — alasan: ${reason.trim()}`, ["ppic"]));
+  });
+}
+
+/** Setujui dan TERAPKAN perubahan. Pemeriksaan dilakukan ulang terhadap data terkini; kalau gagal, status kembali menunggu dan data tidak berubah. */
+export async function approveMrpChangeAction(crId: string): Promise<ActionResult<string[]>> {
+  return toActionResultKeepAuth(async () => {
+    await requireScmMrpApprover();
+    const actor = await requireInternalRoleWithActor("scm");
+    const db = supabaseServer();
+    const cr = await loadMrpChangeRow(db, crId);
+    if (cr.status !== "WAITING_SCM") throw new Error("Permintaan ini tidak sedang menunggu keputusan.");
+    // Rebut giliran: hanya satu persetujuan yang boleh menerapkan.
+    const { data: claimed, error: claimErr } = await db.from("mrp_change_requests").update({ status: "APPROVED", decided_by: actor.actorName, decided_at: nowIso() }).eq("id", crId).eq("status", "WAITING_SCM").select("id");
+    if (claimErr) throw new Error(claimErr.message);
+    if (!claimed || claimed.length === 0) throw new Error("Permintaan ini baru saja diputuskan oleh orang lain.");
+    const undo: UndoStep[] = [];
+    try {
+      const payload = cr.payload as MrpChangePayload;
+      const report = payload.jenis === "TAMBAH_WARNA" ? await applyAddColorsChange(db, cr.mrp_id as string, crId, payload, undo) : await applyRasioChange(db, cr.mrp_id as string, payload, undo);
+      mustWrite(await db.from("mrp_change_requests").update({ applied_at: nowIso(), apply_report: report }).eq("id", crId), "Gagal mencatat penerapan");
+      await insertNotification(notif(`Perubahan MRP ${cr.mrp_id} (${crId}) DISETUJUI SCM02 dan sudah diterapkan: ${(cr.ringkasan as string[])[0] ?? ""}`, ["ppic", "procurement", "finance", "gm"]));
+      return report;
+    } catch (e) {
+      await runUndo(undo);
+      await db.from("mrp_change_requests").update({ status: "WAITING_SCM", decided_by: null, decided_at: null }).eq("id", crId);
+      throw new Error(`Perubahan TIDAK diterapkan (data dikembalikan): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  });
+}
+
+/** Tambah warna ke MRP yang berjalan. Baris MRP (grup warna, aduan, material) selalu ditambah; bila supplier + PO yang cocok ada, warna DISEMATKAN ke PO Produksi
+ *  dan PO Material yang sudah ada (tanpa PO baru, tanpa mengulang approval). Selain itu warna hanya masuk MRP dan diproses Procurement lewat alur PO biasa. */
+async function applyAddColorsChange(db: SupabaseClient, mrpId: string, crId: string, p: AddColorsPayload, undo: UndoStep[]): Promise<string[]> {
+  const report: string[] = [];
+  const { data: lgRows, error: lgErr } = await db.from("lengan_groups").select("warna,lengan").eq("mrp_id", mrpId);
+  if (lgErr) throw new Error(lgErr.message);
+  const errs = validateAddColors(p, new Set((lgRows ?? []).map((r) => mrpChangeColorKey(r.warna, r.lengan))));
+  if (errs.length > 0) throw new Error(errs.join(" "));
+
+  const [existingAduan, matRowsRes, maklonRes, matPoRes, hargaMaklonRes, harga, mrpRes, entitasRes] = await Promise.all([
+    fetchAduanRowsForMrp(db, mrpId),
+    db.from("material_rows").select("lengan_group_id,sent_to_po_at").eq("mrp_id", mrpId),
+    db.from("maklon_pos").select("id,vendor_produksi,qty,amount,approved,approval_level,is_fob").eq("mrp_id", mrpId),
+    db.from("material_pos").select("id,vendor_produksi,supplier,warna,lengan,roll_count,available_rolls,invoiced_rolls,amount,entity,approved,status,approval_level").eq("mrp_id", mrpId).neq("status", "CANCELLED"),
+    db.from("harga_maklon").select("*"),
+    fetchHargaTables(db),
+    db.from("mrp").select("qty,po_sent").eq("id", mrpId).single(),
+    db.from("entitas").select("nama").order("nama").limit(1),
+  ]);
+  for (const r of [matRowsRes, maklonRes, matPoRes, hargaMaklonRes, mrpRes]) if (r.error) throw new Error(r.error.message);
+  const defaultEntitas = entitasRes.data?.[0]?.nama ?? ENTITAS_LIST[0];
+  const hargaMaklon: HargaMaklonRow[] = (hargaMaklonRes.data ?? []).map((r) => ({
+    id: r.id, kodeVendor: r.kode_vendor, namaVendor: r.nama_vendor, tipeLengan: r.tipe_lengan, jenisHarga: r.jenis_harga,
+    kapasitasMin: r.kapasitas_min ?? undefined, kapasitasMax: r.kapasitas_max ?? undefined, harga: Number(r.harga),
+  }));
+
+  // ID baru: unik per permintaan, jadi tidak pernah bentrok dengan baris MRP yang ada.
+  const prefix = `${mrpId}-${crId}`;
+  const gid = new Map(p.groups.map((g) => [g.id, `${prefix}-${g.id}`] as const));
+  const newAduan = p.aduanRows.map((a, i) => ({ ...a, id: `${prefix}-ad-${i}`, lenganGroupId: gid.get(a.lenganGroupId) ?? a.lenganGroupId }));
+  const infoOf = (g: { warna: string; lengan: string }) => p.colors.find((c) => mrpChangeColorKey(c.warna, c.lengan) === mrpChangeColorKey(g.warna, g.lengan));
+
+  // --- Rencana penyematan per warna: semua vendor warna itu harus punya tepat satu PO Produksi (bukan FOB) dan PO Material yang cocok.
+  const maklonByVendor = new Map<string, typeof maklonRes.data>();
+  for (const m of maklonRes.data ?? []) if (!m.is_fob) maklonByVendor.set(m.vendor_produksi, [...(maklonByVendor.get(m.vendor_produksi) ?? []), m]);
+  const matPoByPair = new Map<string, NonNullable<typeof matPoRes.data>>();
+  for (const m of matPoRes.data ?? []) matPoByPair.set(`${m.vendor_produksi}|${m.supplier}`, [...(matPoByPair.get(`${m.vendor_produksi}|${m.supplier}`) ?? []), m]);
+  type Target = { poId: string; approved: boolean };
+  const embedPlan = new Map<string, { targets: Map<string, Target>; reason: string }>(); // kunci = id grup baru
+  for (const g of p.groups) {
+    const info = infoOf(g);
+    const newId = gid.get(g.id)!;
+    const rows = newAduan.filter((a) => a.lenganGroupId === newId && a.qtyRoll > 0);
+    const targets = new Map<string, Target>();
+    let reason = "";
+    if (!info?.supplier) reason = "supplier belum dipilih";
+    else if (rows.length === 0) reason = "tidak ada roll";
+    else {
+      for (const a of rows) {
+        const mk = maklonByVendor.get(a.vendor) ?? [];
+        if (mk.length !== 1) {
+          reason = mk.length === 0 ? `vendor ${a.vendor} belum punya PO Produksi di MRP ini` : `vendor ${a.vendor} punya lebih dari satu PO Produksi`;
+          break;
+        }
+        // PO Material yang semua rollnya sudah di-invoice tidak dipakai untuk penyematan (sudah masuk PV): warna masuk alur PO biasa.
+        const pos = (matPoByPair.get(`${a.vendor}|${info.supplier}`) ?? []).filter((x) => Number(x.invoiced_rolls ?? 0) < Number(x.roll_count ?? 0));
+        const open = pos.find((x) => !x.approved);
+        const sameEntity = info.entitas ? pos.find((x) => x.approved && (x.entity ?? "") === info.entitas) : undefined;
+        const t = open ?? sameEntity;
+        if (!t) {
+          reason = pos.length === 0 ? `belum ada PO Material ${info.supplier} untuk vendor ${a.vendor}` : "PO Material yang cocok dengan entitasnya belum ada";
+          break;
+        }
+        targets.set(a.vendor, { poId: t.id, approved: !!t.approved });
+      }
+    }
+    embedPlan.set(newId, { targets: reason ? new Map() : targets, reason });
+  }
+  const embedded = (newId: string) => (embedPlan.get(newId)?.reason ?? "x") === "";
+
+  // --- 1) Tambah baris MRP (grup warna, ukuran, aduan, material). Pemulihan = hapus grup baru (anak ikut terhapus lewat cascade).
+  const newGroupIds = Array.from(gid.values());
+  undo.push(async () => {
+    await db.from("lengan_groups").delete().in("id", newGroupIds);
+  });
+  mustWrite(
+    await db.from("lengan_groups").insert(
+      p.groups.map((g) => ({ id: gid.get(g.id)!, mrp_id: mrpId, warna: g.warna, lengan: g.lengan, total_qty: g.totalQty, rib_kg: g.ribKg, kerah_kg: g.kerahKg, manset_kg: g.mansetKg, roll_estimate: g.rollEstimate, vendor_default: g.vendorDefault, cat_prod: g.catProd, kategori: g.kategori || null }))
+    ),
+    "Gagal menambah grup warna"
+  );
+  const sizeRows = p.groups.flatMap((g) => g.sizes.map((s) => ({ lengan_group_id: gid.get(g.id)!, size: s.size, qty: s.qty })));
+  if (sizeRows.length > 0) mustWrite(await db.from("lengan_group_sizes").insert(sizeRows), "Gagal menambah ukuran warna");
+  if (newAduan.length > 0) {
+    mustWrite(
+      await db.from("aduan_pola_rows").insert(newAduan.map((a) => ({ id: a.id, lengan_group_id: a.lenganGroupId, mrp_id: mrpId, warna: a.warna, lengan: a.lengan, kode: a.kode, qty_roll: a.qtyRoll, qty: a.qty, vendor: a.vendor, rib_allocated_roll: a.ribAllocatedRoll ?? null }))),
+      "Gagal menambah aduan pola"
+    );
+    const aduanSizeRows = newAduan.flatMap((a) => a.sizes.map((s) => ({ aduan_row_id: a.id, size: s.size, qty: s.qty })));
+    if (aduanSizeRows.length > 0) mustWrite(await db.from("aduan_pola_sizes").insert(aduanSizeRows), "Gagal menambah ukuran aduan pola");
+  }
+  const sentAt = nowIso();
+  const newMaterial = p.materialRows.map((m) => {
+    const g = p.groups.find((x) => x.id === m.lenganGroupId);
+    const info = g ? infoOf(g) : undefined;
+    const newGid = gid.get(m.lenganGroupId) ?? m.lenganGroupId;
+    return {
+      id: `${prefix}-${m.id}`, lengan_group_id: newGid, mrp_id: mrpId, warna: m.warna, lengan: m.lengan, qty_roll: m.qtyRoll, rib_kg: m.ribKg, kerah_kg: m.kerahKg, manset_kg: m.mansetKg,
+      supplier: info?.supplier ?? null, entitas: info?.entitas ?? defaultEntitas, sent_to_po_at: embedded(newGid) ? sentAt : null,
+    };
+  });
+  if (newMaterial.length > 0) mustWrite(await db.from("material_rows").insert(newMaterial), "Gagal menambah baris material");
+
+  // --- 2) Qty MRP, dan MRP kembali "belum selesai dikirim PO" bila ada warna baru yang belum disematkan.
+  const oldQty = Number(mrpRes.data!.qty ?? 0);
+  const oldPoSent = !!mrpRes.data!.po_sent;
+  const notEmbeddedWithRoll = p.groups.some((g) => !embedded(gid.get(g.id)!) && newAduan.some((a) => a.lenganGroupId === gid.get(g.id) && a.qtyRoll > 0));
+  undo.push(async () => {
+    await db.from("mrp").update({ qty: oldQty, po_sent: oldPoSent }).eq("id", mrpId);
+  });
+  mustWrite(await db.from("mrp").update({ qty: oldQty + p.qty, ...(oldPoSent && notEmbeddedWithRoll ? { po_sent: false } : {}) }).eq("id", mrpId), "Gagal memperbarui qty MRP");
+
+  // --- 3) Sematkan ke PO Material: tambah roll ke baris warna di PO tujuan, hitung ulang nilai PO.
+  const touchedMatPos = new Set<string>();
+  const addByPo = new Map<string, Map<string, { warna: string; lengan: Lengan; rolls: number; entitas: string }>>();
+  for (const g of p.groups) {
+    const newId = gid.get(g.id)!;
+    const plan = embedPlan.get(newId)!;
+    if (plan.reason !== "") continue;
+    const info = infoOf(g)!;
+    for (const a of newAduan.filter((x) => x.lenganGroupId === newId && x.qtyRoll > 0)) {
+      const poId = plan.targets.get(a.vendor)!.poId;
+      const bucket = addByPo.get(poId) ?? new Map();
+      const key = `${a.warna}|${a.lengan}`;
+      const cur = bucket.get(key) ?? { warna: a.warna, lengan: a.lengan as Lengan, rolls: 0, entitas: info.entitas ?? defaultEntitas };
+      cur.rolls += a.qtyRoll;
+      bucket.set(key, cur);
+      addByPo.set(poId, bucket);
+    }
+  }
+  for (const [poId, adds] of addByPo) {
+    const po = (matPoRes.data ?? []).find((x) => x.id === poId)!;
+    const { data: bdRows, error: bdErr } = await db.from("material_po_color_breakdown").select("id,warna,lengan,roll_count,entitas").eq("material_po_id", poId);
+    if (bdErr) throw new Error(bdErr.message);
+    const breakdown: ColorBreakdown[] = (bdRows ?? []).map((b) => ({ warna: b.warna, lengan: b.lengan, rollCount: Number(b.roll_count), entitas: b.entitas ?? undefined }));
+    const insertedKeys: { warna: string; lengan: Lengan; rollCount: number; entitas: string | null }[] = [];
+    const changedBd: { id: number; rollCount: number }[] = [];
+    let addedRolls = 0;
+    for (const [key, add] of adds) {
+      addedRolls += add.rolls;
+      const existing = (bdRows ?? []).find((b) => `${b.warna}|${b.lengan}` === key);
+      if (existing) {
+        const idx = breakdown.findIndex((b) => `${b.warna}|${b.lengan}` === key);
+        changedBd.push({ id: existing.id as number, rollCount: Number(existing.roll_count) });
+        breakdown[idx] = { ...breakdown[idx], rollCount: breakdown[idx].rollCount + add.rolls };
+        mustWrite(await db.from("material_po_color_breakdown").update({ roll_count: breakdown[idx].rollCount }).eq("id", existing.id), "Gagal memperbarui rincian warna PO Material");
+      } else {
+        breakdown.push({ warna: add.warna, lengan: add.lengan, rollCount: add.rolls, entitas: add.entitas });
+        insertedKeys.push({ warna: add.warna, lengan: add.lengan, rollCount: add.rolls, entitas: add.entitas });
+        mustWrite(await db.from("material_po_color_breakdown").insert({ material_po_id: poId, warna: add.warna, lengan: add.lengan, roll_count: add.rolls, entitas: add.entitas }), "Gagal menambah rincian warna PO Material");
+      }
+    }
+    const newAmount = materialAmountForPo(harga.hargaKain, harga.hargaKainPks, po.supplier, breakdown);
+    const warnaLabel = breakdown.length === 1 ? breakdown[0].warna : breakdown.map((c) => c.warna).join(", ");
+    const old = { roll_count: po.roll_count, available_rolls: po.available_rolls, amount: po.amount, warna: po.warna };
+    undo.push(async () => {
+      await db.from("material_pos").update(old).eq("id", poId);
+      for (const k of insertedKeys) await db.from("material_po_color_breakdown").delete().eq("material_po_id", poId).eq("warna", k.warna).eq("lengan", k.lengan);
+      for (const c of changedBd) await db.from("material_po_color_breakdown").update({ roll_count: c.rollCount }).eq("id", c.id);
+    });
+    mustWrite(
+      await db.from("material_pos").update({ roll_count: Number(po.roll_count) + addedRolls, available_rolls: Number(po.available_rolls) + addedRolls, amount: newAmount, warna: warnaLabel }).eq("id", poId),
+      "Gagal memperbarui PO Material"
+    );
+    touchedMatPos.add(poId);
+    report.push(`PO Material ${poId}: +${addedRolls.toLocaleString("id-ID")} roll, nilai Rp ${Math.round(Number(po.amount)).toLocaleString("id-ID")} menjadi Rp ${Math.round(newAmount).toLocaleString("id-ID")}${po.approved ? " (PO sudah disetujui, tanpa approval ulang)" : " (ikut sisa approval)"}.`);
+    // PO yang belum disetujui: level approval ikut naik bila total supplier melewati batas level berikutnya (aturan sama dengan pengajuan PO).
+    if (!po.approved) {
+      const lvl = approvalLevelForAmount(await materialSupplierTotal(db, mrpId, po.supplier));
+      if (lvl > Number(po.approval_level ?? 0)) {
+        undo.push(async () => {
+          await db.from("material_pos").update({ approval_level: po.approval_level }).eq("id", poId);
+        });
+        mustWrite(await db.from("material_pos").update({ approval_level: lvl }).eq("id", poId), "Gagal memperbarui level approval PO Material");
+        report.push(`PO Material ${poId}: level approval naik ke Level ${lvl} karena nilai bertambah.`);
+      }
+    }
+  }
+
+  // --- 4) Sematkan ke PO Produksi (maklon): qty bertambah, nilai bertambah sebesar selisih hitungan tarif bertingkat.
+  const sentGroupIds = new Set((matRowsRes.data ?? []).filter((m) => m.sent_to_po_at).map((m) => m.lengan_group_id as string));
+  const addedByVendor = new Map<string, AduanPolaRow[]>();
+  for (const a of newAduan) if (embedded(a.lenganGroupId) && a.qtyRoll > 0) addedByVendor.set(a.vendor, [...(addedByVendor.get(a.vendor) ?? []), a]);
+  for (const [vendor, added] of addedByVendor) {
+    const mk = maklonByVendor.get(vendor)![0]!;
+    const before = existingAduan.filter((a) => a.vendor === vendor && sentGroupIds.has(a.lenganGroupId));
+    const addedQty = added.reduce((s, a) => s + a.qty, 0);
+    const newAmount = Number(mk.amount) + (maklonAmountForVendor(hargaMaklon, vendor, [...before, ...added]) - maklonAmountForVendor(hargaMaklon, vendor, before));
+    const old = { qty: mk.qty, amount: mk.amount };
+    undo.push(async () => {
+      await db.from("maklon_pos").update(old).eq("id", mk.id);
+    });
+    mustWrite(await db.from("maklon_pos").update({ qty: Number(mk.qty) + addedQty, amount: newAmount }).eq("id", mk.id), "Gagal memperbarui PO Produksi");
+    report.push(`PO Produksi ${mk.id}: +${addedQty.toLocaleString("id-ID")} pcs, nilai Rp ${Math.round(Number(mk.amount)).toLocaleString("id-ID")} menjadi Rp ${Math.round(newAmount).toLocaleString("id-ID")}${mk.approved ? " (PO sudah disetujui, tanpa approval ulang)" : " (ikut sisa approval)"}.`);
+    if (!mk.approved) {
+      const lvl = approvalLevelForAmount(newAmount);
+      if (lvl > Number(mk.approval_level ?? 0)) {
+        undo.push(async () => {
+          await db.from("maklon_pos").update({ approval_level: mk.approval_level }).eq("id", mk.id);
+        });
+        mustWrite(await db.from("maklon_pos").update({ approval_level: lvl }).eq("id", mk.id), "Gagal memperbarui level approval PO Produksi");
+        report.push(`PO Produksi ${mk.id}: level approval naik ke Level ${lvl} karena nilai bertambah.`);
+      }
+    }
+  }
+
+  for (const g of p.groups) {
+    const plan = embedPlan.get(gid.get(g.id)!)!;
+    report.push(plan.reason === "" ? `Warna ${g.warna} · ${g.lengan}: disematkan ke PO yang sudah ada.` : `Warna ${g.warna} · ${g.lengan}: masuk MRP, belum disematkan ke PO (${plan.reason}). Procurement memprosesnya lewat alur PO biasa.`);
+  }
+  if (touchedMatPos.size > 0) after(() => freezeMaterialPoHpp([mrpId], Array.from(touchedMatPos)));
+  return report;
+}
+
+/** Ubah rasio aduan untuk roll yang belum di-resting. Baris dipecah: roll lama tetap rasio lama, roll terpilih memakai rasio baru. */
+async function applyRasioChange(db: SupabaseClient, mrpId: string, p: RasioPayload, undo: UndoStep[]): Promise<string[]> {
+  const report: string[] = [];
+  const { states, rows } = await loadRasioStates(db, mrpId);
+  const errs = validateRasio(p, states);
+  if (errs.length > 0) throw new Error(errs.join(" "));
+  const [matRowsRes, maklonRes, hargaMaklonRes] = await Promise.all([
+    db.from("material_rows").select("lengan_group_id,sent_to_po_at").eq("mrp_id", mrpId),
+    db.from("maklon_pos").select("id,vendor_produksi,qty,amount,approved,approval_level,is_fob").eq("mrp_id", mrpId),
+    db.from("harga_maklon").select("*"),
+  ]);
+  for (const r of [matRowsRes, maklonRes, hargaMaklonRes]) if (r.error) throw new Error(r.error.message);
+  const hargaMaklon: HargaMaklonRow[] = (hargaMaklonRes.data ?? []).map((r) => ({
+    id: r.id, kodeVendor: r.kode_vendor, namaVendor: r.nama_vendor, tipeLengan: r.tipe_lengan, jenisHarga: r.jenis_harga,
+    kapasitasMin: r.kapasitas_min ?? undefined, kapasitasMax: r.kapasitas_max ?? undefined, harga: Number(r.harga),
+  }));
+  const sentGroupIds = new Set((matRowsRes.data ?? []).filter((m) => m.sent_to_po_at).map((m) => m.lengan_group_id as string));
+  const sumQty = (xs: { size: string; qty: number }[]) => xs.reduce((s, x) => s + x.qty, 0);
+  const afterRows: AduanPolaRow[] = rows.map((a) => ({ ...a }));
+
+  for (const change of p.rows) {
+    const orig = rows.find((a) => a.id === change.aduanRowId)!;
+    const split = splitAduanRowForRasio(orig, change);
+    const { data: origDb, error: origErr } = await db.from("aduan_pola_rows").select("qty_roll,qty,rib_allocated_roll").eq("id", orig.id).single();
+    if (origErr) throw new Error(origErr.message);
+    const rewriteSizes = async (rowId: string, sizes: { size: string; qty: number }[]) => {
+      mustWrite(await db.from("aduan_pola_sizes").delete().eq("aduan_row_id", rowId), "Gagal menghapus ukuran aduan lama");
+      if (sizes.length > 0) mustWrite(await db.from("aduan_pola_sizes").insert(sizes.map((s) => ({ aduan_row_id: rowId, size: s.size, qty: s.qty }))), "Gagal menulis ukuran aduan baru");
+    };
+    undo.push(async () => {
+      await db.from("aduan_pola_rows").update({ qty_roll: origDb.qty_roll, qty: origDb.qty, rib_allocated_roll: origDb.rib_allocated_roll }).eq("id", orig.id);
+      await db.from("aduan_pola_sizes").delete().eq("aduan_row_id", orig.id);
+      if (orig.sizes.length > 0) await db.from("aduan_pola_sizes").insert(orig.sizes.map((s) => ({ aduan_row_id: orig.id, size: s.size, qty: s.qty })));
+    });
+    const idx = afterRows.findIndex((a) => a.id === orig.id);
+    if (split.keep === null) {
+      // Seluruh roll yang tersisa memakai rasio baru: baris asli ditulis ulang.
+      mustWrite(await db.from("aduan_pola_rows").update({ qty: sumQty(split.moved.sizes) }).eq("id", orig.id), "Gagal memperbarui aduan pola");
+      await rewriteSizes(orig.id, split.moved.sizes);
+      afterRows[idx] = { ...orig, sizes: split.moved.sizes, qty: sumQty(split.moved.sizes) };
+    } else {
+      const newId = await nextReadableId("AD");
+      const rib = origDb.rib_allocated_roll == null ? null : Number(origDb.rib_allocated_roll);
+      const ribKeep = rib == null ? null : Math.round(((rib * split.keep.qtyRoll) / orig.qtyRoll) * 1000) / 1000;
+      const ribMoved = rib == null || ribKeep == null ? null : Math.round((rib - ribKeep) * 1000) / 1000;
+      undo.push(async () => {
+        await db.from("aduan_pola_rows").delete().eq("id", newId);
+      });
+      mustWrite(
+        await db.from("aduan_pola_rows").insert({ id: newId, lengan_group_id: orig.lenganGroupId, mrp_id: mrpId, warna: orig.warna, lengan: orig.lengan, kode: orig.kode, qty_roll: split.moved.qtyRoll, qty: sumQty(split.moved.sizes), vendor: orig.vendor, rib_allocated_roll: ribMoved }),
+        "Gagal membuat baris aduan baru"
+      );
+      mustWrite(await db.from("aduan_pola_sizes").insert(split.moved.sizes.map((s) => ({ aduan_row_id: newId, size: s.size, qty: s.qty }))), "Gagal menulis ukuran aduan baru");
+      mustWrite(await db.from("aduan_pola_rows").update({ qty_roll: split.keep.qtyRoll, qty: sumQty(split.keep.sizes), rib_allocated_roll: ribKeep }).eq("id", orig.id), "Gagal memperbarui aduan pola");
+      await rewriteSizes(orig.id, split.keep.sizes);
+      afterRows[idx] = { ...orig, qtyRoll: split.keep.qtyRoll, sizes: split.keep.sizes, qty: sumQty(split.keep.sizes), ribAllocatedRoll: ribKeep ?? undefined };
+      afterRows.push({ ...orig, id: newId, qtyRoll: split.moved.qtyRoll, sizes: split.moved.sizes, qty: sumQty(split.moved.sizes), ribAllocatedRoll: ribMoved ?? undefined });
+    }
+    const st = states.get(orig.id)!;
+    report.push(`Aduan ${orig.kode} (${orig.warna} · ${orig.lengan}, ${orig.vendor}): ${change.rolls.toLocaleString("id-ID")} dari ${rollsAvailableForRasio(st, change.lapangan).toLocaleString("id-ID")} roll yang belum di-resting memakai rasio baru.`);
+  }
+
+  // PO Produksi: qty dan nilai ikut bila total pcs berubah (hanya baris yang materialnya sudah ikut PO).
+  for (const vendor of new Set(p.rows.map((r) => rows.find((a) => a.id === r.aduanRowId)!.vendor))) {
+    const mk = (maklonRes.data ?? []).filter((m) => m.vendor_produksi === vendor && !m.is_fob);
+    if (mk.length !== 1) continue;
+    const beforeRows = rows.filter((a) => a.vendor === vendor && sentGroupIds.has(a.lenganGroupId));
+    const afterV = afterRows.filter((a) => a.vendor === vendor && sentGroupIds.has(a.lenganGroupId));
+    const dQty = afterV.reduce((s, a) => s + a.qty, 0) - beforeRows.reduce((s, a) => s + a.qty, 0);
+    const dAmount = maklonAmountForVendor(hargaMaklon, vendor, afterV) - maklonAmountForVendor(hargaMaklon, vendor, beforeRows);
+    if (dQty === 0 && Math.abs(dAmount) < 1) continue;
+    const m = mk[0];
+    const newAmount = Number(m.amount) + dAmount;
+    undo.push(async () => {
+      await db.from("maklon_pos").update({ qty: m.qty, amount: m.amount, approval_level: m.approval_level }).eq("id", m.id);
+    });
+    const lvl = !m.approved ? approvalLevelForAmount(newAmount) : null;
+    mustWrite(
+      await db.from("maklon_pos").update({ qty: Number(m.qty) + dQty, amount: newAmount, ...(lvl !== null && lvl > Number(m.approval_level ?? 0) ? { approval_level: lvl } : {}) }).eq("id", m.id),
+      "Gagal memperbarui PO Produksi"
+    );
+    report.push(`PO Produksi ${m.id}: ${dQty >= 0 ? "+" : ""}${dQty.toLocaleString("id-ID")} pcs, nilai Rp ${Math.round(Number(m.amount)).toLocaleString("id-ID")} menjadi Rp ${Math.round(newAmount).toLocaleString("id-ID")}.`);
+  }
+  await insertNotification(notif(`Rasio produksi MRP ${mrpId} berubah untuk roll yang belum di-resting. Cek Form Rasio terbaru di PO Produksi Saya.`, ["vendorMaklon"], p.konfirmasi.vendor));
+  return report;
 }

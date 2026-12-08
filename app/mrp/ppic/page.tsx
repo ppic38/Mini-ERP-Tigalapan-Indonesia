@@ -24,6 +24,7 @@ import type { MaklonPO } from "@/lib/mrp/types";
 import { estimateMrpHpp, toMrpHppEstimate } from "@/lib/mrp/poHppEstimate";
 import { useHppContext } from "@/components/mrp/use-hpp-context";
 import { HppEstimateSection, hppPctTone } from "@/components/mrp/hpp-estimate-section";
+import { MrpChangePpicPanel } from "@/components/mrp/mrp-change-panel";
 
 const badgeTone = mrpStatusBadgeTone;
 
@@ -184,6 +185,8 @@ export default function MrpListPage() {
   // Panel samping: rincian satu MRP (klik baris) dan impor dokumen MRP (tombol "Import MRP").
   const [openMrpId, setOpenMrpId] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  // Perubahan MRP yang sudah berjalan (tambah warna / ubah rasio, perlu persetujuan SCM02; owner 2026-12-08).
+  const [changeMrpId, setChangeMrpId] = useState<string | null>(null);
   // Kartu angka yang diklik memasang filter di tabel (lihat `filterPreset` di DataTable).
   const [preset, setPreset] = useState<{ nonce: number; filters: Record<string, string[]>; card: string }>({ nonce: 0, filters: {}, card: "" });
   // Kartu angka mengikuti filter tabel (owner 2026-11-16): dihitung dari baris yang sedang lolos filter dan pencarian.
@@ -430,6 +433,15 @@ export default function MrpListPage() {
                   Form Rasio
                 </button>
               )}
+              {openRow.detail?.ppicApproval === "PPIC_APPROVED" && (
+                <button
+                  onClick={() => setChangeMrpId(openRow.mrp.id)}
+                  title="Tambah warna baru atau ubah rasio pada MRP yang sudah berjalan (perlu persetujuan SCM02)"
+                  className="rounded-[5px] border border-[#CBD5DF] bg-white px-3 py-[7px] font-sans text-xs font-semibold text-action-primary hover:bg-info-bg"
+                >
+                  Ubah MRP
+                </button>
+              )}
               <button
                 onClick={async () => {
                   const id = openRow.mrp.id;
@@ -462,6 +474,8 @@ export default function MrpListPage() {
           </div>
         )}
       </SidePanel>
+
+      {changeMrpId && <MrpChangePpicPanel mrpId={changeMrpId} open onClose={() => setChangeMrpId(null)} />}
 
       {rasioMrpId && (
         <RasioVendorDialog
