@@ -518,13 +518,24 @@ function AddColorsForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked
   );
 }
 
-type RasioDraft = { aduanRowId: string; rolls: string; lapangan: string; perRoll: Record<string, string> };
+type RasioPick = { rolls: string; lapangan: string };
 
+const rasioKey = (a: { warna: string; lengan: string; kode: string }) => `${a.warna.trim().toUpperCase()}|${String(a.lengan).trim().toUpperCase()}|${a.kode.trim().toUpperCase()}`;
+const EPS_ROLL = 1e-6;
+
+/** Ubah rasio (owner 2026-12-08): pilih vendor, lihat tabel roll per aduan (total, sudah resting, belum resting), tentukan jumlah roll yang diubah,
+ *  lalu unggah file template MRP yang berisi HASIL perubahan untuk roll itu saja. Jumlah roll tiap aduan di file wajib sama dengan yang dipilih. */
 function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: boolean; onSubmitted: () => void }) {
   const refresh = useMrpStore((s) => s.refresh);
   const detail = useMrpStore((s) => s.mrpDetails.find((d) => d.mrp.id === mrpId));
   const batches = useMrpStore((s) => s.productionBatches);
-  const [drafts, setDrafts] = useState<RasioDraft[]>([]);
+  const kerahMansetSettings = useMrpStore((s) => s.kerahMansetSettings);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [vendorCode, setVendorCode] = useState("");
+  const [picks, setPicks] = useState<Record<string, RasioPick>>({});
+  const [parsed, setParsed] = useState<ParsedMrpImport | null>(null);
+  const [fileName, setFileName] = useState("");
+  const [parseError, setParseError] = useState<string | null>(null);
   const [kontak, setKontak] = useState("");
   const [waktu, setWaktu] = useState("");
   const [catatan, setCatatan] = useState("");
@@ -540,38 +551,89 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
     return m;
   }, [detail, batches, mrpId]);
 
-  const candidates = Array.from(states.values()).filter((s) => s.vendor && s.vendor !== "-" && rollsAvailableForRasio(s, 0) > 0);
-  const vendorCode = drafts.length > 0 ? states.get(drafts[0].aduanRowId)?.vendor ?? "" : "";
-  const num = (v: string) => Number(v.replace(",", ".")) || 0;
-  const changes: RasioRowChange[] = drafts.map((d) => ({
-    aduanRowId: d.aduanRowId,
-    rolls: num(d.rolls),
-    lapangan: num(d.lapangan),
-    sizes: Object.entries(d.perRoll).map(([size, v]) => ({ size, perRoll: num(v) })),
-  }));
-  const payload: RasioPayload | null = drafts.length > 0 ? { jenis: "UBAH_RASIO", rows: changes, konfirmasi: { vendor: vendorCode, kontak, waktu, catatan: catatan.trim() || undefined } } : null;
-  const errors = payload ? [...validateRasio(payload, states), ...(drafts.some((d) => states.get(d.aduanRowId)?.vendor !== vendorCode) ? ["Satu permintaan hanya untuk satu vendor. Pisahkan permintaan per vendor."] : [])] : [];
+  const vendorCodes = useMemo(() => Array.from(new Set(Array.from(states.values()).filter((s) => s.vendor && s.vendor !== "-" && s.qtyRoll > 0).map((s) => s.vendor))), [states]);
+  const vendorRows = useMemo(
+    () =>
+      Array.from(states.values())
+        .filter((s) => s.vendor === vendorCode && s.qtyRoll > 0)
+        .sort((a, b) => a.warna.localeCompare(b.warna, "id-ID") || a.lengan.localeCompare(b.lengan) || a.kode.localeCompare(b.kode, "id-ID", { numeric: true })),
+    [states, vendorCode]
+  );
   const vendorName = VENDOR_PRODUKSI[vendorCode]?.name ?? vendorCode;
+  const num = (v: string | undefined) => Number((v ?? "").replace(",", ".")) || 0;
+  const pickOf = (id: string): RasioPick => picks[id] ?? { rolls: "", lapangan: "0" };
+  const setPick = (id: string, p: Partial<RasioPick>) => setPicks((cur) => ({ ...cur, [id]: { ...pickOf(id), ...p } }));
+  const selected = vendorRows.filter((s) => num(pickOf(s.id).rolls) > 0);
 
-  function addRow(id: string) {
-    const st = states.get(id);
-    if (!st || drafts.some((d) => d.aduanRowId === id)) return;
-    const perRoll: Record<string, string> = {};
-    for (const s of st.sizes) perRoll[s.size] = st.qtyRoll > 0 ? String(Math.round(s.qty / st.qtyRoll)) : "0";
-    setDrafts((ds) => [...ds, { aduanRowId: id, rolls: "", lapangan: "0", perRoll }]);
+  // Rasio baru dari file: per kunci (warna, lengan, aduan) dijumlahkan; tiap baris yang dipilih memakai rasio per roll dari kunci itu.
+  const { changes, fileErrors, fileView } = useMemo(() => {
+    const errs: string[] = [];
+    const view: { key: string; label: string; dipilih: number; file: number }[] = [];
+    const fileKeys = new Map<string, { label: string; vendor: string; rolls: number; sizes: Map<string, number> }>();
+    for (const a of parsed?.aduanRows ?? []) {
+      if (!(a.qtyRoll > 0)) continue;
+      const k = rasioKey(a);
+      const cur = fileKeys.get(k) ?? { label: `${a.kode} · ${a.warna} ${a.lengan}`, vendor: a.vendor, rolls: 0, sizes: new Map<string, number>() };
+      cur.rolls += a.qtyRoll;
+      for (const s of a.sizes) cur.sizes.set(s.size, (cur.sizes.get(s.size) ?? 0) + s.qty);
+      if (cur.vendor !== a.vendor) errs.push(`Aduan ${cur.label} di file punya lebih dari satu vendor.`);
+      fileKeys.set(k, cur);
+    }
+    const chosen = new Map<string, number>();
+    for (const s of selected) chosen.set(rasioKey(s), (chosen.get(rasioKey(s)) ?? 0) + num(pickOf(s.id).rolls));
+    if (parsed) {
+      for (const [k, rolls] of chosen) {
+        const f = fileKeys.get(k);
+        const st = selected.find((s) => rasioKey(s) === k)!;
+        const label = `${st.kode} · ${st.warna} ${st.lengan}`;
+        view.push({ key: k, label, dipilih: rolls, file: f?.rolls ?? 0 });
+        if (!f) errs.push(`Aduan ${label} dipilih ${rolls.toLocaleString("id-ID", { maximumFractionDigits: 3 })} roll tetapi tidak ada di file.`);
+        else {
+          if (Math.abs(f.rolls - rolls) > EPS_ROLL) errs.push(`Aduan ${label}: dipilih ${rolls.toLocaleString("id-ID", { maximumFractionDigits: 3 })} roll, di file ${f.rolls.toLocaleString("id-ID", { maximumFractionDigits: 3 })} roll. Jumlah roll di file harus sama.`);
+          if (f.vendor !== vendorCode) errs.push(`Aduan ${label}: vendor di file (${VENDOR_PRODUKSI[f.vendor]?.name ?? f.vendor}) berbeda dengan vendor yang dipilih (${vendorName}).`);
+        }
+      }
+      for (const [k, f] of fileKeys) {
+        if (!chosen.has(k)) {
+          view.push({ key: k, label: f.label, dipilih: 0, file: f.rolls });
+          errs.push(`Aduan ${f.label} ada di file (${f.rolls.toLocaleString("id-ID", { maximumFractionDigits: 3 })} roll) tetapi belum dipilih di tabel. File hanya boleh berisi aduan yang diubah.`);
+        }
+      }
+    }
+    const out: RasioRowChange[] = [];
+    if (parsed) {
+      for (const s of selected) {
+        const f = fileKeys.get(rasioKey(s));
+        if (!f || !(f.rolls > 0)) continue;
+        out.push({ aduanRowId: s.id, rolls: num(pickOf(s.id).rolls), lapangan: num(pickOf(s.id).lapangan), sizes: Array.from(f.sizes, ([size, qty]) => ({ size, perRoll: qty / f.rolls })) });
+      }
+    }
+    return { changes: out, fileErrors: errs, fileView: view };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parsed, picks, vendorRows, vendorCode]);
+
+  const payload: RasioPayload | null = parsed && changes.length > 0 ? { jenis: "UBAH_RASIO", rows: changes, konfirmasi: { vendor: vendorCode, kontak, waktu, catatan: catatan.trim() || undefined } } : null;
+  const errors = [...fileErrors, ...(payload ? validateRasio(payload, states) : [])];
+  const ringkasan = payload && errors.length === 0 ? summarizeRasio(payload, states) : [];
+
+  async function handleFile(file: File) {
+    setParseError(null);
+    setParsed(null);
+    setFileName(file.name);
+    try {
+      setParsed(await parseMrpImportFile(file, kerahMansetSettings));
+    } catch (e) {
+      setParseError(e instanceof Error ? e.message : "Gagal membaca file.");
+    }
   }
-  const patch = (i: number, p: Partial<RasioDraft>) => setDrafts((ds) => ds.map((d, j) => (j === i ? { ...d, ...p } : d)));
 
   async function copyMessage() {
-    if (!payload) return;
-    const text = rasioVendorMessage(
-      mrpId,
-      vendorName,
-      changes.flatMap((change) => {
-        const st = states.get(change.aduanRowId);
-        return st ? [{ st, change }] : [];
-      })
-    );
+    const rows = selected.map((st) => {
+      const f = changes.find((c) => c.aduanRowId === st.id);
+      const change: RasioRowChange = f ?? { aduanRowId: st.id, rolls: num(pickOf(st.id).rolls), lapangan: num(pickOf(st.id).lapangan), sizes: st.sizes.map((s) => ({ size: s.size, perRoll: st.qtyRoll > 0 ? s.qty / st.qtyRoll : 0 })) };
+      return { st, change };
+    });
+    const text = rasioVendorMessage(mrpId, vendorName, rows);
     try {
       await navigator.clipboard.writeText(text);
       void alertDialog({ title: "Pesan disalin", message: "Tempel ke WhatsApp vendor. Isi kolom konfirmasi setelah vendor membalas." });
@@ -590,7 +652,9 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
       const id = await sendChange(mrpId, payload, alasan, [{ kind: "KONFIRMASI", items: bukti }]);
       await refresh({ full: true });
       void alertDialog({ title: "Diajukan", message: `${id} menunggu persetujuan SCM02.` });
-      setDrafts([]);
+      setPicks({});
+      setParsed(null);
+      setFileName("");
       onSubmitted();
     } catch (e) {
       void alertDialog({ title: "Gagal mengajukan", message: e instanceof Error ? e.message : String(e), tone: "danger" });
@@ -599,101 +663,168 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
     }
   }
 
+  const fmt = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 3 });
+  const perRollText = (st: RasioRowState) => st.sizes.filter((s) => s.qty > 0).map((s) => `${s.size} ${st.qtyRoll > 0 ? Math.round(s.qty / st.qtyRoll) : 0}`).join(", ") || "—";
+
   return (
     <div className="flex flex-col gap-3 font-sans text-xs text-[#31414F]">
       <div className="rounded-md bg-[#F7F9FB] px-3.5 py-2.5 leading-[1.55]">
-        Rasio hanya bisa diubah untuk roll yang <span className="font-semibold">belum di-resting</span>. Roll yang sudah di-resting menurut ERP tidak ikut. Roll yang menurut vendor sudah di-resting di lapangan tetapi belum tercatat di ERP diisi di kolom &quot;Sudah di lapangan&quot; supaya tidak ikut berubah. Konfirmasi vendor wajib sebelum diajukan.
+        Langkah: <span className="font-semibold">1)</span> pilih vendor, <span className="font-semibold">2)</span> isi jumlah roll yang rasionya diubah di tabel (hanya roll yang belum di-resting), <span className="font-semibold">3)</span> unggah file Excel template yang sama dengan Import MRP berisi{" "}
+        <span className="font-semibold">hasil perubahan terbaru</span> untuk roll itu saja. Jumlah roll tiap aduan di file wajib sama dengan yang dipilih. Roll yang menurut vendor sudah di-resting di lapangan tetapi belum tercatat di ERP diisi di kolom &quot;Sudah di lapangan&quot;.
       </div>
-      <div className="flex items-center gap-2">
+
+      <label className="flex max-w-[420px] flex-col gap-1">
+        <span className="font-semibold text-text-primary">1. Vendor</span>
         <select
-          value=""
-          onChange={(e) => {
-            if (e.target.value) addRow(e.target.value);
-          }}
+          value={vendorCode}
           disabled={blocked}
+          onChange={(e) => {
+            setVendorCode(e.target.value);
+            setPicks({});
+            setParsed(null);
+            setFileName("");
+          }}
           className="rounded-md border border-[#DDE4EB] px-2.5 py-1.5"
         >
-          <option value="">+ Pilih baris aduan yang rasionya diubah…</option>
-          {candidates.map((s) => (
-            <option key={s.id} value={s.id} disabled={drafts.some((d) => d.aduanRowId === s.id)}>
-              {s.kode} · {s.warna} {s.lengan} · {VENDOR_PRODUKSI[s.vendor]?.name ?? s.vendor} · sisa {rollsAvailableForRasio(s, 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} roll
+          <option value="">— pilih vendor —</option>
+          {vendorCodes.map((c) => (
+            <option key={c} value={c}>
+              {VENDOR_PRODUKSI[c]?.name ?? c}
             </option>
           ))}
         </select>
-      </div>
-      {drafts.map((d, i) => {
-        const st = states.get(d.aduanRowId);
-        if (!st) return null;
-        const avail = rollsAvailableForRasio(st, num(d.lapangan));
-        return (
-          <div key={d.aduanRowId} className="rounded-md border border-border-subtle p-3">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-text-primary">
-                {st.kode} · {st.warna} {st.lengan}
-              </span>
-              <span className="text-text-muted">
-                {VENDOR_PRODUKSI[st.vendor]?.name ?? st.vendor} · total {st.qtyRoll.toLocaleString("id-ID", { maximumFractionDigits: 2 })} roll, di-resting ERP {st.rested.toLocaleString("id-ID", { maximumFractionDigits: 2 })}
-              </span>
-              <button onClick={() => setDrafts((ds) => ds.filter((_, j) => j !== i))} className="ml-auto text-text-muted hover:text-danger-fg" title="Buang baris ini">
-                ✕
-              </button>
-            </div>
-            <div className="mt-2 grid grid-cols-3 gap-2 max-md:grid-cols-1">
-              <label className="flex flex-col gap-1">
-                Sudah di lapangan (belum tercatat ERP)
-                <input value={d.lapangan} onChange={(e) => patch(i, { lapangan: e.target.value })} inputMode="decimal" className="input text-[11.5px]" />
-              </label>
-              <label className="flex flex-col gap-1">
-                Roll yang rasionya berubah (maks. {avail.toLocaleString("id-ID", { maximumFractionDigits: 3 })})
-                <input value={d.rolls} onChange={(e) => patch(i, { rolls: e.target.value })} inputMode="decimal" className="input text-[11.5px]" />
-              </label>
-            </div>
-            <div className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-text-muted">Rasio baru (pcs per roll)</div>
-            <div className="mt-1 flex flex-wrap gap-2">
-              {Object.keys(d.perRoll).map((size) => {
-                const lama = st.sizes.find((s) => s.size === size);
-                const lamaPerRoll = lama && st.qtyRoll > 0 ? Math.round(lama.qty / st.qtyRoll) : 0;
-                return (
-                  <label key={size} className="flex w-[72px] flex-col gap-0.5">
-                    <span className="font-semibold">{size}</span>
-                    <input value={d.perRoll[size]} onChange={(e) => patch(i, { perRoll: { ...d.perRoll, [size]: e.target.value } })} inputMode="decimal" className="input text-[11.5px]" />
-                    <span className="text-[10px] text-text-muted">semula {lamaPerRoll}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
-      {drafts.length > 0 && (
+      </label>
+
+      {vendorCode && (
         <>
-          <div className="flex flex-col gap-2 rounded-md border border-border-subtle p-3">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-text-primary">Konfirmasi vendor {vendorName}</span>
-              <Button size="xs" variant="accent" onClick={() => void copyMessage()}>
-                Salin pesan untuk vendor
-              </Button>
-            </div>
-            <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
-              <label className="flex flex-col gap-1">
-                Nama kontak vendor yang mengonfirmasi <span className="text-danger-fg">*</span>
-                <input value={kontak} onChange={(e) => setKontak(e.target.value)} className="input text-[11.5px]" />
-              </label>
-              <label className="flex flex-col gap-1">
-                Waktu konfirmasi <span className="text-danger-fg">*</span>
-                <input type="datetime-local" value={waktu} onChange={(e) => setWaktu(e.target.value)} className="input text-[11.5px]" />
-              </label>
-            </div>
-            <label className="flex flex-col gap-1">
-              Catatan konfirmasi
-              <input value={catatan} onChange={(e) => setCatatan(e.target.value)} className="input text-[11.5px]" placeholder="Mis. vendor menyatakan 3 roll sudah di-resting dan sudah dimasukkan ke kolom lapangan" />
-            </label>
-            <FilePicker label="Bukti konfirmasi (tangkapan layar chat)" files={bukti} onChange={setBukti} />
+          <div className="font-semibold text-text-primary">2. Roll yang diubah — {vendorName}</div>
+          <div className="overflow-x-auto rounded-md border border-border-subtle">
+            <table className="w-full min-w-[860px] border-collapse">
+              <thead>
+                <tr className="bg-[#F7F9FB] text-left text-[10.5px] font-medium uppercase tracking-wider text-text-muted">
+                  <th className="px-3 py-2">Warna</th>
+                  <th className="px-3 py-2">Lengan</th>
+                  <th className="px-3 py-2">Aduan</th>
+                  <th className="px-3 py-2">Rasio sekarang (per roll)</th>
+                  <th className="px-3 py-2 text-right">Total roll</th>
+                  <th className="px-3 py-2 text-right">Sudah resting</th>
+                  <th className="px-3 py-2 text-right">Sudah di lapangan</th>
+                  <th className="px-3 py-2 text-right">Belum resting</th>
+                  <th className="px-3 py-2 text-right">Roll diubah</th>
+                </tr>
+              </thead>
+              <tbody>
+                {vendorRows.map((s) => {
+                  const p = pickOf(s.id);
+                  const avail = rollsAvailableForRasio(s, num(p.lapangan));
+                  const over = num(p.rolls) > avail + EPS_ROLL;
+                  return (
+                    <tr key={s.id} className="border-t border-[#F1F4F7]">
+                      <td className="px-3 py-2 font-semibold">{s.warna}</td>
+                      <td className="px-3 py-2">{s.lengan}</td>
+                      <td className="px-3 py-2 font-mono">{s.kode}</td>
+                      <td className="px-3 py-2 font-mono text-[11px]">{perRollText(s)}</td>
+                      <td className="px-3 py-2 text-right font-mono">{fmt(s.qtyRoll)}</td>
+                      <td className="px-3 py-2 text-right font-mono">{fmt(s.rested)}</td>
+                      <td className="px-3 py-2 text-right">
+                        <input value={p.lapangan} onChange={(e) => setPick(s.id, { lapangan: e.target.value })} inputMode="decimal" disabled={blocked} className="input w-[64px] text-right text-[11.5px]" />
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono font-semibold">{fmt(avail)}</td>
+                      <td className="px-3 py-2 text-right">
+                        <input
+                          value={p.rolls}
+                          onChange={(e) => setPick(s.id, { rolls: e.target.value })}
+                          inputMode="decimal"
+                          disabled={blocked || avail <= 0}
+                          placeholder="0"
+                          className={"input w-[64px] text-right text-[11.5px] " + (over ? "border-danger text-danger-fg" : "")}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-          <label className="flex flex-col gap-1">
-            Alasan perubahan <span className="text-danger-fg">*</span>
-            <textarea value={alasan} onChange={(e) => setAlasan(e.target.value)} rows={2} className="input text-[11.5px]" />
-          </label>
+
+          {selected.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <div className="font-semibold text-text-primary">3. File hasil perubahan</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="primary" size="md" onClick={() => inputRef.current?.click()} disabled={blocked}>
+                  Pilih file .xlsx
+                </Button>
+                <input ref={inputRef} type="file" accept=".xlsx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleFile(f); e.target.value = ""; }} />
+                <span className="font-mono text-text-muted">{fileName}</span>
+                <span className="text-text-muted">Total dipilih: {fmt(selected.reduce((s, r) => s + num(pickOf(r.id).rolls), 0))} roll</span>
+              </div>
+              {parseError && <div className="rounded-md border border-[#EFC9C4] bg-danger-bg px-3.5 py-2.5 text-danger-fg">{parseError}</div>}
+              {parsed && fileView.length > 0 && (
+                <div className="overflow-x-auto rounded-md border border-border-subtle">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="bg-[#F7F9FB] text-left text-[10.5px] font-medium uppercase tracking-wider text-text-muted">
+                        <th className="px-3 py-2">Aduan</th>
+                        <th className="px-3 py-2 text-right">Roll dipilih</th>
+                        <th className="px-3 py-2 text-right">Roll di file</th>
+                        <th className="px-3 py-2">Cocok</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {fileView.map((v) => (
+                        <tr key={v.key} className="border-t border-[#F1F4F7]">
+                          <td className="px-3 py-2">{v.label}</td>
+                          <td className="px-3 py-2 text-right font-mono">{fmt(v.dipilih)}</td>
+                          <td className="px-3 py-2 text-right font-mono">{fmt(v.file)}</td>
+                          <td className="px-3 py-2">{Math.abs(v.dipilih - v.file) <= EPS_ROLL ? <StatusPill tone="success">Ya</StatusPill> : <StatusPill tone="danger">Tidak</StatusPill>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {parsed && payload && errors.length === 0 && (
+            <>
+              <div className="rounded-md border border-border-subtle p-3">
+                <div className="font-semibold text-text-primary">Yang akan berubah</div>
+                <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                  {ringkasan.slice(0, -1).map((l, i) => (
+                    <li key={i}>{l}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="flex flex-col gap-2 rounded-md border border-border-subtle p-3">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-text-primary">4. Konfirmasi vendor {vendorName}</span>
+                  <Button size="xs" variant="accent" onClick={() => void copyMessage()}>
+                    Salin pesan untuk vendor
+                  </Button>
+                </div>
+                <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
+                  <label className="flex flex-col gap-1">
+                    Nama kontak vendor yang mengonfirmasi <span className="text-danger-fg">*</span>
+                    <input value={kontak} onChange={(e) => setKontak(e.target.value)} className="input text-[11.5px]" />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    Waktu konfirmasi <span className="text-danger-fg">*</span>
+                    <input type="datetime-local" value={waktu} onChange={(e) => setWaktu(e.target.value)} className="input text-[11.5px]" />
+                  </label>
+                </div>
+                <label className="flex flex-col gap-1">
+                  Catatan konfirmasi
+                  <input value={catatan} onChange={(e) => setCatatan(e.target.value)} className="input text-[11.5px]" placeholder="Mis. vendor menyatakan 3 roll sudah di-resting dan sudah dimasukkan ke kolom lapangan" />
+                </label>
+                <FilePicker label="Bukti konfirmasi (tangkapan layar chat)" files={bukti} onChange={setBukti} />
+              </div>
+              <label className="flex flex-col gap-1">
+                Alasan perubahan <span className="text-danger-fg">*</span>
+                <textarea value={alasan} onChange={(e) => setAlasan(e.target.value)} rows={2} className="input text-[11.5px]" />
+              </label>
+            </>
+          )}
           {errors.length > 0 && (
             <ul className="list-disc space-y-0.5 rounded-md border border-[#EFC9C4] bg-danger-bg py-2 pl-7 pr-3 text-danger-fg">
               {errors.map((e, i) => (
@@ -701,11 +832,13 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
               ))}
             </ul>
           )}
-          <div>
-            <Button variant="primary" size="md" disabled={busy || blocked || errors.length > 0} onClick={() => void submit()}>
-              {busy ? "Mengajukan…" : "Ajukan ke SCM02"}
-            </Button>
-          </div>
+          {parsed && (
+            <div>
+              <Button variant="primary" size="md" disabled={busy || blocked || errors.length > 0 || !payload} onClick={() => void submit()}>
+                {busy ? "Mengajukan…" : "Ajukan ke SCM02"}
+              </Button>
+            </div>
+          )}
         </>
       )}
     </div>

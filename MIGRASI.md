@@ -1,5 +1,10 @@
 # Migrasi Project — Status & Riwayat
 
+## Ubah rasio MRP berjalan: pilih vendor dulu, tabel roll, lalu unggah file hasil perubahan (2026-12-08, tanpa migration) [rasio-vendor]
+Owner: PPIC sudah tahu vendor, warna, dan roll yang mau diubah; tampilkan tabel roll sudah/belum resting, pilih jumlah roll, baru unggah file template MRP yang berisi hasil perubahan, jumlah roll file harus sama dengan yang dipilih.
+- `components/mrp/mrp-change-panel.tsx` (RasioForm ditulis ulang): 1) pilih vendor; 2) tabel per aduan (warna, lengan, aduan, rasio sekarang per roll, total roll, sudah resting ERP, sudah di lapangan, belum resting) dengan isian roll diubah; 3) unggah .xlsx template Import MRP. Rasio baru dibaca dari file (qty per size dibagi roll file, per kunci warna+lengan+aduan). Pemeriksaan: tiap aduan dipilih harus ada di file dengan jumlah roll sama, file tidak boleh berisi aduan yang tidak dipilih, vendor di file harus sama; tabel pencocokan roll dipilih vs roll file. Lalu ringkasan dari-apa-ke-apa, konfirmasi vendor, alasan, ajukan.
+- Server (`approveMrpChangeAction` dkk) dan payload tidak berubah. Mundur: `git revert` commit [rasio-vendor].
+
 ## Perubahan MRP yang sudah berjalan: PPIC mengajukan sendiri, SCM02 menyetujui, tercatat dari-apa-ke-apa (2026-12-08, migration 0097) [mrp-perubahan]
 Owner: perubahan MRP berjalan (tambah warna, ubah rasio) jangan lagi lewat SQL; PPIC mengubah sendiri di aplikasi, data baru berubah setelah SCM02 menyetujui, dan warna baru "disematkan" ke PO yang ada (bukan PO susulan).
 - **Migration `0097_mrp_change_requests.sql`** (hanya menambah tabel, dijalankan manual SEBELUM kode tayang): `mrp_change_requests` (jenis TAMBAH_WARNA / UBAH_RASIO, status DRAFT, WAITING_SCM, APPROVED, REJECTED, WITHDRAWN, isi permintaan, ringkasan dari-apa-ke-apa, laporan penerapan; indeks unik: satu MRP hanya satu permintaan terbuka) dan `mrp_change_files` (invoice supplier, bukti bayar, bukti konfirmasi vendor).
