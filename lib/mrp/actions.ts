@@ -6098,10 +6098,11 @@ async function setKoliEkspedisiResiGroupImpl(
 
   // Owner 2026-11-13: nomor koli tidak boleh sama di dalam satu resi. Koli yang dicentang untuk satu resi (bisa dari beberapa MRP) harus bernomor berbeda; yang
   // kembar ditolak sebelum ada yang ditulis. Nomor yang sama di resi BERBEDA tetap boleh.
+  // Revisi owner 2026-12-08: nomor yang sama pada MRP BERBEDA dalam satu resi boleh; kembar hanya kalau nomor dan MRP sama.
   const dupNos = duplicateKoliNumbers(validRows.map((r) => ({ noKoli: r.no_koli, mrpId: r.mrp_id })));
   if (dupNos.length > 0) {
     throw new Error(
-      `Nomor koli ${dupNos.map((d) => `${d.no}${d.mrpIds.length > 1 ? ` (MRP ${d.mrpIds.join(", ")})` : ""}`).join(", ")} dipakai lebih dari satu koli dalam resi ini. Nomor koli tidak boleh sama dalam satu resi. Ubah nomor koli lewat Edit, atau kirim koli yang bernomor sama dengan resi terpisah.`
+      `Nomor koli ${dupNos.map((d) => `${d.no}${d.mrpIds.length > 0 ? ` (MRP ${d.mrpIds.join(", ")})` : ""}`).join(", ")} dipakai lebih dari satu koli pada MRP yang sama dalam resi ini. Nomor koli tidak boleh sama untuk MRP yang sama dalam satu resi. Ubah nomor koli lewat Edit, atau kirim koli yang bernomor sama dengan resi terpisah.`
     );
   }
 

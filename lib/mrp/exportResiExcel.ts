@@ -85,7 +85,8 @@ export function mergeResiItems(items: ResiItem[]): ResiItem[] {
   const out = new Map<string, ResiItem & { nilai: number }>();
   for (const it of items) {
     const withHpp = it.kind !== "REJECT" && it.hppPerItem > 0;
-    const key = [koliOf(it), warnaWithUsia(it.warna, it.usia), it.lengan, it.size, it.kind, withHpp ? "H" : "-"].join("|");
+    // Kunci memakai id koli (bukan nomor): satu resi boleh memuat nomor koli yang sama dari MRP berbeda (owner 2026-12-08) dan itu koli yang berbeda.
+    const key = [it.deliveryKoliId ?? koliOf(it), warnaWithUsia(it.warna, it.usia), it.lengan, it.size, it.kind, withHpp ? "H" : "-"].join("|");
     const cur = out.get(key);
     if (cur) {
       cur.qty += it.qty;

@@ -592,9 +592,10 @@ function PengirimanContent({ vendorId }: { vendorId: string }) {
 
   // Owner 2026-11-13: nomor koli tidak boleh sama di dalam satu resi. Koli yang dicentang akan menjadi satu resi, jadi nomornya harus berbeda; yang kembar
   // ditandai dan tombol "Set Ekspedisi & Resi" dinonaktifkan (server menolak juga). Nomor yang sama di resi berbeda tetap boleh.
+  // Revisi owner 2026-12-08: nomor yang sama pada MRP BERBEDA dalam satu resi boleh; kembar hanya kalau nomor dan MRP sama.
   const selectedDupNos = duplicateKoliNumbers(deliveryKolis.filter((k) => selectedForEkspedisi.has(k.id)).map((k) => ({ noKoli: k.noKoli, mrpId: k.mrpId })));
   function dupKoliMessage(dups: { no: string; mrpIds: string[] }[]): string {
-    return `Nomor koli ${dups.map((d) => `${d.no}${d.mrpIds.length > 1 ? ` (MRP ${d.mrpIds.join(", ")})` : ""}`).join(", ")} dipilih lebih dari satu kali. Nomor koli tidak boleh sama dalam satu resi. Ubah nomor koli lewat Edit, atau kirim koli yang bernomor sama dengan resi terpisah.`;
+    return `Nomor koli ${dups.map((d) => `${d.no}${d.mrpIds.length > 0 ? ` (MRP ${d.mrpIds.join(", ")})` : ""}`).join(", ")} dipilih lebih dari satu kali pada MRP yang sama. Nomor koli tidak boleh sama untuk MRP yang sama dalam satu resi. Ubah nomor koli lewat Edit, atau kirim koli yang bernomor sama dengan resi terpisah.`;
   }
 
   function openEkspedisiDialog(koliIds: string[]) {
@@ -1151,7 +1152,7 @@ function PengirimanContent({ vendorId }: { vendorId: string }) {
               <div className="mt-2">
                 {selectedDupNos.length > 0 && (
                   <div className="mb-2 rounded-md border border-danger-fg/30 bg-danger-bg/40 px-3 py-2 font-sans text-[11.5px] text-danger-fg">
-                    Nomor koli {selectedDupNos.map((d) => `${d.no}${d.mrpIds.length > 1 ? ` (MRP ${d.mrpIds.join(", ")})` : ""}`).join(", ")} dipilih lebih dari satu kali. Nomor koli tidak boleh sama dalam satu resi: hilangkan centang salah satunya, atau ubah nomornya lewat Edit.
+                    Nomor koli {selectedDupNos.map((d) => `${d.no}${d.mrpIds.length > 0 ? ` (MRP ${d.mrpIds.join(", ")})` : ""}`).join(", ")} dipilih lebih dari satu kali pada MRP yang sama. Nomor koli tidak boleh sama untuk MRP yang sama dalam satu resi: hilangkan centang salah satunya, atau ubah nomornya lewat Edit.
                   </div>
                 )}
                 <button

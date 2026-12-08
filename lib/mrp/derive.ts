@@ -2482,21 +2482,22 @@ export function compareNoKoli(a?: string, b?: string): number {
 }
 
 /** Nomor koli yang kembar di antara koli yang akan dikirim dalam SATU resi (owner 2026-11-13: nomor koli tidak boleh sama di resi yang sama). Dibandingkan lewat
- *  `formatNoKoli` ("007", "7", "koli 7" dianggap sama). Mengembalikan satu entri per nomor yang muncul lebih dari sekali, berurutan menurut nomor. Nomor kosong dilewati. */
+ *  `formatNoKoli` ("007", "7", "koli 7" dianggap sama). Mengembalikan satu entri per nomor yang muncul lebih dari sekali, berurutan menurut nomor. Nomor kosong dilewati.
+ *  Revisi owner 2026-12-08: nomor yang sama pada MRP BERBEDA boleh (mis. koli 32 W42 dan koli 32 W44 dalam satu resi); kembar hanya kalau nomor DAN MRP sama. */
 export function duplicateKoliNumbers(kolis: { noKoli?: string | null; mrpId?: string | null }[]): { no: string; count: number; mrpIds: string[] }[] {
-  const byNo = new Map<string, { count: number; mrpIds: string[] }>();
+  const byNo = new Map<string, { no: string; count: number; mrpIds: string[] }>();
   for (const k of kolis) {
     const no = formatNoKoli(k.noKoli).toLowerCase();
     if (!no) continue;
-    const cur = byNo.get(no) ?? { count: 0, mrpIds: [] };
+    const key = `${no}||${k.mrpId ?? ""}`;
+    const cur = byNo.get(key) ?? { no, count: 0, mrpIds: [] };
     cur.count += 1;
     if (k.mrpId && !cur.mrpIds.includes(k.mrpId)) cur.mrpIds.push(k.mrpId);
-    byNo.set(no, cur);
+    byNo.set(key, cur);
   }
-  return Array.from(byNo.entries())
-    .filter(([, v]) => v.count > 1)
-    .map(([no, v]) => ({ no, ...v }))
-    .sort((a, b) => compareNoKoli(a.no, b.no));
+  return Array.from(byNo.values())
+    .filter((v) => v.count > 1)
+    .sort((a, b) => compareNoKoli(a.no, b.no) || (a.mrpIds[0] ?? "").localeCompare(b.mrpIds[0] ?? ""));
 }
 
 export function formatDateTime(iso?: string): string {
