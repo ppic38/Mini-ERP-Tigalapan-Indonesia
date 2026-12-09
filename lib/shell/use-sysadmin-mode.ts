@@ -1,6 +1,5 @@
 "use client";
 
-import { SYSADMIN_AKSES_SEMUA_MODUL } from "@/lib/internal-auth";
 import { isSysadminActive, useInternalAuthStore } from "@/lib/internal-auth-store";
 
 /** True kalau MODE SYSADMIN sedang aktif: Sysadmin terbuka DAN identitas aktif di browser ini Sysadmin
@@ -12,6 +11,11 @@ import { isSysadminActive, useInternalAuthStore } from "@/lib/internal-auth-stor
 export function useSysadminMode(): boolean {
   const unlockedRoles = useInternalAuthStore((s) => s.unlockedRoles);
   const activeIdentity = useInternalAuthStore((s) => s.activeIdentity);
-  // 2026-12-09 (owner): selama SYSADMIN_AKSES_SEMUA_MODUL mati, tombol koreksi di halaman modul dan pilihan vendor Sysadmin tidak muncul.
-  return SYSADMIN_AKSES_SEMUA_MODUL && isSysadminActive(unlockedRoles, activeIdentity);
+  // [NONAKTIF-SYSADMIN] 2026-12-09 (owner): tombol koreksi Sysadmin di halaman modul dan pilihan vendor DINONAKTIFKAN (selalu false).
+  // Mengaktifkan lagi: hapus `return false` dan buka komentar di bawahnya (jangan lupa `void` untuk variabel yang tidak terpakai bila perlu).
+  void unlockedRoles;
+  void activeIdentity;
+  void isSysadminActive;
+  return false;
+  // return isSysadminActive(unlockedRoles, activeIdentity);
 }

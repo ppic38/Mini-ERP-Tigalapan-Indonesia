@@ -14,7 +14,7 @@ import { isSysadminActive, useInternalAuthStore } from "@/lib/internal-auth-stor
 import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
 import { vendorHasPageAccess } from "@/lib/mrp/vendorPages";
 import { seenPoKey, useSeenPoIds } from "@/lib/shell/seen-po";
-import { SYSADMIN_AKSES_SEMUA_MODUL, halamanSysadminTanpaSnapshot, type InternalRole } from "@/lib/internal-auth";
+import type { InternalRole } from "@/lib/internal-auth";
 import {
   GOOGLE_SHEET_URLS,
   fetchGoogleSheetCsv,
@@ -125,9 +125,11 @@ export function AppShell({
   // Sysadmin yang lupa di-logout tidak lagi menimpa tampilan modul/vendor yang login sesudahnya.
   const activeIdentity = useInternalAuthStore((s) => s.activeIdentity);
   const setActiveIdentity = useInternalAuthStore((s) => s.setActiveIdentity);
-  // 2026-12-09 (owner): selama SYSADMIN_AKSES_SEMUA_MODUL mati (lib/internal-auth.ts), mode Sysadmin hanya berlaku di halaman Sysadmin
-  // sendiri; halaman modul lain dilayani sebagai modulnya (butuh login modul itu) dan portal vendor tidak lagi dibuka lewat Sysadmin.
-  const sysadminMode = (isGated || role === "vendorMaklon") && isSysadminActive(unlockedRoles, activeIdentity) && (SYSADMIN_AKSES_SEMUA_MODUL || role === "sysadmin");
+  // [NONAKTIF-SYSADMIN] 2026-12-09 (owner): mode Sysadmin hanya berlaku di halaman Sysadmin sendiri; halaman modul lain dilayani sebagai modulnya (butuh
+  // login modul itu) dan portal vendor tidak lagi dibuka lewat Sysadmin. Mengaktifkan lagi: pakai baris yang dikomentari.
+  const halamanSysadmin: boolean = role === "sysadmin"; // anotasi `boolean` disengaja: mencegah TypeScript mempersempit `role` di bawah
+  const sysadminMode = (isGated || role === "vendorMaklon") && isSysadminActive(unlockedRoles, activeIdentity) && halamanSysadmin;
+  // const sysadminMode = (isGated || role === "vendorMaklon") && isSysadminActive(unlockedRoles, activeIdentity);
   const authorized = !isGated || sysadminMode || unlockedRoles.includes(role as InternalRole);
 
   useEffect(() => {
@@ -307,13 +309,13 @@ export function AppShell({
   }
   return badgeOverrides;
   }
-  // 2026-12-09 (owner: Sysadmin lambat): badge semua modul hanya dihitung bila saklar akses semua modul menyala; sidebar Sysadmin
-  // yang sekarang hanya memuat grup Sysadmin tidak punya badge.
-  const badgeOverrides: Record<string, number> | undefined = sysadminMode
-    ? SYSADMIN_AKSES_SEMUA_MODUL
-      ? Object.assign({}, ...SYSADMIN_GROUP_ORDER.map((r) => computeBadges(r) ?? {}))
-      : undefined
-    : computeBadges(role);
+  // [NONAKTIF-SYSADMIN] 2026-12-09 (owner: Sysadmin lambat): badge semua modul tidak dihitung; sidebar Sysadmin yang sekarang hanya memuat grup Sysadmin
+  // tidak punya badge. Mengaktifkan lagi: pakai blok yang dikomentari (dan hapus `undefined`).
+  const badgeOverrides: Record<string, number> | undefined = sysadminMode ? undefined : computeBadges(role);
+  // const badgeOverrides: Record<string, number> | undefined = sysadminMode
+  //   ? Object.assign({}, ...SYSADMIN_GROUP_ORDER.map((r) => computeBadges(r) ?? {}))
+  //   : computeBadges(role);
+  void SYSADMIN_GROUP_ORDER;
 
   // Dipanggil sebelum return awal di bawah (aturan urutan hook React).
   useForceLightTheme(role === "vendorMaklon" && !sysadminMode);
@@ -450,7 +452,8 @@ export function AppShell({
         {vendorShell && <VendorPoSwitch items={sidebarItems} activeHref={activeHref} />}
         </div>
         <div className={"flex min-w-0 flex-1 flex-col gap-3.5 px-4 py-4 sm:px-[22px]" + (vendorShell ? " vp-wrap max-md:gap-5 max-md:pb-28" : "")}>
-          {hydrated || halamanSysadminTanpaSnapshot(pathname) ? (
+          {/* [NONAKTIF-SYSADMIN] halaman /sysadmin/* tidak menunggu snapshot data. Mengaktifkan lagi: pakai `hydrated ? (` saja. */}
+          {hydrated || pathname === "/sysadmin" || pathname.startsWith("/sysadmin/") ? (
             children
           ) : (
             <div className="flex flex-1 items-center justify-center py-20">
