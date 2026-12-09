@@ -5,6 +5,7 @@ import { DataTable, aggDistinct, aggSum, type ColumnDef, type FilterDef } from "
 import { SidePanel } from "@/components/ui/side-panel";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { ClosePoReasonModal } from "@/components/mrp/close-po-reason-modal";
+import { PilihPoBuatPvModal } from "@/components/procurement/pilih-po-buat-pv-modal";
 import { PayingVoucherWizard } from "@/components/mrp/paying-voucher-wizard";
 import { SetDeliveryInvoiceModal } from "@/components/procurement/set-delivery-invoice-modal";
 import { Button } from "@/components/ui/button";
@@ -100,6 +101,8 @@ export function PayingVoucherMaterialPanel() {
   const [selectedPoId, setSelectedPoId] = useState<string | null>(null);
   const [afterSubmitPoId, setAfterSubmitPoId] = useState<string | null>(null);
   const [closingPoId, setClosingPoId] = useState<string | null>(null);
+  // Buat PV dari baris kelompok (No. MRP / Supplier): pilih PO dulu lewat popup (owner 2026-12-09); kelompok yang hanya berisi satu PO langsung dibuka.
+  const [pickPos, setPickPos] = useState<{ title: string; poIds: string[] } | null>(null);
   // Set Delivery dari panel rincian invoice (owner 2026-12-01): invoice yang popup-nya sedang dibuka. Popup dan aksinya sama dengan di Material Tracking.
   const [deliverInvoice, setDeliverInvoice] = useState<RawMaterialInvoice | null>(null);
   // Upload banyak invoice (2026-10-18): antrean PDF untuk SATU PO. Invoice diproses satu per satu -- begitu PV tersimpan,
@@ -245,6 +248,19 @@ export function PayingVoucherMaterialPanel() {
     { label: "Supplier", options: uniqSorted(openPOs.map((p) => supplierOf(p.supplier))), test: (p, v) => supplierOf(p.supplier) === v },
     { label: "Vendor", options: uniqSorted(openPOs.map((p) => vendorName(p.vendorProduksi))), test: (p, v) => vendorName(p.vendorProduksi) === v },
   ];
+  const openBuatPv = (poId: string) => {
+    setPickPos(null);
+    setQueue(null);
+    setSelectedPoId(poId);
+    setAfterSubmitPoId(null);
+  };
+  const buatPvDariKelompok = (rows: MaterialPO[]) => {
+    if (rows.length === 1) return openBuatPv(rows[0].id);
+    const mrps = uniqSorted(rows.map((p) => p.mrpId));
+    const sups = uniqSorted(rows.map((p) => supplierOf(p.supplier)));
+    const title = [mrps.length === 1 ? mrps[0] : `${mrps.length} MRP`, sups.length === 1 ? sups[0] : ""].filter(Boolean).join(" · ");
+    setPickPos({ title, poIds: rows.map((p) => p.id) });
+  };
   const openColumns: ColumnDef<MaterialPO>[] = [
     // Owner 2026-12-03: No. MRP disembunyikan bawaan (sudah jadi kelompok), tetap bisa dinyalakan dari menu Kolom.
     { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((p) => p.mrpId, "MRP"), render: (p) => <span className="font-mono">{p.mrpId}</span> },
@@ -258,17 +274,17 @@ export function PayingVoucherMaterialPanel() {
       key: "aksi",
       label: "Aksi",
       default: true,
+      // Baris kelompok: Buat PV membuka popup pilih supplier / PO dulu (Close tetap hanya per PO).
+      aggregate: (rows) => (
+        <span className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <Button onClick={() => buatPvDariKelompok(rows)} variant="primary" size="xs" title="Pilih supplier / PO dulu, lalu buat Paying Voucher-nya">
+            Buat PV ({rows.length})
+          </Button>
+        </span>
+      ),
       render: (p) => (
         <span className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-          <Button
-            onClick={() => {
-              setQueue(null);
-              setSelectedPoId(p.id);
-              setAfterSubmitPoId(null);
-            }}
-            variant="primary"
-            size="xs"
-          >
+          <Button onClick={() => openBuatPv(p.id)} variant="primary" size="xs">
             Buat PV
           </Button>
           <Button onClick={() => setClosingPoId(p.id)} variant="danger" size="xs">
@@ -566,6 +582,17 @@ export function PayingVoucherMaterialPanel() {
           />
         )}
       </SidePanel>
+
+      {pickPos && (
+        <PilihPoBuatPvModal
+          title={pickPos.title}
+          pos={openPOs.filter((p) => pickPos.poIds.includes(p.id))}
+          supplierOf={supplierOf}
+          vendorName={vendorName}
+          onPick={openBuatPv}
+          onClose={() => setPickPos(null)}
+        />
+      )}
 
       {deliverInvoice && <SetDeliveryInvoiceModal invoice={deliverInvoice} beforePayment={deliverInvoice.status === "INVOICED"} onClose={() => setDeliverInvoice(null)} />}
 
