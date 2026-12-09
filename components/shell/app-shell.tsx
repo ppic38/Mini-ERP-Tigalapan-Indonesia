@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "@/components/shell/sidebar";
 import { Topbar } from "@/components/shell/topbar";
 import { useForceLightTheme } from "@/components/shell/theme-toggle";
@@ -14,7 +14,7 @@ import { isSysadminActive, useInternalAuthStore } from "@/lib/internal-auth-stor
 import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
 import { vendorHasPageAccess } from "@/lib/mrp/vendorPages";
 import { seenPoKey, useSeenPoIds } from "@/lib/shell/seen-po";
-import { SYSADMIN_AKSES_SEMUA_MODUL, type InternalRole } from "@/lib/internal-auth";
+import { SYSADMIN_AKSES_SEMUA_MODUL, halamanSysadminTanpaSnapshot, type InternalRole } from "@/lib/internal-auth";
 import {
   GOOGLE_SHEET_URLS,
   fetchGoogleSheetCsv,
@@ -103,6 +103,7 @@ export function AppShell({
   const hydrated = useMrpStore((s) => s.hydrated);
 
   const router = useRouter();
+  const pathname = usePathname();
   const unlockedRoles = useInternalAuthStore((s) => s.unlockedRoles);
   const internalActors = useInternalAuthStore((s) => s.actors);
   const logoutInternal = useInternalAuthStore((s) => s.logout);
@@ -306,8 +307,12 @@ export function AppShell({
   }
   return badgeOverrides;
   }
+  // 2026-12-09 (owner: Sysadmin lambat): badge semua modul hanya dihitung bila saklar akses semua modul menyala; sidebar Sysadmin
+  // yang sekarang hanya memuat grup Sysadmin tidak punya badge.
   const badgeOverrides: Record<string, number> | undefined = sysadminMode
-    ? Object.assign({}, ...SYSADMIN_GROUP_ORDER.map((r) => computeBadges(r) ?? {}))
+    ? SYSADMIN_AKSES_SEMUA_MODUL
+      ? Object.assign({}, ...SYSADMIN_GROUP_ORDER.map((r) => computeBadges(r) ?? {}))
+      : undefined
     : computeBadges(role);
 
   // Dipanggil sebelum return awal di bawah (aturan urutan hook React).
@@ -445,7 +450,7 @@ export function AppShell({
         {vendorShell && <VendorPoSwitch items={sidebarItems} activeHref={activeHref} />}
         </div>
         <div className={"flex min-w-0 flex-1 flex-col gap-3.5 px-4 py-4 sm:px-[22px]" + (vendorShell ? " vp-wrap max-md:gap-5 max-md:pb-28" : "")}>
-          {hydrated ? (
+          {hydrated || halamanSysadminTanpaSnapshot(pathname) ? (
             children
           ) : (
             <div className="flex flex-1 items-center justify-center py-20">

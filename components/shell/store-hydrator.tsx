@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { useMrpStore } from "@/lib/mrp/store";
+import { halamanSysadminTanpaSnapshot } from "@/lib/internal-auth";
 import { syncVendorSheetsIfDueAction } from "@/lib/mrp/actions";
 
 // Jarak minimum antar pemeriksaan "sudah waktunya baca spreadsheet vendor?" dari satu tab (server sendiri juga membatasi 5 menit per vendor).
@@ -67,7 +68,9 @@ const PUBLIC_HYDRATE_SKIP = ["/", "/vendor-maklon/login"];
 
 export function StoreHydrator() {
   const pathname = usePathname();
-  const onPublicPage = PUBLIC_HYDRATE_SKIP.includes(pathname);
+  // 2026-12-09 (owner: modul Sysadmin sangat lambat dimuat): halaman /sysadmin/* tidak memuat snapshot sama sekali (lihat
+  // halamanSysadminTanpaSnapshot, lib/internal-auth.ts). Pindah ke halaman modul lain mengubah nilai ini sehingga effect jalan lagi dan memuat data.
+  const onPublicPage = PUBLIC_HYDRATE_SKIP.includes(pathname) || halamanSysadminTanpaSnapshot(pathname);
   // Fix (feedback batch 2026-09-10, item 6/10 "tombol ngeflick"): dulu fetch di sini LANGSUNG
   // manggil getFlowSnapshotAction() + hydrate() (set() mentah) -- sama sekali di luar guard
   // `inFlightWriteCount` yang dipakai jalur backgroundRefresh (lib/mrp/store.ts) untuk mencegah

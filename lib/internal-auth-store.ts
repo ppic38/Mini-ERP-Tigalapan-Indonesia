@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { InternalRole } from "./internal-auth";
+import { SYSADMIN_AKSES_SEMUA_MODUL, type InternalRole } from "./internal-auth";
 import { loginInternalAction, loginInternalUserAction, logoutInternalAction } from "./auth/actions";
 import { useMrpStore } from "./mrp/store";
 
@@ -60,14 +60,15 @@ export const useInternalAuthStore = create<InternalAuthState>()(
         // StoreHydrator sekarang cuma fetch snapshot sekali saat mount + saat fokus/poll berkala
         // (lihat components/shell/store-hydrator.tsx, demi navigasi antar halaman yang cepat) --
         // tanpa baris ini, halaman pertama setelah login akan kosong sampai fokus/poll berikutnya.
-        void useMrpStore.getState().refresh();
+        // 2026-12-09 (owner: Sysadmin lambat): login Sysadmin tidak memuat snapshot data selama saklar akses semua modul mati.
+        if (role !== "sysadmin" || SYSADMIN_AKSES_SEMUA_MODUL) void useMrpStore.getState().refresh();
         return true;
       },
       loginUser: async (role, username, password) => {
         const result = await loginInternalUserAction(role, username, password);
         if (!result.ok) return false;
         set({ unlockedRoles: Array.from(new Set([...get().unlockedRoles, role])), actors: { ...get().actors, [role]: result.actor }, activeIdentity: role });
-        void useMrpStore.getState().refresh();
+        if (role !== "sysadmin" || SYSADMIN_AKSES_SEMUA_MODUL) void useMrpStore.getState().refresh();
         return true;
       },
       logout: (role) => {

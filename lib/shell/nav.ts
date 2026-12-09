@@ -89,7 +89,8 @@ export const NAV: Record<RoleKey, RoleNav> = {
       // Panduan Vendor (owner 2026-10-22): kelola video/gambar/tautan tutorial yang tampil di halaman Panduan portal Vendor.
       { label: "Panduan Vendor", href: "/sysadmin/panduan" },
       // Kirim ke WOS (owner 2026-11-05): pantau antrean pengiriman resi ke WOS, kirim ulang resi lama, coba lagi yang gagal.
-      { label: "Kirim ke WOS", href: "/sysadmin/wos" },
+      // Menu dihapus 2026-12-09 (owner); halaman /sysadmin/wos dan integrasinya tidak diubah (masih bisa dibuka lewat URL).
+      // { label: "Kirim ke WOS", href: "/sysadmin/wos" },
       { label: "Log Audit", href: "/sysadmin/audit-log" },
     ],
   },

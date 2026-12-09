@@ -11,6 +11,13 @@ export type InternalRole = "ppic" | "procurement" | "finance" | "scm" | "gm" | "
  *  useSysadminMode. Mengembalikan akses cukup mengubah nilai ini jadi `true`; tidak ada data atau migration yang terlibat. */
 export const SYSADMIN_AKSES_SEMUA_MODUL = false;
 
+/** Halaman Sysadmin sendiri (/sysadmin/*) bekerja lewat Server Action langsung dan TIDAK memakai data bersama (snapshot ~30 tabel
+ *  di useMrpStore). Selama saklar di atas mati, halaman itu tidak menunggu / mengunduh snapshot (jauh lebih ringan); saklar menyala =
+ *  perilaku lama (snapshot dimuat di semua halaman). Dipakai StoreHydrator, AppShell, dan login Sysadmin. */
+export function halamanSysadminTanpaSnapshot(pathname: string): boolean {
+  return !SYSADMIN_AKSES_SEMUA_MODUL && (pathname === "/sysadmin" || pathname.startsWith("/sysadmin/"));
+}
+
 export type InternalAccount = {
   role: InternalRole;
   label: string;
