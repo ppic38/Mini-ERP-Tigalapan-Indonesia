@@ -1,7 +1,7 @@
 "use client";
 
 import { PicText } from "@/components/mrp/actor-tag";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { ColumnMenu, useColumnVisibility } from "@/components/ui/column-menu";
 import { Info } from "lucide-react";
 import { NumberInput } from "@/components/mrp/number-input";
@@ -52,6 +52,8 @@ import { RESTING_TARGET_MINUTES } from "@/lib/mrp/seed";
 import { SysadminBatchActions } from "@/components/sysadmin/batch-corrections";
 import type { AduanPolaRow, Lengan, ProductionBatch, Usia } from "@/lib/mrp/types";
 import { knownSizesForMrp } from "@/components/mrp/rework-parts";
+import { KategoriBanner } from "@/components/vendor-maklon/kategori-banner";
+import { jenisTampilanOf, kelompokLabel, sortByJenis } from "@/lib/mrp/kategoriTampilan";
 
 /** Item 3.2 (feedback batch 2026-09-04): kompres foto bukti di BROWSER sebelum dikirim ke Server
  *  Action (limit body 1 MB default Next.js, lihat next.config.ts) -- resize ke sisi terpanjang maks
@@ -1167,10 +1169,14 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                         {wt.length === 0 && <div className="px-4 py-4 text-center font-sans text-xs text-text-muted">Tidak ada warna lengan {len} di MRP ini.</div>}
                         {/* HP: daftar maksimal 5 baris, sisanya digulir di dalam kotak (lihat .vp-aduan-list). */}
                         <div className="vp-aduan-list">
-                        {wt.map((w) => {
+                        {sortByJenis(wt, (w) => jenisTampilanOf(selectedMrpId, w.warna, len, mrpDetails)).map((w, wi, wtSorted) => {
+                          const jenisW = jenisTampilanOf(selectedMrpId, w.warna, len, mrpDetails);
+                          const bannerW = wi === 0 || jenisTampilanOf(selectedMrpId, wtSorted[wi - 1].warna, len, mrpDetails) !== jenisW;
                           const open = warnaOpen === len + "|" + w.warna;
                           return (
-                            <div key={w.warna} className="border-b border-[#F1F4F7] last:border-b-0">
+                            <Fragment key={w.warna}>
+                            {bannerW && <KategoriBanner label={kelompokLabel(selectedMrpId, jenisW)} />}
+                            <div className="border-b border-[#F1F4F7] last:border-b-0">
                               <div className={"vp-aduan m-stack m-grid2 grid grid-cols-6 items-center gap-2 px-4 py-[11px] font-sans text-xs text-[#31414F] " + (open ? "bg-[#F3F8FE]" : "")}>
                                 <span className="font-medium">{w.warna}</span>
                                 <span data-label="Roll aduan MRP" className="text-right font-mono font-semibold text-info-fg">{w.total}</span>
@@ -1217,6 +1223,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                                 </div>
                               )}
                             </div>
+                            </Fragment>
                           );
                         })}
                         </div>
@@ -1235,12 +1242,17 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                 </div>
                 {gl.length === 0 && <div className="px-4 py-4 text-center font-sans text-xs text-text-muted">Tidak ada aduan pola lengan {len} di MRP ini.</div>}
                 <div className="vp-aduan-list">
-                {gl.map((g) => {
+                {sortByJenis(gl, (g) => jenisTampilanOf(selectedMrpId, g.rows[0]?.warna ?? "", g.lengan, mrpDetails)).map((g, gi, glSorted) => {
+                  // Pengelompokan tampilan per jenis produk (REGULER / RIB / TUNIK / KIDS), owner 2026-12-09.
+                  const jenisG = jenisTampilanOf(selectedMrpId, g.rows[0]?.warna ?? "", g.lengan, mrpDetails);
+                  const bannerG = gi === 0 || jenisTampilanOf(selectedMrpId, glSorted[gi - 1].rows[0]?.warna ?? "", glSorted[gi - 1].lengan, mrpDetails) !== jenisG;
                   const key = g.kode + "|" + g.lengan;
                   const isSel = selectedGroupKey === key;
                   const mismatchHint = g.totalMissing > 0 ? (g.rows.map((r) => notStartedHint(r.warna)).find((h) => !!h) ?? null) : null;
                   return (
-                    <div key={key} className={"vp-aduan m-stack m-grid2 grid grid-cols-6 items-center gap-2 border-b border-[#F1F4F7] px-4 py-[11px] font-sans text-xs text-[#31414F] last:border-b-0 " + (isSel ? "bg-[#F3F8FE]" : "")}>
+                    <Fragment key={key}>
+                    {bannerG && <KategoriBanner label={kelompokLabel(selectedMrpId, jenisG)} />}
+                    <div className={"vp-aduan m-stack m-grid2 grid grid-cols-6 items-center gap-2 border-b border-[#F1F4F7] px-4 py-[11px] font-sans text-xs text-[#31414F] last:border-b-0 " + (isSel ? "bg-[#F3F8FE]" : "")}>
                       <span className="font-mono font-medium">{g.kode}</span>
                       <span data-label="Roll aduan MRP" className="text-right font-mono font-semibold text-info-fg">{g.totalQty}</span>
                       <span data-label="Roll diterima" className={"text-right font-mono font-semibold " + (g.totalAvailable > 0 ? "text-info-fg" : "text-danger-fg")}>{g.totalAvailable}</span>
@@ -1262,6 +1274,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                         </button>
                       </span>
                     </div>
+                    </Fragment>
                   );
                 })}
                 </div>
@@ -1354,7 +1367,9 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                     {visibleSessions.length > 0 && filteredSessions.length === 0 && (
                       <div className="px-4 py-5 text-center font-sans text-[13px] text-text-muted">Tidak ada sesi resting yang cocok dengan filter.</div>
                     )}
-                    {filteredSessions.map((g) => {
+                    {sortByJenis(filteredSessions, (g) => jenisTampilanOf(g.mrpId, g.batches[0]?.warna ?? "", g.lengan, mrpDetails)).map((g, gi, fsSorted) => {
+              const jenisS = jenisTampilanOf(g.mrpId, g.batches[0]?.warna ?? "", g.lengan, mrpDetails);
+              const bannerS = gi === 0 || jenisTampilanOf(fsSorted[gi - 1].mrpId, fsSorted[gi - 1].batches[0]?.warna ?? "", fsSorted[gi - 1].lengan, mrpDetails) !== jenisS;
               const isExpanded = expandedSessions.has(g.key);
               const detail = mrpDetails.find((d) => d.mrp.id === g.mrpId);
               const distinctWarna = Array.from(new Set(g.batches.map((b) => b.warna))).join(", ");
@@ -1372,7 +1387,9 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
               const groupYieldPct = filledCount === g.batches.length && totalTarget > 0 ? (totalActual / totalTarget) * 100 : null;
               const groupYieldAlert = groupYieldPct !== null && groupYieldPct < YIELD_ALERT_THRESHOLD_PCT;
               return (
-                <div key={g.key} className="border-b border-[#F1F4F7] last:border-b-0">
+                <Fragment key={g.key}>
+                {bannerS && <KategoriBanner label={kelompokLabel(g.mrpId, jenisS)} />}
+                <div className="border-b border-[#F1F4F7] last:border-b-0">
                   <div className="vp-sess m-stack m-grid2 grid items-center gap-x-5 px-4 py-[11px] font-sans text-xs text-[#31414F]" style={{ gridTemplateColumns: sessionGrid, minWidth: sessionMinW }}>
                     <span className="flex flex-col gap-0.5">
                       <span className="font-mono font-medium">
@@ -1563,6 +1580,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                     />
                   )}
                 </div>
+                </Fragment>
               );
                     })}
               </>

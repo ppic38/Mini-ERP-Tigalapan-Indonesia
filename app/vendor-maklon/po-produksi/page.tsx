@@ -18,6 +18,8 @@ import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import type { AduanPolaRow, MaklonPO } from "@/lib/mrp/types";
 import type { MrpDetail } from "@/lib/mrp/store";
 import { seenPoKey, useMarkPoSeen } from "@/lib/shell/seen-po";
+import { KategoriBanner } from "@/components/vendor-maklon/kategori-banner";
+import { jenisTampilanOfKategori, kategoriMentahOf, kelompokLabel, sortByJenis } from "@/lib/mrp/kategoriTampilan";
 
 /** Item revisi 2026-09-22 (owner: "astaga buat diclick baru tampil informasinya tiap hierarki") --
  *  dulu (revisi sebelumnya di hari yang sama) langsung tampil SEMUA size sekaligus begitu baris PO
@@ -291,13 +293,15 @@ function KategoriDetailModal({ kategori, rows, onClose }: { kategori: string; ro
  *  status selesai, dan harga maklon Master Data per kategori. Tertutup secara default -- dibuka lewat klik; klik baris
  *  kategori membuka popup rincian per warna. "Dipakai tagihan" = harga per lengan yang saat ini dipakai PO/invoice
  *  (belum membedakan kategori), ditandai kuning kalau beda dari harga Master Data kategori itu. */
-function KategoriTargetPanel({ rows, detail, vendorId, mrpId }: { rows: AduanPolaRow[]; detail?: MrpDetail; vendorId: string; mrpId: string }) {
+function KategoriTargetPanel({ rows, detail, vendorId, mrpId, jenis }: { rows: AduanPolaRow[]; detail?: MrpDetail; vendorId: string; mrpId: string; jenis?: string }) {
   const hargaMaklon = useMrpStore((s) => s.hargaMaklon);
   const productionResults = useMrpStore((s) => s.productionResults);
   const productionGroupMeta = useMrpStore((s) => s.productionGroupMeta);
   const [open, setOpen] = useState(false);
   const [detailKategori, setDetailKategori] = useState<string | null>(null);
-  const items = maklonKategoriBreakdown(hargaMaklon, vendorId, mrpId, rows, detail?.lenganGroups ?? [], productionResults, productionGroupMeta);
+  // Selalu dihitung dari SEMUA baris PO (tarif harga maklon bergantung pada qty kumulatif per lengan), lalu disaring ke satu jenis tampilan bila `jenis` diberikan.
+  const allItems = maklonKategoriBreakdown(hargaMaklon, vendorId, mrpId, rows, detail?.lenganGroups ?? [], productionResults, productionGroupMeta);
+  const items = jenis ? allItems.filter((r) => jenisTampilanOfKategori(r.kategori) === jenis) : allItems;
   const total = items.reduce((n, r) => n + r.qty, 0);
   const totalJadi = items.reduce((n, r) => n + r.jadi, 0);
   const estimasi = items.reduce((n, r) => n + r.qty * rateOfRow(r), 0);
@@ -746,9 +750,31 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
             <>
               {mobileInfo}
               <div className="max-md:hidden">
-                <LenganQtyCards rows={rows} detail={detail} />
-                <KategoriTargetPanel rows={rows} detail={detail} vendorId={p.vendorProduksi} mrpId={p.mrpId} />
-                <AduanDetailTree rows={rows} />
+                {/* Pengelompokan tampilan per jenis produk (owner 2026-12-09): REGULER (COMBED 24S + 30S), RIB, TUNIK, KIDS. Satu PO tetap satu PO. */}
+                {(() => {
+                  const jenisOfRow = (a: AduanPolaRow) =>
+                    jenisTampilanOfKategori(detail?.lenganGroups.find((g) => g.id === a.lenganGroupId)?.kategori ?? kategoriMentahOf(p.mrpId, a.warna, a.lengan, mrpDetails));
+                  const byJenis = new Map<string, AduanPolaRow[]>();
+                  for (const a of rows) {
+                    const j = jenisOfRow(a);
+                    const list = byJenis.get(j);
+                    if (list) list.push(a);
+                    else byJenis.set(j, [a]);
+                  }
+                  return sortByJenis(Array.from(byJenis.keys()), (j) => j).map((j) => {
+                    const jr = byJenis.get(j) ?? [];
+                    const pcs = jr.reduce((n, a) => n + a.qty, 0);
+                    const nWarna = new Set(jr.map((a) => a.warna)).size;
+                    return (
+                      <div key={j} className="mb-5 last:mb-0">
+                        <KategoriBanner boxed label={kelompokLabel(p.mrpId, j)} info={`${nWarna} warna · ${formatPcs(pcs)} pcs`} />
+                        <LenganQtyCards rows={jr} detail={detail} />
+                        <KategoriTargetPanel rows={rows} detail={detail} vendorId={p.vendorProduksi} mrpId={p.mrpId} jenis={j} />
+                        <AduanDetailTree rows={jr} />
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             </>
           );

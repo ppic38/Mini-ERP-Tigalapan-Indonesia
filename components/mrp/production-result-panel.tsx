@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
+import { KategoriBanner } from "@/components/vendor-maklon/kategori-banner";
+import { jenisTampilanOf, kelompokLabel, sortByJenis } from "@/lib/mrp/kategoriTampilan";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { GroupRejectSplitBox, GroupRemarkBox, knownSizesForMrp, ReworkHistoryCard, ReworkInlineForm } from "@/components/mrp/rework-parts";
 import { NumberInput } from "@/components/mrp/number-input";
@@ -504,12 +506,14 @@ export function ProductionResultPanel({ vendorId, kind, title, canRework = false
   // Sub-tab "Finish Good": grup yang dicutting (atau punya FG murni). Sub-tab "Finish Good (Rework)": grup yang punya FG hasil rework.
   const fgMurniGroups = kind === "FG" ? allGroups.filter((g) => cutKeys.has(g.warna + "|" + g.lengan) || fgOrigin(g).murni > 0) : [];
   const fgReworkGroups = kind === "FG" ? allGroups.filter((g) => fgOrigin(g).rework > 0) : [];
-  const groups =
+  const groupsRaw =
     kind === "REJECT"
       ? allGroups.filter((g) => Object.values(rejectGrossForGroup(selectedMrpId + "|" + g.warna + "|" + g.lengan, productionResults)).some((q) => q > 0))
       : fgView === "REWORK"
         ? fgReworkGroups
         : fgMurniGroups;
+  // Pengelompokan tampilan per jenis produk (REGULER / RIB / TUNIK / KIDS), owner 2026-12-09; urutan di dalam satu jenis tidak berubah.
+  const groups = sortByJenis(groupsRaw, (g) => jenisTampilanOf(selectedMrpId, g.warna, g.lengan, mrpDetails));
   const gridColumns = kind === "FG" ? FG_COLUMNS : REJECT_COLUMNS;
   // Revisi 2026-09-19 (owner: "Selesai Produksi di paling kanan, level judul tabel"): tombol pindah
   // ke header tabel Finish Good -- menutup SEMUA grup warna/lengan MRP ini yang belum "FG Selesai"
@@ -675,7 +679,9 @@ export function ProductionResultPanel({ vendorId, kind, title, canRework = false
               {groups.map((g, gi) => {
                 const groupKey = selectedMrpId + "|" + g.warna + "|" + g.lengan;
                 // Pembatas tipis antar WARNA (mis. HITAM Pendek/Panjang -> warna berikutnya) supaya kelompok warna terbaca.
-                const newWarna = gi > 0 && groups[gi - 1].warna !== g.warna;
+                const jenisG = jenisTampilanOf(selectedMrpId, g.warna, g.lengan, mrpDetails);
+                const bannerG = gi === 0 || jenisTampilanOf(selectedMrpId, groups[gi - 1].warna, groups[gi - 1].lengan, mrpDetails) !== jenisG;
+                const newWarna = gi > 0 && !bannerG && groups[gi - 1].warna !== g.warna;
                 // Total Qty sekarang dari hasil aduan AKTUAL yang diinput vendor per roll di
                 // Cutting (cuttingSizesForGroup), bukan lagi murni estimasi rasio dari target MRP —
                 // fallback otomatis ke estimasi lama kalau grup ini belum ada batch yang diisi.
@@ -713,7 +719,9 @@ export function ProductionResultPanel({ vendorId, kind, title, canRework = false
                       productionBatches.filter((b) => b.mrpId === selectedMrpId && b.vendorProduksi === vendorId && b.warna === g.warna && b.lengan === g.lengan && !b.cuttingAt).length
                     : 0;
                 return (
-                  <div key={groupKey} className={newWarna ? "border-t border-t-[#C9D3DF]" : undefined}>
+                  <Fragment key={groupKey}>
+                  {bannerG && <KategoriBanner label={kelompokLabel(selectedMrpId, jenisG)} />}
+                  <div className={newWarna ? "border-t border-t-[#C9D3DF]" : undefined}>
                     <div
                       className={"vp-full-row m-stack grid items-center gap-x-3 border-b border-[#F1F4F7] px-4 py-[11px] font-sans text-xs text-[#31414F]" + (kind === "REJECT" ? " vp-rjrow" : "")}
                       style={{ gridTemplateColumns: gridColumns }}
@@ -1580,6 +1588,7 @@ export function ProductionResultPanel({ vendorId, kind, title, canRework = false
                       </div>
                     )}
                   </div>
+                  </Fragment>
                 );
               })}
             </div>
