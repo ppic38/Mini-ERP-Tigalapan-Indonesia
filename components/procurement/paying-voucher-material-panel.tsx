@@ -23,7 +23,7 @@ import { viewAttachments } from "@/lib/mrp/attachments";
 // catatan panjang di lib/mrp/clientFiles.ts.
 import { viewInvoiceBuktiPv } from "@/lib/mrp/viewInvoicePv";
 import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
-import { exportPvRiwayatExcel, type PvRiwayatExportRow } from "@/lib/mrp/exportPvRiwayatExcel";
+import { exportPvRiwayatExcel, pvItemLines, type PvRiwayatExportRow } from "@/lib/mrp/exportPvRiwayatExcel";
 import { materialInvoiceVoidCorrections } from "@/components/sysadmin/procurement-corrections";
 
 // Owner 2026-12-01: di panel ini "Receiving Material" ditampilkan sebagai "Good Receipt" dan tiap status punya warna sendiri
@@ -351,6 +351,7 @@ export function PayingVoucherMaterialPanel() {
       lampiranPv: !!i.buktiPvAvailable,
       tglDelivery: i.deliveredAt,
       invoiceId: i.id,
+      items: pvItemLines(i),
     };
   };
   async function downloadPvExcel() {

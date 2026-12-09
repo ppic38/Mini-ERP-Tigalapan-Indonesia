@@ -1,11 +1,66 @@
 import type { Workbook } from "exceljs";
 import { localDateString } from "./derive";
+import type { RawMaterialInvoice } from "./types";
 
 const NAVY = "FF1F3A5F";
 const RP = '"Rp" #,##0';
 const DATE_FMT = "dd/mm/yyyy";
 const GREEN = "FFDCFCE7";
 const RED = "FFFEE2E2";
+
+/** Satu item di dalam invoice PV: baris kain (warna x lengan), item tambahan (rib, kerah, manset, dst), atau potongan diskon. */
+export type PvItemLine = {
+  jenis: "Kain" | "Item tambahan" | "Diskon";
+  /** Nama tampilan item, mis. "BEIGE 24S · Pendek", "Rib · BEIGE", "Diskon invoice". */
+  item: string;
+  warna: string;
+  lengan: string;
+  /** Jumlah roll (hanya baris kain). */
+  roll: number | "";
+  /** Berat kg (kain: jumlah berat kotor roll; item tambahan: beratKg). */
+  kg: number | "";
+  hargaPerKg: number | "";
+  /** Nominal baris dalam rupiah; diskon negatif. Jumlah semua baris satu invoice = Nilai PV. */
+  nominal: number;
+  remark: string;
+};
+
+/** Rincian item satu invoice PV (kain per warna x lengan, item tambahan, diskon) dengan nominalnya. Aturan hitungnya sama dengan
+ *  pembukuan PV di server: nilai PV = sum(harga/kg x berat roll) + item tambahan - diskon, jadi jumlah nominal baris = Nilai PV. */
+export function pvItemLines(inv: Pick<RawMaterialInvoice, "colorEntries" | "addBuys" | "diskon">): PvItemLine[] {
+  const out: PvItemLine[] = [];
+  for (const c of inv.colorEntries) {
+    const kg = c.rolls.reduce((s, w) => s + w, 0);
+    out.push({
+      jenis: "Kain",
+      item: `${c.warna} · ${c.lengan}`,
+      warna: c.warna,
+      lengan: c.lengan,
+      roll: c.rolls.length,
+      kg: Math.round(kg * 1000) / 1000,
+      hargaPerKg: c.hargaPerRoll,
+      nominal: c.hargaPerRoll * kg,
+      remark: "",
+    });
+  }
+  for (const b of inv.addBuys) {
+    out.push({
+      jenis: "Item tambahan",
+      item: b.warna ? `${b.item} · ${b.warna}` : b.item,
+      warna: b.warna ?? "",
+      lengan: "",
+      roll: "",
+      kg: b.beratKg,
+      hargaPerKg: b.hargaPerKg ?? "",
+      nominal: b.totalHarga,
+      remark: b.remark ?? "",
+    });
+  }
+  if (inv.diskon) {
+    out.push({ jenis: "Diskon", item: "Diskon invoice", warna: "", lengan: "", roll: "", kg: "", hargaPerKg: "", nominal: -inv.diskon, remark: "" });
+  }
+  return out;
+}
 
 /** Satu baris Riwayat Paying Voucher (satu invoice supplier). Tanggal berbentuk ISO ("2026-11-24" atau lengkap dengan jam). */
 export type PvRiwayatExportRow = {
@@ -33,6 +88,8 @@ export type PvRiwayatExportRow = {
   lampiranPv: boolean;
   tglDelivery?: string;
   invoiceId: string;
+  /** Rincian item invoice (sheet "Rincian Item"); kosong = sheet itu tidak memuat invoice ini. */
+  items?: PvItemLine[];
 };
 
 const asDate = (iso?: string): Date | string => {
@@ -77,7 +134,8 @@ export function ringkasanPerMrpSupplier(rows: PvRiwayatExportRow[]) {
 }
 
 /** Download Riwayat Paying Voucher Material ke Excel (owner 2026-12-08) untuk memantau PV mana yang sudah dibayar dan yang belum.
- *  Sheet "Riwayat PV" (satu baris per PV) dan "Ringkasan" (per No. MRP dan Supplier). `scopeLabel` dicetak di judul. */
+ *  Sheet "Riwayat PV" (satu baris per PV), "Rincian Item" (satu baris per item di dalam PV beserta nominalnya, owner 2026-12-09, supaya bisa
+ *  difilter per warna / lengan / jenis) dan "Ringkasan" (per No. MRP dan Supplier). `scopeLabel` dicetak di judul. */
 export async function exportPvRiwayatExcel(rows: PvRiwayatExportRow[], scopeLabel: string): Promise<void> {
   const ExcelJS = (await import("exceljs")).default;
   const wb: Workbook = new ExcelJS.Workbook();
@@ -125,7 +183,50 @@ export async function exportPvRiwayatExcel(rows: PvRiwayatExportRow[], scopeLabe
   ws.columns.forEach((cl, i) => (cl.width = i === 3 ? 24 : i === 1 || i === 2 || i === 4 ? 20 : i >= 7 && i <= 9 ? 18 : i === 21 ? 16 : i === 16 ? 14 : 15));
   ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 22 } };
 
-  // ---- Sheet 2: Ringkasan per MRP + Supplier ----
+  // ---- Sheet 2: Rincian Item (satu baris per item di dalam PV) ----
+  // Setiap baris membawa kolom PV-nya (MRP, supplier, no. invoice, status) supaya filter di Excel bisa bekerja sendiri-sendiri
+  // (mis. warna BEIGE + status Belum dibayar). Baris 1 memakai SUBTOTAL, jadi total nominal ikut berubah saat difilter.
+  const wi = wb.addWorksheet("Rincian Item", { views: [{ state: "frozen", ySplit: 4, xSplit: 5 }] });
+  const itemRows = rows.flatMap((r) => (r.items ?? []).map((it) => ({ r, it })));
+  const firstI = 5;
+  const lastI = 4 + itemRows.length;
+  wi.getCell("A1").value = "Rincian item per Paying Voucher";
+  wi.getCell("A1").font = { bold: true, size: 13 };
+  wi.getCell("A2").value = `Dibuat ${today} · ${scopeLabel} · ${itemRows.length} baris item dari ${rows.length} PV · jumlah nominal per PV = Nilai PV di sheet Riwayat PV`;
+  wi.getCell("A2").font = { italic: true, size: 9, color: { argb: "FF6B7280" } };
+  wi.getCell("K1").value = "Total (ikut filter):";
+  wi.getCell("K1").font = { bold: true };
+  wi.getCell("K1").alignment = { horizontal: "right" };
+  wi.getCell("M1").value =
+    itemRows.length > 0
+      ? { formula: `SUBTOTAL(9,M${firstI}:M${lastI})`, result: sum(itemRows.map((x) => x.it.nominal)) }
+      : 0;
+  wi.getCell("M1").font = { bold: true };
+  wi.getCell("M1").numFmt = RP;
+  wi.getCell("I1").value = itemRows.length > 0 ? { formula: `SUBTOTAL(9,I${firstI}:I${lastI})`, result: sum(itemRows.map((x) => Number(x.it.roll) || 0)) } : 0;
+  wi.getCell("I1").font = { bold: true };
+  wi.getCell("J1").value = itemRows.length > 0 ? { formula: `SUBTOTAL(9,J${firstI}:J${lastI})`, result: sum(itemRows.map((x) => Number(x.it.kg) || 0)) } : 0;
+  wi.getCell("J1").font = { bold: true };
+  wi.getCell("J1").numFmt = "#,##0.00";
+  wi.addRow([]);
+  styleHeader(
+    wi.addRow(["No. MRP", "Supplier", "Vendor Tujuan", "No. Invoice Supplier", "No. PO", "Status PV", "Pembayaran", "Jenis", "Roll", "Berat (kg)", "Harga / kg (Rp)", "Item", "Nominal (Rp)", "Warna", "Lengan", "Catatan", "ID invoice internal"]),
+  );
+  for (const { r, it } of itemRows) {
+    const row = wi.addRow([
+      r.mrpId, r.supplier, r.vendorTujuan, r.noInvoice, r.noPo, r.statusPv, r.sudahDibayar ? "Sudah dibayar" : "Belum dibayar",
+      it.jenis, it.roll, it.kg, it.hargaPerKg, it.item, it.nominal, it.warna, it.lengan, it.remark, r.invoiceId,
+    ]);
+    row.getCell(7).fill = fill(r.sudahDibayar ? GREEN : RED);
+    if (it.jenis === "Diskon") row.getCell(13).font = { color: { argb: "FFB91C1C" } };
+  }
+  wi.getColumn(10).numFmt = "#,##0.00";
+  wi.getColumn(11).numFmt = RP;
+  wi.getColumn(13).numFmt = RP;
+  wi.columns.forEach((cl, i) => (cl.width = i === 3 ? 24 : i === 11 ? 30 : i === 1 || i === 2 || i === 4 ? 20 : i === 10 || i === 12 ? 18 : i === 15 || i === 16 ? 22 : 14));
+  wi.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 17 } };
+
+  // ---- Sheet 3: Ringkasan per MRP + Supplier ----
   const wr = wb.addWorksheet("Ringkasan", { views: [{ state: "frozen", ySplit: 4 }] });
   wr.getCell("A1").value = "Ringkasan pembayaran PV per No. MRP dan Supplier";
   wr.getCell("A1").font = { bold: true, size: 13 };
