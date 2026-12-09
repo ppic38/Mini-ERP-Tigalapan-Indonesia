@@ -1,3 +1,5 @@
+import { SYSADMIN_AKSES_SEMUA_MODUL } from "@/lib/internal-auth";
+
 export type NavItem = { label: string; href?: string; badge?: number };
 
 export type RoleKey = "ppic" | "procurement" | "finance" | "scm" | "gm" | "produksi" | "sysadmin" | "warehouse" | "vendorMaklon" | "vendorSupplier" | "admin";
@@ -186,7 +188,9 @@ const SYSADMIN_GROUP_ACCENT: Partial<Record<RoleKey, "purple" | "orange">> = { s
  *  sysadmin"): menu Dashboard tiap modul tidak ikut ke sidebar bertumpuk Sysadmin. Halamannya tetap
  *  ada dan bisa dibuka lewat URL -- hanya tidak dipasang di sidebar. */
 export function sysadminNavGroups(): NavGroup[] {
-  return SYSADMIN_GROUP_ORDER.map((key) => ({
+  // 2026-12-09 (owner): selama SYSADMIN_AKSES_SEMUA_MODUL mati, sidebar Sysadmin hanya memuat grup Sysadmin sendiri.
+  const keys = SYSADMIN_AKSES_SEMUA_MODUL ? SYSADMIN_GROUP_ORDER : SYSADMIN_GROUP_ORDER.filter((k) => k === "sysadmin");
+  return keys.map((key) => ({
     key,
     label: SYSADMIN_GROUP_LABEL[key] ?? NAV[key].role,
     items: NAV[key].items.filter((item) => !SYSADMIN_HIDDEN_ITEMS.has(item.label)),

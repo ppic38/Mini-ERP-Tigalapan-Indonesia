@@ -14,7 +14,7 @@ import { isSysadminActive, useInternalAuthStore } from "@/lib/internal-auth-stor
 import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
 import { vendorHasPageAccess } from "@/lib/mrp/vendorPages";
 import { seenPoKey, useSeenPoIds } from "@/lib/shell/seen-po";
-import type { InternalRole } from "@/lib/internal-auth";
+import { SYSADMIN_AKSES_SEMUA_MODUL, type InternalRole } from "@/lib/internal-auth";
 import {
   GOOGLE_SHEET_URLS,
   fetchGoogleSheetCsv,
@@ -124,7 +124,9 @@ export function AppShell({
   // Sysadmin yang lupa di-logout tidak lagi menimpa tampilan modul/vendor yang login sesudahnya.
   const activeIdentity = useInternalAuthStore((s) => s.activeIdentity);
   const setActiveIdentity = useInternalAuthStore((s) => s.setActiveIdentity);
-  const sysadminMode = (isGated || role === "vendorMaklon") && isSysadminActive(unlockedRoles, activeIdentity);
+  // 2026-12-09 (owner): selama SYSADMIN_AKSES_SEMUA_MODUL mati (lib/internal-auth.ts), mode Sysadmin hanya berlaku di halaman Sysadmin
+  // sendiri; halaman modul lain dilayani sebagai modulnya (butuh login modul itu) dan portal vendor tidak lagi dibuka lewat Sysadmin.
+  const sysadminMode = (isGated || role === "vendorMaklon") && isSysadminActive(unlockedRoles, activeIdentity) && (SYSADMIN_AKSES_SEMUA_MODUL || role === "sysadmin");
   const authorized = !isGated || sysadminMode || unlockedRoles.includes(role as InternalRole);
 
   useEffect(() => {

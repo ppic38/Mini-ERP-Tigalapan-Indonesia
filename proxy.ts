@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { readSession } from "@/lib/auth/session";
-import type { InternalRole } from "@/lib/internal-auth";
+import { SYSADMIN_AKSES_SEMUA_MODUL, type InternalRole } from "@/lib/internal-auth";
 import { firstAllowedVendorUrl, vendorHasPageAccess } from "@/lib/mrp/vendorPages";
 
 /**
@@ -56,7 +56,11 @@ export async function proxy(request: NextRequest) {
     // (butuh session.vendorId) sehingga aksi transaksi vendor tetap ditolak untuk Sysadmin.
     // Hanya kalau TIDAK ada sesi vendor: kalau ada, aturan vendor (termasuk batas halaman anggota tim)
     // tetap berlaku, supaya sesi Sysadmin yang tertinggal di browser vendor tidak membuka pembatasan itu.
-    if (!session.vendorId && session.internalRoles.includes("sysadmin")) return NextResponse.next();
+    // Sejak 2026-12-09 hanya berlaku bila SYSADMIN_AKSES_SEMUA_MODUL menyala (lib/internal-auth.ts); kalau mati Sysadmin tanpa sesi vendor
+    // diarahkan ke halaman Sysadmin sendiri, bukan ke login vendor.
+    if (!session.vendorId && session.internalRoles.includes("sysadmin")) {
+      return SYSADMIN_AKSES_SEMUA_MODUL ? NextResponse.next() : NextResponse.redirect(new URL("/sysadmin/accounts", request.url));
+    }
     if (!session.vendorId) return NextResponse.redirect(new URL("/vendor-maklon/login", request.url));
     // Akun anggota tim (migration 0057, owner 2026-09-27: "tim cutting, tim finish good,
     // packing") -- dibatasi ke halaman yang diizinkan saja, DAN tidak boleh membuka "Tim Saya"
@@ -79,7 +83,11 @@ export async function proxy(request: NextRequest) {
     // akses lihat -- Server Action transaksi tiap modul tetap memakai requireInternalRole(role) yang
     // TIDAK meloloskan Sysadmin, jadi tombol transaksi normal (approve, kirim PO, dst) ditolak server.
     // Koreksi dilakukan lewat action khusus di lib/mrp/sysadminActions.ts (wajib alasan + audit log).
-    if (session.internalRoles.includes("sysadmin")) return NextResponse.next();
+    // 2026-12-09 (owner): akses lihat ini dimatikan sementara lewat SYSADMIN_AKSES_SEMUA_MODUL (lib/internal-auth.ts); Sysadmin yang
+    // membuka halaman modul lain diarahkan ke halaman Sysadmin sendiri. Mengaktifkan lagi = ubah saklar itu jadi true.
+    if (session.internalRoles.includes("sysadmin")) {
+      return SYSADMIN_AKSES_SEMUA_MODUL ? NextResponse.next() : NextResponse.redirect(new URL("/sysadmin/accounts", request.url));
+    }
     return NextResponse.redirect(new URL("/", request.url));
   }
 
