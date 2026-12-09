@@ -58,6 +58,15 @@ function pvStatusTally<T>(labelOf: (row: T) => string) {
   };
 }
 
+/** Ringkasan lampiran di baris kelompok (owner 2026-12-09): berapa invoice di kelompok itu yang sudah punya lampiran / bukti bayar. */
+function adaTally<T>(has: (row: T) => boolean) {
+  return function AdaTally(rows: T[]) {
+    const n = rows.filter(has).length;
+    const text = n === 0 ? "Belum ada" : n === rows.length ? "Semua ada" : `${n} dari ${rows.length} ada`;
+    return <span className={"font-sans text-[11px] " + (n === 0 ? "text-text-muted" : "")} title={`${n} dari ${rows.length} invoice`}>{text}</span>;
+  };
+}
+
 /** "N Supplier" / "N Vendor": jumlah nilai berbeda di satu kelompok (nilai kosong tidak dihitung). */
 const countWord = (names: string[], noun: string) => `${new Set(names.filter(Boolean)).size} ${noun}`;
 
@@ -288,6 +297,7 @@ export function PayingVoucherMaterialPanel() {
   const invColumns: ColumnDef<RawMaterialInvoice>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (inv) => <SysadminActionsBar compact actions={materialInvoiceVoidCorrections(inv)} /> },
     { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((i) => i.mrpId, "MRP"), render: (i) => i.mrpId },
+    { key: "jumlah", label: "Jumlah Invoice", default: true, aggregate: (rows) => `${rows.length} Invoice`, render: () => "1 Invoice" },
     {
       // Sama dengan "Jumlah Supplier" di tabel PO Material; nama supplier terlihat sebagai kelompok tingkat kedua dan di tooltip.
       key: "supplier",
@@ -320,6 +330,7 @@ export function PayingVoucherMaterialPanel() {
       key: "lampiran",
       label: "Lampiran Invoice",
       default: true,
+      aggregate: adaTally((i) => !!i.buktiPvAvailable),
       render: (inv) =>
         inv.buktiPvAvailable ? (
           <button
@@ -339,6 +350,7 @@ export function PayingVoucherMaterialPanel() {
       key: "bukti",
       label: "Bukti Bayar",
       default: true,
+      aggregate: adaTally((i) => !!i.buktiBayarAt),
       render: (inv) =>
         inv.buktiBayarAt ? (
           <button
@@ -354,7 +366,17 @@ export function PayingVoucherMaterialPanel() {
           <span className="font-sans text-[11px] text-text-muted">—</span>
         ),
     },
-    { key: "tglBukti", label: "Tgl Upload Bukti", default: true, render: (inv) => <span className="font-sans text-[11px]">{inv.buktiBayarAt ? formatDateTime(inv.buktiBayarAt) : "—"}</span> },
+    {
+      key: "tglBukti",
+      label: "Tgl Upload Bukti",
+      default: true,
+      // Baris kelompok: upload bukti bayar yang paling baru di kelompok itu.
+      aggregate: (rows) => {
+        const latest = rows.reduce((m, i) => (i.buktiBayarAt && i.buktiBayarAt > m ? i.buktiBayarAt : m), "");
+        return latest ? <span className="font-sans text-[11px]" title="Upload bukti bayar terbaru di kelompok ini">{formatDateTime(latest)}</span> : <span className="font-sans text-[11px] text-text-muted">—</span>;
+      },
+      render: (inv) => <span className="font-sans text-[11px]">{inv.buktiBayarAt ? formatDateTime(inv.buktiBayarAt) : "—"}</span>,
+    },
   ];
 
   // Download Excel Riwayat PV (owner 2026-12-08): memantau PV yang sudah dibayar dan yang belum. Isinya baris yang sedang tampil (mengikuti filter dan pencarian tabel).
