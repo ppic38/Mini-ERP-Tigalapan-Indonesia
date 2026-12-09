@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { InternalRole } from "./internal-auth";
-import { loginInternalAction, loginInternalUserAction, logoutInternalAction } from "./auth/actions";
+import { loginInternalAction, loginInternalByUsernameAction, loginInternalUserAction, logoutInternalAction } from "./auth/actions";
 import { useMrpStore } from "./mrp/store";
 
 // Revisi 2026-09-29 (migration 0060, owner: "procurement ternyata ada dua orang, fulan dan fulin
@@ -39,6 +39,9 @@ type InternalAuthState = {
   activeIdentity: ActiveIdentity;
   setActiveIdentity: (identity: ActiveIdentity) => void;
   login: (role: InternalRole, password: string) => Promise<boolean>;
+  /** Login hanya dengan username + password; server menentukan modul yang boleh dimasuki. Mengembalikan modul
+   *  pertama yang dibuka (modul induk), atau null kalau gagal. */
+  loginByUsername: (username: string, password: string) => Promise<InternalRole | null>;
   /** Login akun ANGGOTA TIM lewat username unik (lihat loginInternalUserAction). */
   loginUser: (role: InternalRole, username: string, password: string) => Promise<boolean>;
   logout: (role: InternalRole) => void;
@@ -65,10 +68,24 @@ export const useInternalAuthStore = create<InternalAuthState>()(
         // void useMrpStore.getState().refresh();
         return true;
       },
+      loginByUsername: async (username, password) => {
+        const result = await loginInternalByUsernameAction(username, password);
+        if (!result.ok || !result.landingRole) return null;
+        const granted = result.roles && result.roles.length > 0 ? result.roles : [result.landingRole];
+        const nextActors = { ...get().actors };
+        for (const r of granted) nextActors[r] = result.actor;
+        set({ unlockedRoles: Array.from(new Set([...get().unlockedRoles, ...granted])), actors: nextActors, activeIdentity: result.landingRole });
+        void useMrpStore.getState().refresh();
+        return result.landingRole;
+      },
       loginUser: async (role, username, password) => {
         const result = await loginInternalUserAction(role, username, password);
         if (!result.ok) return false;
-        set({ unlockedRoles: Array.from(new Set([...get().unlockedRoles, role])), actors: { ...get().actors, [role]: result.actor }, activeIdentity: role });
+        // Satu akun bisa membuka beberapa modul sekaligus (migration 0098): semua modul yang diizinkan ikut aktif.
+        const granted = result.roles && result.roles.length > 0 ? result.roles : [role];
+        const nextActors = { ...get().actors };
+        for (const r of granted) nextActors[r] = result.actor;
+        set({ unlockedRoles: Array.from(new Set([...get().unlockedRoles, ...granted])), actors: nextActors, activeIdentity: role });
         // [NONAKTIF-SYSADMIN] lihat catatan di login di atas.
         if (role !== "sysadmin") void useMrpStore.getState().refresh();
         // void useMrpStore.getState().refresh();
