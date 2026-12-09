@@ -310,23 +310,6 @@ export function PayingVoucherMaterialPanel() {
     { key: "vendor", label: "Jumlah Vendor", default: true, sortValue: (i) => vendorName(i.destinationVendor), aggregate: (rows) => countWord(rows.map((i) => vendorName(i.destinationVendor)), "Vendor"), render: (i) => <span title={vendorName(i.destinationVendor)}>1 Vendor</span> },
     { key: "nilai", label: "Nilai", default: true, aggregate: aggSum((i) => i.totalBiaya, formatRupiah), render: (i) => formatRupiah(i.totalBiaya) },
     {
-      key: "status",
-      label: "Status",
-      default: true,
-      sortValue: (i) => PV_STATUS_URUTAN.indexOf(invStatus(i).label),
-      aggregate: pvStatusTally((i) => invStatus(i).label),
-      render: (inv) => (
-        <span className="flex flex-col items-center gap-1">
-          {pvPill(invStatus(inv).label)}
-          {deliveredUnpaid(inv) && (
-            <span title="Material sudah diantar sebelum lunas; tagihan belum dibayar Finance">
-              <StatusPill tone="warning" className="w-[160px] justify-center whitespace-nowrap border border-current/40">Sudah diantar</StatusPill>
-            </span>
-          )}
-        </span>
-      ),
-    },
-    {
       key: "lampiran",
       label: "Lampiran Invoice",
       default: true,
@@ -376,6 +359,23 @@ export function PayingVoucherMaterialPanel() {
         return latest ? <span className="font-sans text-[11px]" title="Upload bukti bayar terbaru di kelompok ini">{formatDateTime(latest)}</span> : <span className="font-sans text-[11px] text-text-muted">—</span>;
       },
       render: (inv) => <span className="font-sans text-[11px]">{inv.buktiBayarAt ? formatDateTime(inv.buktiBayarAt) : "—"}</span>,
+    },
+    {
+      key: "status",
+      label: "Status",
+      default: true,
+      sortValue: (i) => PV_STATUS_URUTAN.indexOf(invStatus(i).label),
+      aggregate: pvStatusTally((i) => invStatus(i).label),
+      render: (inv) => (
+        <span className="inline-flex flex-col items-center gap-1">
+          {pvPill(invStatus(inv).label)}
+          {deliveredUnpaid(inv) && (
+            <span title="Material sudah diantar sebelum lunas; tagihan belum dibayar Finance">
+              <StatusPill tone="warning" className="w-[160px] justify-center whitespace-nowrap border border-current/40">Sudah diantar</StatusPill>
+            </span>
+          )}
+        </span>
+      ),
     },
   ];
 

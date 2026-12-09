@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Riwayat Paying Voucher: kolom Status dipindah ke paling kanan (2026-12-09, tanpa migration) [pv-tidy]
+Owner: status di kolom paling kanan. `components/procurement/paying-voucher-material-panel.tsx`: urutan kolom bawaan kini Jumlah Invoice, Jumlah Supplier, Jumlah Vendor, Nilai, Lampiran Invoice, Bukti Bayar, Tgl Upload Bukti, **Status** (rata kanan sesuai aturan kolom terakhir mode tabel rapi). Isi dan label status tidak berubah. Pengguna yang pernah mengatur urutan kolom sendiri lewat menu Kolom tetap memakai urutannya ("Kembalikan kolom bawaan" untuk urutan baru). tsc dan eslint bersih; BELUM dilihat di layar. Mundur: `git revert` commit ini.
+
 ## Riwayat Paying Voucher: baris kelompok memuat jumlah invoice dan ringkasan lampiran, bukti bayar, tanggal upload (2026-12-09, tanpa migration) [pv-tidy]
 Owner: kolom Lampiran Invoice, Bukti Bayar, dan Tgl Upload Bukti kosong di baris kelompok (No. MRP / Supplier) sehingga harus dibuka sampai tingkat invoice. `components/procurement/paying-voucher-material-panel.tsx`: kolom baru **Jumlah Invoice** ("11 Invoice" di baris kelompok, "1 Invoice" di baris PV); Lampiran Invoice dan Bukti Bayar di baris kelompok = "Semua ada", "N dari M ada", atau "Belum ada" (jumlah invoice di kelompok itu yang sudah punya lampiran / bukti bayar); Tgl Upload Bukti di baris kelompok = tanggal upload bukti bayar terbaru di kelompok itu ("—" kalau belum ada). Baris invoice tidak berubah (tombol Lihat / Download tetap di sana). Kolom Jumlah Invoice tampil bawaan; kalau pengguna pernah menyimpan pilihan kolom, kolom baru ini tetap muncul kecuali pernah disembunyikan lewat menu Kolom. tsc dan eslint bersih; BELUM dilihat di layar. Mundur: `git revert` commit ini.
 
