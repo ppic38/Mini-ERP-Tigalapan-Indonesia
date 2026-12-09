@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { DataTable, aggDistinct, aggSum, aggTally, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
+import { DataTable, aggDistinct, aggSum, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
 import { SidePanel } from "@/components/ui/side-panel";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { ClosePoReasonModal } from "@/components/mrp/close-po-reason-modal";
@@ -37,6 +37,25 @@ function pvChipTone(label: string): PillTone {
   if (label === "Delivery Material") return "warning";
   if (label === GOOD_RECEIPT) return "success";
   return "neutral";
+}
+
+// Tabel Riwayat PV mengikuti gaya tabel Purchase Order (owner 2026-12-09): label status selebar sama, bergaris tipis, satu status per baris
+// (jumlah ditulis kalau satu kelompok berisi lebih dari satu status), judul dan isi kolom rata tengah. Warna per status tidak berubah.
+const PV_STATUS_URUTAN = ["Not Paid", "Paid", "Delivery Material", GOOD_RECEIPT];
+function pvPill(label: string, text: string = label) {
+  return (
+    <StatusPill key={label} tone={pvChipTone(label)} className="w-[160px] justify-center whitespace-nowrap border border-current/40">
+      {text}
+    </StatusPill>
+  );
+}
+function pvStatusTally<T>(labelOf: (row: T) => string) {
+  return function PvStatusTally(rows: T[]) {
+    const counts = new Map<string, number>();
+    for (const r of rows) counts.set(labelOf(r), (counts.get(labelOf(r)) ?? 0) + 1);
+    const entries = Array.from(counts).sort((a, b) => PV_STATUS_URUTAN.indexOf(a[0]) - PV_STATUS_URUTAN.indexOf(b[0]));
+    return <span className="inline-flex flex-col items-center gap-1 align-middle">{entries.map(([label, n]) => pvPill(label, entries.length > 1 ? `${n} ${label}` : label))}</span>;
+  };
 }
 
 function viewPaymentProof(invoiceId: string) {
@@ -264,21 +283,30 @@ export function PayingVoucherMaterialPanel() {
   ];
   const invColumns: ColumnDef<RawMaterialInvoice>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (inv) => <SysadminActionsBar compact actions={materialInvoiceVoidCorrections(inv)} /> },
-    { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((i) => i.mrpId, "MRP"), render: (i) => <span className="font-mono">{i.mrpId}</span> },
-    { key: "supplier", label: "Supplier", default: true, aggregate: aggDistinct((i) => supplierOf(i.supplier), "supplier"), render: (i) => supplierOf(i.supplier) },
-    { key: "vendor", label: "Vendor", default: true, aggregate: aggDistinct((i) => vendorName(i.destinationVendor), "vendor"), render: (i) => vendorName(i.destinationVendor) },
-    { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((i) => i.totalBiaya, (n) => bold(formatRupiah(n))), render: (i) => <span className="font-mono">{formatRupiah(i.totalBiaya)}</span> },
+    { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((i) => i.mrpId, "MRP"), render: (i) => i.mrpId },
+    {
+      // Sama dengan "Jumlah Supplier" di tabel PO Material; nama supplier terlihat sebagai kelompok tingkat kedua dan di tooltip.
+      key: "supplier",
+      label: "Jumlah Supplier",
+      default: true,
+      sortValue: (i) => supplierOf(i.supplier),
+      aggregate: (rows) => `${new Set(rows.map((i) => supplierOf(i.supplier))).size} Supplier`,
+      render: (i) => <span title={supplierOf(i.supplier)}>1 Supplier</span>,
+    },
+    { key: "vendor", label: "Vendor", default: true, aggregate: aggDistinct((i) => vendorName(i.destinationVendor), "Vendor"), render: (i) => vendorName(i.destinationVendor) },
+    { key: "nilai", label: "Nilai", default: true, aggregate: aggSum((i) => i.totalBiaya, formatRupiah), render: (i) => formatRupiah(i.totalBiaya) },
     {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: aggTally((i) => invStatus(i).label, (v, c) => <StatusPill tone={pvChipTone(v)} className="whitespace-nowrap">{c} {v}</StatusPill>),
+      sortValue: (i) => PV_STATUS_URUTAN.indexOf(invStatus(i).label),
+      aggregate: pvStatusTally((i) => invStatus(i).label),
       render: (inv) => (
-        <span className="flex flex-col items-start gap-1">
-          <StatusPill tone={invStatus(inv).tone}>{invStatus(inv).label}</StatusPill>
+        <span className="flex flex-col items-center gap-1">
+          {pvPill(invStatus(inv).label)}
           {deliveredUnpaid(inv) && (
             <span title="Material sudah diantar sebelum lunas; tagihan belum dibayar Finance">
-              <StatusPill tone="warning">Sudah diantar</StatusPill>
+              <StatusPill tone="warning" className="w-[160px] justify-center whitespace-nowrap border border-current/40">Sudah diantar</StatusPill>
             </span>
           )}
         </span>
@@ -422,7 +450,7 @@ export function PayingVoucherMaterialPanel() {
         rows={sortedInvoices}
         keyOf={(i) => i.id}
         firstColumnLabel="No Invoice"
-        firstColumnRender={(i) => <span className="font-mono font-medium">{i.noInvoiceVendor || i.id}</span>}
+        firstColumnRender={(i) => <span className="font-medium">{i.noInvoiceVendor || i.id}</span>}
         filterDefs={invFilters}
         defaultGroupBy={["No. MRP", "Supplier"]}
         search={{ placeholder: "Cari no invoice, MRP, supplier, vendor…", getText: (i) => `${i.noInvoiceVendor} ${i.id} ${i.mrpId} ${i.supplier} ${vendorName(i.destinationVendor)} ${invStatus(i).label}` }}
@@ -450,6 +478,7 @@ export function PayingVoucherMaterialPanel() {
         onFilteredRows={(list) => setShownInvIds(new Set(list.map((i) => i.id)))}
         emptyText="Belum ada PV yang pernah diajukan."
         nowrap
+        tidy
       />
 
       <div className="rounded-lg border border-border-subtle bg-surface-card px-5 py-4 text-center font-sans text-xs text-text-muted">
