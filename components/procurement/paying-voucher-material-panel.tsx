@@ -267,8 +267,9 @@ export function PayingVoucherMaterialPanel() {
     // Owner 2026-12-03: No. MRP disembunyikan bawaan (sudah jadi kelompok), tetap bisa dinyalakan dari menu Kolom.
     { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((p) => p.mrpId, "MRP"), render: (p) => <span className="font-mono">{p.mrpId}</span> },
     // Penulisan jumlah (owner 2026-12-09), sama dengan tabel Riwayat PV dan PO Material: "2 Supplier" di baris kelompok, "1 Supplier" di baris PO; nama di tooltip.
+    // Revisi owner 2026-12-10: kolom Vendor di baris PO / invoice menampilkan NAMA vendor (bukan "1 Vendor"); baris kelompok tetap "N Vendor".
     { key: "supplier", label: "Jumlah Supplier", default: true, sortValue: (p) => supplierOf(p.supplier), aggregate: (rows) => countWord(rows.map((p) => supplierOf(p.supplier)), "Supplier"), render: (p) => <span title={supplierOf(p.supplier)}>1 Supplier</span> },
-    { key: "vendor", label: "Jumlah Vendor", default: true, sortValue: (p) => vendorName(p.vendorProduksi), aggregate: (rows) => countWord(rows.map((p) => vendorName(p.vendorProduksi)), "Vendor"), render: (p) => <span title={vendorName(p.vendorProduksi)}>1 Vendor</span> },
+    { key: "vendor", label: "Jumlah Vendor", default: true, sortValue: (p) => vendorName(p.vendorProduksi), aggregate: (rows) => countWord(rows.map((p) => vendorName(p.vendorProduksi)), "Vendor"), render: (p) => vendorName(p.vendorProduksi) },
     { key: "sisa", label: "Roll sisa", default: true, align: "right", aggregate: aggSum((p) => p.rollCount - p.invoicedRolls, (n) => bold(fmtRoll(n))), render: (p) => <span className="font-mono">{fmtRoll(p.rollCount - p.invoicedRolls)}</span> },
     { key: "roll", label: "Roll total", default: true, align: "right", aggregate: aggSum((p) => p.rollCount, (n) => bold(fmtRoll(n))), render: (p) => <span className="font-mono text-text-muted">{fmtRoll(p.rollCount)}</span> },
     { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((p) => p.amount, (n) => bold(formatRupiah(n))), render: (p) => <span className="font-mono">{formatRupiah(p.amount)}</span> },
@@ -325,7 +326,7 @@ export function PayingVoucherMaterialPanel() {
       aggregate: (rows) => countWord(rows.map((i) => supplierOf(i.supplier)), "Supplier"),
       render: (i) => <span title={supplierOf(i.supplier)}>1 Supplier</span>,
     },
-    { key: "vendor", label: "Jumlah Vendor", default: true, sortValue: (i) => vendorName(i.destinationVendor), aggregate: (rows) => countWord(rows.map((i) => vendorName(i.destinationVendor)), "Vendor"), render: (i) => <span title={vendorName(i.destinationVendor)}>1 Vendor</span> },
+    { key: "vendor", label: "Jumlah Vendor", default: true, sortValue: (i) => vendorName(i.destinationVendor), aggregate: (rows) => countWord(rows.map((i) => vendorName(i.destinationVendor)), "Vendor"), render: (i) => vendorName(i.destinationVendor) },
     { key: "nilai", label: "Nilai", default: true, aggregate: aggSum((i) => i.totalBiaya, formatRupiah), render: (i) => formatRupiah(i.totalBiaya) },
     {
       key: "lampiran",
