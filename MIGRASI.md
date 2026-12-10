@@ -1,5 +1,13 @@
 # Migrasi Project — Status & Riwayat
 
+## PO Material: entitas utama PO dan PV ikut entitas warna bila semua warna satu entitas (2026-12-10, tanpa migration) [po-entitas-sinkron]
+Owner: PO Approval menampilkan PT TIGALAPAN SUKSES INDO, tapi PV di Payment CV TIGALAPAN SUKSES INDO (A005, W47). Penyebab: entitas dipilih Finance per warna; saat approval PO dipecah per entitas, tetapi kalau semua warna satu entitas PO tidak dipecah dan entitas utama PO dibiarkan yang lama, lalu PV menyalin entitas utama itu.
+- `splitMaterialPoByEntitas` (derive.ts): satu entitas -> PO tetap satu, entitas utama = entitas warna. `writeMaterialPoSplit` ikut menyimpan entitas itu.
+- `finalizeMaterialPo` jalur PO yang sudah punya PV (dispensasi terima lebih awal): entitas utama PO dan PV disamakan ke entitas warna bila semuanya satu entitas (dulu disamakan ke entitas utama yang lama).
+- Lebih dari satu entitas: perilaku tidak berubah.
+- Data lama yang terlanjur beda dibetulkan manual lewat SQL (owner memutuskan baris mana).
+- Diuji: tsc, dan `splitMaterialPoByEntitas` dengan data contoh (satu entitas, tanpa entitas warna, dua entitas). BELUM di browser.
+
 ## Perubahan MRP · Tambah warna: pilih sudah/belum dibayar, warna yang sudah ada boleh ditambah, tarik-lepas file, wadah baru di Paying Voucher (2026-12-10, migration 0099) [mrp-tambah-warna]
 Owner: tambah warna harus memilih dulu sudah dibayar atau belum; belum dibayar perlu approval Pak Anda (akun scm02), sudah dibayar tidak. Warna yang sudah ada di MRP (mis. Maroon 5 roll + 3 roll) ditolak padahal kasus lapangan. Upload Excel bisa tarik-lepas. PPIC hanya upload form; tambahan sudah dibayar diproses Procurement (pilih entitas, supplier, upload PV dan bukti bayar) di wadah baru halaman Paying Voucher.
 - **Jalankan dulu**: `supabase/migrations/0099_mrp_change_paid_addition.sql` (kolom `change_request_id` di `material_rows` dan `material_pos`, butuh 0097). Tanpa 0099, tambahan belum dibayar tetap jalan; tambahan sudah dibayar ditolak dengan pesan "jalankan migration 0099" dan data dikembalikan.

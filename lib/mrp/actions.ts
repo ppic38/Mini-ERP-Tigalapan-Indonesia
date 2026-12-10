@@ -1048,7 +1048,8 @@ export async function approveMaterialPoAction(id: string): Promise<void> {
  *  invoiced_by_color-nya) -- kalau cuma 1 bagian (tidak ke-split), cukup UPDATE approved=true. */
 async function writeMaterialPoSplit(db: ReturnType<typeof supabaseServer>, originalId: string, parts: MaterialPO[]) {
   if (parts.length === 1 && parts[0].id === originalId) {
-    await db.from("material_pos").update({ approved: true }).eq("id", originalId);
+    // Entitas ikut disimpan: PO satu entitas mengambil entitas warnanya (splitMaterialPoByEntitas), bukan entitas utama yang lama.
+    await db.from("material_pos").update({ approved: true, entity: parts[0].entity }).eq("id", originalId);
     return;
   }
   await db.from("material_pos").delete().eq("id", originalId);
@@ -9056,7 +9057,11 @@ async function finalizeMaterialPo(db: SupabaseClient, id: string): Promise<void>
     if (entitasOrder.length > 1) {
       await insertNotification(notif(`PO ${id} (${po.mrpId}) disetujui TANPA dipecah per entitas karena sudah punya invoice (terima lebih awal) — entitas per warna: ${entitasOrder.join(", ")}.`, ["procurement", "finance"]));
     }
-    if (po.entity) await db.from("raw_material_invoices").update({ entity: po.entity }).eq("po_id", id);
+    // Semua warna satu entitas: entitas utama PO dan PV ikut entitas warna itu (owner 2026-12-10: PO Approval menampilkan PT, Payment menampilkan CV).
+    // Lebih dari satu entitas: tidak bisa dipecah (lihat di atas), entitas utama PO dipertahankan seperti dulu.
+    const entity = entitasOrder.length === 1 && entitasOrder[0] ? entitasOrder[0] : po.entity;
+    if (entity && entity !== po.entity) await db.from("material_pos").update({ entity }).eq("id", id);
+    if (entity) await db.from("raw_material_invoices").update({ entity }).eq("po_id", id);
     await checkPoApproved(po.mrpId);
     return;
   }

@@ -615,7 +615,12 @@ export function splitMaterialPoByEntitas(po: MaterialPO, newIds: string[]): Mate
     const ent = c.entitas ?? po.entity;
     groups.set(ent, [...(groups.get(ent) ?? []), c]);
   }
-  if (groups.size <= 1) return [po];
+  // Semua warna satu entitas: PO tidak dipecah, tapi entitas utama PO ikut entitas warna (owner 2026-12-10). Dulu PO dikembalikan apa adanya, jadi
+  // kalau Finance mengganti entitas semua warna (mis. CV -> PT), entitas utama PO tetap yang lama dan PV yang dibuat sesudahnya menyalin entitas lama itu.
+  if (groups.size <= 1) {
+    const only = groups.keys().next().value;
+    return [only ? { ...po, entity: only } : po];
+  }
   // Sisa (remainder) dari pembulatan dilempar ke grup TERAKHIR — bukan Math.round independen per
   // grup — supaya total amount hasil split selalu PERSIS sama dengan po.amount asli.
   const entries = Array.from(groups.entries());
