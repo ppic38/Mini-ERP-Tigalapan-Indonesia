@@ -401,7 +401,34 @@ export default function WarehousePenerimaanPage() {
     );
   }, [mounted, deliveryKolis, vendorInvoices, mrpDetails, staticMrps, productionBatches, productionResults, productionGroupMeta, rawInvoices, warehouseReceipts, ekspedisiRates, itemSellingPrices, hargaMaklon]);
 
+  /** Nama item satu baris resi: nama Master SKU kalau ada, selain itu nama MOKA ("WARNA PDK/PJG SIZE"). Sama dengan kolom Item di Excel pengiriman per resi. */
+  const itemNameOf = useMemo(() => {
+    const nameByKey = new Map<string, string>();
+    for (const r of itemSellingPrices) {
+      const key = `${r.warna}|${r.lengan}|${r.size}`;
+      if (r.itemName && !nameByKey.has(key)) nameByKey.set(key, r.itemName);
+    }
+    return (it: WarehouseReceivableGroup["items"][number]) => {
+      // Item Kids: nama varian Kids ("BEIGE 24S" + Kids -> "BEIGE 24S KID" -> mapping "BEIGE KID 24S"), supaya tidak tertukar dengan item dewasa warna yang sama.
+      // MLS: nama Master SKU warna dasar (item reguler) tidak dipakai.
+      const warna = warnaWithUsia(it.warna, it.usia);
+      return (
+        nameByKey.get(`${warna}|${it.lengan}|${it.size}`) ??
+        (isMlsOnBaseWarna(it.warna, it.usia) ? undefined : nameByKey.get(`${skuWarnaFor(it.warna, it.usia)}|${it.lengan}|${it.size}`)) ??
+        mokaItemName(it.warna, it.usia, it.lengan, it.size)
+      );
+    };
+  }, [itemSellingPrices]);
+  // Cari item (owner 2026-12-10): daftar nama item dan warna per resi, untuk filter Item / Warna dan saran di kotak cari (seperti Tracking Item), supaya tim gudang memilih nama item yang memang ada.
+  const itemsByResi = useMemo(() => {
+    const m = new Map<string, { items: string[]; warna: string[] }>();
+    for (const g of groups) m.set(g.resiGroupId, { items: Array.from(new Set(g.items.map(itemNameOf))), warna: Array.from(new Set(g.items.map((it) => warnaWithUsia(it.warna, it.usia)))) });
+    return m;
+  }, [groups, itemNameOf]);
+
   if (!mounted) return null;
+  const itemsOf = (g: WarehouseReceivableGroup) => itemsByResi.get(g.resiGroupId)?.items ?? [];
+  const warnaOf = (g: WarehouseReceivableGroup) => itemsByResi.get(g.resiGroupId)?.warna ?? [];
 
   const uniqSorted = (xs: string[]) => Array.from(new Set(xs.filter(Boolean))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const hppOf = (g: WarehouseReceivableGroup) => {
@@ -413,11 +440,6 @@ export default function WarehousePenerimaanPage() {
   /** Excel pengiriman per resi (template owner 2026-11-09): satu sheet satu resi. Nama item dari Master SKU (tanpa itu "WARNA PDK/PJG SIZE"); NO PO = PO Produksi MRP + vendor resi itu. */
   async function downloadResiSheets(selected: WarehouseReceivableGroup[]) {
     try {
-      const nameByKey = new Map<string, string>();
-      for (const r of itemSellingPrices) {
-        const key = `${r.warna}|${r.lengan}|${r.size}`;
-        if (r.itemName && !nameByKey.has(key)) nameByKey.set(key, r.itemName);
-      }
       const sheets: ResiSheet[] = selected.map((g) => {
         const merged = new Map<string, ResiSheetRow>();
         // HPP per item = rata-rata tertimbang qty kalau item yang sama berasal dari beberapa roll; reject tidak punya HPP.
@@ -425,13 +447,9 @@ export default function WarehousePenerimaanPage() {
         for (const it of g.items) {
           const type = it.kind === "FG" ? "FINISH GOOD" : it.kind === "REWORK" ? "REWORK" : "REJECT";
           const noKoli = it.noKoli ?? it.deliveryKoliId;
-          // Item (MOKA): warna memakai nama di Master Data SKU lewat Mapping Warna (mis. FUCHSIA 24S -> FANTA 24S). Nama item (Master SKU) dicari dengan nama warna ERP lalu nama warna SKU.
-          // Item Kids: nama varian Kids ("BEIGE 24S" + Kids -> "BEIGE 24S KID" -> mapping "BEIGE KID 24S"), supaya tidak tertukar dengan item dewasa warna yang sama.
-          const warna = warnaWithUsia(it.warna, it.usia);
-          const skuWarna = skuWarnaFor(it.warna, it.usia);
+          // Item (MOKA): warna memakai nama di Master Data SKU lewat Mapping Warna (mis. FUCHSIA 24S -> FANTA 24S). Nama item (Master SKU) dicari dengan nama warna ERP lalu nama warna SKU (`itemNameOf`).
           const itemMoka = mokaItemName(it.warna, it.usia, it.lengan, it.size);
-          // MLS: nama Master SKU warna dasar (item reguler) tidak dipakai.
-          const itemName = nameByKey.get(`${warna}|${it.lengan}|${it.size}`) ?? (isMlsOnBaseWarna(it.warna, it.usia) ? undefined : nameByKey.get(`${skuWarna}|${it.lengan}|${it.size}`)) ?? itemMoka;
+          const itemName = itemNameOf(it);
           const key = [noKoli, itemName, type].join("|");
           const cur = merged.get(key);
           if (cur) cur.qty += it.qty;
@@ -594,8 +612,8 @@ export default function WarehousePenerimaanPage() {
         rows={groups}
         keyOf={(g) => g.resiGroupId}
         search={{
-          placeholder: "Cari no resi, no koli, no MRP, no invoice…",
-          getText: (g) => [g.noResi, g.resiGroupId, g.noKoli, g.mrpLabel, g.mrpId, g.invoiceIds.join(" ")].filter(Boolean).join(" "),
+          placeholder: "Cari no resi, item, warna, no koli, no MRP, no invoice…",
+          getText: (g) => [g.noResi, g.resiGroupId, g.noKoli, g.mrpLabel, g.mrpId, g.invoiceIds.join(" "), itemsOf(g).join(" "), warnaOf(g).join(" ")].filter(Boolean).join(" "),
         }}
         searchRight
         fitExpanded
@@ -603,6 +621,8 @@ export default function WarehousePenerimaanPage() {
         singleExpand
         filterDefs={[
           { label: "No MRP", options: uniqSorted(groups.flatMap((g) => g.mrpIds)).reverse(), test: (g, v) => g.mrpIds.includes(v) },
+          { label: "Item", options: uniqSorted(groups.flatMap(itemsOf)), test: (g, v) => itemsOf(g).includes(v) },
+          { label: "Warna", options: uniqSorted(groups.flatMap(warnaOf)), test: (g, v) => warnaOf(g).includes(v) },
           { label: "Vendor", options: uniqSorted(groups.map(vendorName)), test: (g, v) => vendorName(g) === v },
           { label: "Good Receive", options: (["BELUM", "SEBAGIAN", "SUDAH"] as const).filter((s) => groups.some((g) => g.grStatus === s)).map((s) => GR_LABEL[s]), test: (g, v) => GR_LABEL[g.grStatus] === v },
           { label: "Status Resi", options: STATUS_RESI.filter((o) => groups.some((g) => ongkirLabelOf(g) === o)), test: (g, v) => ongkirLabelOf(g) === v },

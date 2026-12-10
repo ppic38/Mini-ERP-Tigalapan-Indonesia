@@ -1,5 +1,12 @@
 # Migrasi Project — Status & Riwayat
 
+## Penerimaan Warehouse: cari item dengan saran nama item dan warna (2026-12-10, tanpa migration) [wh-cari-item]
+Owner: di halaman Penerimaan hanya bisa cari no resi; minta pencarian seperti Tracking Item supaya tim gudang tahu item apa saja yang ada dan tidak salah ketik.
+- **Filter baru** di tabel Batch Pengiriman (Resi) (`app/warehouse/penerimaan/page.tsx`): **Item** dan **Warna**. Mengetik di kotak cari kini menampilkan saran "Filter Item ..." / "Filter Warna ..." dari item yang benar-benar ada di resi; memilih saran menyaring resi yang berisi item/warna itu (bisa beberapa pilihan, "atau"). Pencarian teks bebas juga ikut mencocokkan nama item dan warna.
+- **Nama item** = nama Master SKU kalau ada, selain itu nama MOKA ("WARNA PDK/PJG SIZE"), sama persis dengan kolom Item di Excel pengiriman per resi (logika dipindah ke `itemNameOf`, dipakai bersama oleh Excel itu). Warna memakai varian Kids ("... KID") seperti di Excel.
+- **Batas**: panel rincian resi tetap menampilkan semua item resi itu (tidak ikut tersaring item yang dipilih).
+- **Diuji**: tsc (hanya galat lama `LayoutProps`) dan eslint (hanya temuan lama `set-state-in-effect`). BELUM: di browser dengan data sungguhan.
+
 ## "Mode lihat saja": modul yang hanya diberi Read menyembunyikan tombol aksi di semua halamannya (2026-12-10, tanpa migration) [mode-lihat-saja]
 Owner: akun yang diberi akses ke suatu modul HANYA Read (mis. PPIC01 di Procurement) masih melihat tombol "Buat PV", "Upload invoice", dll.; tombol aksi harus hilang di semua halaman modul itu.
 - **Izin ke browser**: login akun bernama kini mengembalikan izin C/R/U/D per modul (`perms` di `loginInternalByUsernameAction`/`loginInternalUserAction`), disimpan di `modulePerms` (`lib/internal-auth-store.ts`). AppShell mengambil ulang dari server lewat `getMyModulePermsAction` (`lib/auth/actions.ts`, membaca izin terkini lewat `requireSession`) saat modul dibuka dan saat jendela kembali fokus (paling sering 15 detik sekali), jadi perubahan Sysadmin ikut terbawa tanpa login ulang. Login password modul = akses penuh (entri dihapus).
