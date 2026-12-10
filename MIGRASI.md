@@ -1,5 +1,13 @@
 # Migrasi Project — Status & Riwayat
 
+## Login akun bernama mengganti sesi modul di browser; pindah modul hanya modul milik akun yang sama (2026-12-10, tanpa migration) [login-satu-akun]
+Laporan owner: FINANCE01 (akses modul hanya Finance) setelah login bisa membuka SCM, Produksi, Warehouse; pindah modul di sidebar menampilkan username lain; login terasa sangat lama.
+- **Penyebab**: login akun bernama MENAMBAH modulnya ke modul yang sudah terbuka di browser itu (cookie `erp_internal_session` dan `unlockedRoles` di localStorage), warisan desain "beberapa modul login bersamaan di tab berbeda". Modul dari login orang lain sebelumnya ikut tampil di "Pindah modul", lengkap dengan nama orang itu.
+- **Perbaikan**: `issueNamedSession` (`lib/auth/actions.ts`) dan `namedSessionState` (`lib/internal-auth-store.ts`): login akun bernama (lewat username saja maupun dengan modul) MENGGANTI modul yang terbuka; hanya sesi Sysadmin yang dipertahankan. Blok "Pindah modul" (`app-shell.tsx`) hanya memuat modul yang terbuka atas nama akun yang sama dengan modul yang sedang dibuka. Logout dari satu modul akun bernama = keluar dari semua modul akun itu (server dan klien). Login password modul (jalur lama) tidak berubah.
+- **Kecepatan**: cek password (bcrypt) dan pembacaan modul akun (`internal_user_modules`) kini berjalan bersamaan, hemat satu putaran ke database. Belum diukur di browser; sisa waktu tunggu setelah masuk berasal dari pemuatan data halaman (snapshot), bukan dari login.
+- **Akibat**: satu browser tidak bisa lagi memegang dua orang berbeda di modul berbeda sekaligus (selain Sysadmin). Browser yang masih menyimpan campuran lama bersih setelah login ulang.
+- **Diuji**: tsc (hanya galat lama `LayoutProps` karena typegen belum jalan di salinan kerja) dan eslint (hanya temuan lama `set-state-in-effect`). BELUM: login sungguhan di browser.
+
 ## Login cukup username + password, pindah modul dari sidebar, transisi geser mulus, tema oranye untuk Vendor (2026-12-09, tanpa migration) [login-ui]
 Revisi owner atas halaman login kartu dua panel (entri di bawah) dan fitur multi-modul (migration 0094).
 - **Tanpa pilih modul**: login utama = Username + Password. Aksi baru `loginInternalByUsernameAction` (`lib/auth/actions.ts`) mencari akun bernama, memeriksa password, lalu membuka SEMUA modul yang boleh dimasuki akun itu (modul induk + tambahan dari Sysadmin, tiap modul membawa izin C/R/U/D) dan mengembalikan modul induk sebagai halaman pertama. Store: `loginByUsername` (`lib/internal-auth-store.ts`). Jalur lama (password modul tanpa username, termasuk Sysadmin) TETAP ada lewat tautan "Belum punya akun? Masuk dengan password modul" yang menampilkan pilihan modul. `loginInternalUserAction` (dengan modul) tetap ada, tidak dipakai halaman baru.

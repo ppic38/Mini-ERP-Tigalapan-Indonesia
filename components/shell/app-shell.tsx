@@ -344,7 +344,12 @@ export function AppShell({
   // Logout/profil milik shell internal (bukan shell vendor) -- termasuk Sysadmin yang sedang di halaman vendor.
   const internalShell = isGated || sysadminMode;
   // Modul internal yang sudah terbuka di sesi ini (Sysadmin tidak ikut daftar pindah modul).
-  const switchableModules = INTERNAL_ACCOUNTS.filter((a) => a.role !== "sysadmin" && unlockedRoles.includes(a.role));
+  // Revisi 2026-12-10: hanya modul milik AKUN YANG SAMA dengan modul yang sedang dibuka -- modul yang terbuka atas nama
+  // orang lain (sisa login lain di browser ini) tidak ikut, supaya pindah modul tidak berganti username.
+  const currentUsername = internalActors[role as InternalRole]?.username;
+  const switchableModules = INTERNAL_ACCOUNTS.filter(
+    (a) => a.role !== "sysadmin" && unlockedRoles.includes(a.role) && internalActors[a.role]?.username === currentUsername
+  );
   // Tampilan HP portal Vendor Produksi (tema oranye minimalis + bar menu bawah, lihat .vp-mobile di globals.css).
   const vendorShell = role === "vendorMaklon" && !sysadminMode;
   // Kerangka menu atas gaya Odoo (redesign paket B, owner 2026-11-16): semua modul internal. TIDAK berlaku untuk

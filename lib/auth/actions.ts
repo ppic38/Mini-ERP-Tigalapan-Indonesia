@@ -111,10 +111,10 @@ export async function loginInternalUserAction(
   if (error) return { ok: false, error: "Gagal menghubungi server, coba lagi." };
   if (!match || !match.active) return { ok: false, error: "Username atau password salah." };
 
-  const passwordOk = await bcrypt.compare(password, match.password_hash);
+  // Cek password dan baca modul akun berjalan bersamaan (hemat satu putaran ke database).
+  const [passwordOk, modules] = await Promise.all([bcrypt.compare(password, match.password_hash), loadUserModules(match.id, match.role as InternalRole)]);
   if (!passwordOk) return { ok: false, error: "Username atau password salah." };
 
-  const modules = await loadUserModules(match.id, match.role as InternalRole);
   // Modul yang dipilih di layar login harus salah satu modul yang boleh dimasuki akun ini.
   if (!modules.some((m) => m.role === role)) return { ok: false, error: "Username atau password salah." };
 
@@ -140,24 +140,27 @@ export async function loginInternalByUsernameAction(
     .maybeSingle();
   if (error) return { ok: false, error: "Gagal menghubungi server, coba lagi." };
   if (!match || !match.active) return { ok: false, error: "Username atau password salah." };
-  const passwordOk = await bcrypt.compare(password, match.password_hash);
+  // Cek password dan baca modul akun berjalan bersamaan (hemat satu putaran ke database).
+  const [passwordOk, modules] = await Promise.all([bcrypt.compare(password, match.password_hash), loadUserModules(match.id, match.role as InternalRole)]);
   if (!passwordOk) return { ok: false, error: "Username atau password salah." };
-
-  const modules = await loadUserModules(match.id, match.role as InternalRole);
   if (modules.length === 0) return { ok: false, error: "Akun ini belum punya akses modul. Hubungi Sysadmin." };
   const landingRole = modules.some((m) => m.role === match.role) ? (match.role as InternalRole) : modules[0].role;
   const roles = await issueNamedSession(match, modules);
   return { ok: true, actor: { username: match.username, name: match.name }, roles, landingRole };
 }
 
-/** Tulis cookie sesi untuk akun bernama: semua modul yang diizinkan ikut aktif, tiap modul membawa actor + izinnya. */
+/** Tulis cookie sesi untuk akun bernama: semua modul yang diizinkan ikut aktif, tiap modul membawa actor + izinnya.
+ *  Revisi 2026-12-10 (owner: "akses modulnya FINANCE01 hanya Finance, tapi saat login bisa buka SCM, Produksi, dll.
+ *  dan pindah modul malah ganti ke username lain"): login akun bernama MENGGANTI sesi internal di browser ini --
+ *  modul dan nama dari login orang lain sebelumnya dibuang. Yang dipertahankan hanya sesi Sysadmin (login terpisah). */
 async function issueNamedSession(match: { id: string; username: string; name: string }, modules: { role: InternalRole; perms?: ModulePerms }[]): Promise<InternalRole[]> {
   const cookieStore = await cookies();
   const existing = await readSession(cookieStore);
   const granted = modules.map((m) => m.role);
-  const roles = Array.from(new Set([...existing.internalRoles, ...granted]));
+  const keepSysadmin = existing.internalRoles.includes("sysadmin");
+  const roles = Array.from(new Set([...(keepSysadmin ? (["sysadmin"] as InternalRole[]) : []), ...granted]));
   const actors = [
-    ...existing.internalActors.filter((a) => !granted.includes(a.role)),
+    ...existing.internalActors.filter((a) => a.role === "sysadmin"),
     ...modules.map((m) => ({ internalUserId: match.id, username: match.username, name: match.name, role: m.role, ...(m.perms ? { perms: m.perms } : {}) })),
   ];
   const token = await createInternalSessionToken(roles, actors);
@@ -242,8 +245,11 @@ export async function loginVendorUserAction(
 export async function logoutInternalAction(role: InternalRole): Promise<void> {
   const cookieStore = await cookies();
   const existing = await readSession(cookieStore);
-  const remaining = existing.internalRoles.filter((r) => r !== role);
-  const remainingActors = existing.internalActors.filter((a) => a.role !== role);
+  // Akun bernama multi-modul: logout dari satu modul = keluar dari SEMUA modul akun itu (satu orang, satu sesi).
+  const userId = existing.internalActors.find((a) => a.role === role)?.internalUserId;
+  const leaving = new Set<InternalRole>([role, ...existing.internalActors.filter((a) => userId && a.internalUserId === userId).map((a) => a.role)]);
+  const remaining = existing.internalRoles.filter((r) => !leaving.has(r));
+  const remainingActors = existing.internalActors.filter((a) => !leaving.has(a.role));
   if (remaining.length === 0) {
     cookieStore.delete(INTERNAL_SESSION_COOKIE);
   } else {
