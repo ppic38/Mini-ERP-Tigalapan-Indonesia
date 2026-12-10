@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { InternalRole } from "./internal-auth";
+import type { ModulePerms } from "./auth/perms";
 import { loginInternalAction, loginInternalByUsernameAction, loginInternalUserAction, logoutInternalAction } from "./auth/actions";
 import { useMrpStore } from "./mrp/store";
 
@@ -54,6 +55,10 @@ type InternalAuthState = {
   actors: Partial<Record<InternalRole, InternalActorInfo>>;
   activeIdentity: ActiveIdentity;
   setActiveIdentity: (identity: ActiveIdentity) => void;
+  /** Izin C/R/U/D akun bernama per modul (owner 2026-12-10, "Mode lihat saja"). Diisi saat login dan diperbarui
+   *  AppShell dari server (getMyModulePermsAction). Modul tanpa entri = akses penuh. HANYA untuk tampilan. */
+  modulePerms: Partial<Record<InternalRole, ModulePerms>>;
+  setModulePerms: (perms: Partial<Record<InternalRole, ModulePerms>>) => void;
   login: (role: InternalRole, password: string) => Promise<boolean>;
   /** Login hanya dengan username + password; server menentukan modul yang boleh dimasuki. Mengembalikan modul
    *  pertama yang dibuka (modul induk), atau null kalau gagal. */
@@ -70,12 +75,16 @@ export const useInternalAuthStore = create<InternalAuthState>()(
       actors: {},
       activeIdentity: null,
       setActiveIdentity: (identity) => set({ activeIdentity: identity }),
+      modulePerms: {},
+      setModulePerms: (perms) => set({ modulePerms: perms }),
       login: async (role, password) => {
         const result = await loginInternalAction(role, password);
         if (!result.ok) return false;
         const nextActors = { ...get().actors };
         delete nextActors[role];
-        set({ unlockedRoles: Array.from(new Set([...get().unlockedRoles, role])), actors: nextActors, activeIdentity: role });
+        const nextPerms = { ...get().modulePerms };
+        delete nextPerms[role]; // password modul = akun utama, akses penuh
+        set({ unlockedRoles: Array.from(new Set([...get().unlockedRoles, role])), actors: nextActors, modulePerms: nextPerms, activeIdentity: role });
         // StoreHydrator sekarang cuma fetch snapshot sekali saat mount + saat fokus/poll berkala
         // (lihat components/shell/store-hydrator.tsx, demi navigasi antar halaman yang cepat) --
         // tanpa baris ini, halaman pertama setelah login akan kosong sampai fokus/poll berikutnya.
@@ -88,7 +97,7 @@ export const useInternalAuthStore = create<InternalAuthState>()(
         const result = await loginInternalByUsernameAction(username, password);
         if (!result.ok || !result.landingRole) return null;
         const granted = result.roles && result.roles.length > 0 ? result.roles : [result.landingRole];
-        set({ ...namedSessionState(get(), granted, result.actor), activeIdentity: result.landingRole });
+        set({ ...namedSessionState(get(), granted, result.actor), modulePerms: result.perms ?? {}, activeIdentity: result.landingRole });
         void useMrpStore.getState().refresh();
         return result.landingRole;
       },
@@ -97,7 +106,7 @@ export const useInternalAuthStore = create<InternalAuthState>()(
         if (!result.ok) return false;
         // Satu akun bisa membuka beberapa modul sekaligus (migration 0098): semua modul yang diizinkan ikut aktif.
         const granted = result.roles && result.roles.length > 0 ? result.roles : [role];
-        set({ ...namedSessionState(get(), granted, result.actor), activeIdentity: role });
+        set({ ...namedSessionState(get(), granted, result.actor), modulePerms: result.perms ?? {}, activeIdentity: role });
         // [NONAKTIF-SYSADMIN] lihat catatan di login di atas.
         if (role !== "sysadmin") void useMrpStore.getState().refresh();
         // void useMrpStore.getState().refresh();
@@ -110,8 +119,10 @@ export const useInternalAuthStore = create<InternalAuthState>()(
         const leaving = new Set<InternalRole>([role, ...(Object.entries(get().actors) as [InternalRole, InternalActorInfo | undefined][]).filter(([, a]) => who && a?.username === who).map(([r]) => r)]);
         const nextActors = { ...get().actors };
         for (const r of leaving) delete nextActors[r];
+        const nextPerms = { ...get().modulePerms };
+        for (const r of leaving) delete nextPerms[r];
         const active = get().activeIdentity;
-        set({ unlockedRoles: get().unlockedRoles.filter((r) => !leaving.has(r)), actors: nextActors, activeIdentity: active && active !== "vendor" && leaving.has(active) ? null : active });
+        set({ unlockedRoles: get().unlockedRoles.filter((r) => !leaving.has(r)), actors: nextActors, modulePerms: nextPerms, activeIdentity: active && active !== "vendor" && leaving.has(active) ? null : active });
       },
     }),
     { name: "internal-auth-v1" }

@@ -61,6 +61,8 @@ export function KpiCard({
   return (
     <Box
       {...(onClick ? { type: "button" as const, onClick, "aria-pressed": !!active } : {})}
+      // Kartu = filter tampilan, tidak pernah disembunyikan "Mode lihat saja" (mis. kartu "Selesai").
+      data-ro-keep=""
       className={cn(
         "min-w-0 rounded-[10px] border bg-surface-card px-4 py-3.5 text-left",
         active ? "border-accent-blue ring-1 ring-accent-blue" : "border-border-subtle",

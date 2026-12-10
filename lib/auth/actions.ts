@@ -3,9 +3,11 @@
 import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import { supabaseServer } from "../supabase/server";
-import { createInternalSessionToken, createVendorSessionToken, sessionCookieOptions, INTERNAL_SESSION_COOKIE, VENDOR_SESSION_COOKIE, readSession } from "./session";
+import { createInternalSessionToken, createVendorSessionToken, sessionCookieOptions, INTERNAL_SESSION_COOKIE, VENDOR_SESSION_COOKIE, readSession, requireSession } from "./session";
 import { INTERNAL_ACCOUNTS, type InternalRole } from "../internal-auth";
 import { FULL_PERMS, permsFromRow, type ModulePerms } from "./perms";
+
+type ModulePermsMap = Partial<Record<InternalRole, ModulePerms>>;
 
 type LoginResult = { ok: true } | { ok: false; error: string };
 
@@ -95,7 +97,7 @@ export async function loginInternalUserAction(
   role: InternalRole,
   username: string,
   password: string
-): Promise<LoginResult & { actor?: { username: string; name: string }; roles?: InternalRole[] }> {
+): Promise<LoginResult & { actor?: { username: string; name: string }; roles?: InternalRole[]; perms?: ModulePermsMap }> {
   const account = INTERNAL_ACCOUNTS.find((a) => a.role === role);
   if (!account) return { ok: false, error: "Modul tidak dikenali." };
   const query = username.trim();
@@ -119,7 +121,7 @@ export async function loginInternalUserAction(
   if (!modules.some((m) => m.role === role)) return { ok: false, error: "Username atau password salah." };
 
   const roles = await issueNamedSession(match, modules);
-  return { ok: true, actor: { username: match.username, name: match.name }, roles };
+  return { ok: true, actor: { username: match.username, name: match.name }, roles, perms: permsMapOf(modules) };
 }
 
 /** Login akun bernama TANPA memilih modul (owner 2026-12-09: "kita tracking dari username ... setelah login
@@ -129,7 +131,7 @@ export async function loginInternalUserAction(
 export async function loginInternalByUsernameAction(
   username: string,
   password: string
-): Promise<LoginResult & { actor?: { username: string; name: string }; roles?: InternalRole[]; landingRole?: InternalRole }> {
+): Promise<LoginResult & { actor?: { username: string; name: string }; roles?: InternalRole[]; landingRole?: InternalRole; perms?: ModulePermsMap }> {
   const query = username.trim();
   if (!query) return { ok: false, error: "Username atau password salah." };
 
@@ -146,7 +148,30 @@ export async function loginInternalByUsernameAction(
   if (modules.length === 0) return { ok: false, error: "Akun ini belum punya akses modul. Hubungi Sysadmin." };
   const landingRole = modules.some((m) => m.role === match.role) ? (match.role as InternalRole) : modules[0].role;
   const roles = await issueNamedSession(match, modules);
-  return { ok: true, actor: { username: match.username, name: match.name }, roles, landingRole };
+  return { ok: true, actor: { username: match.username, name: match.name }, roles, landingRole, perms: permsMapOf(modules) };
+}
+
+/** Izin C/R/U/D per modul dalam bentuk peta untuk browser (dipakai "Mode lihat saja" di AppShell). Modul tanpa
+ *  penanda izin (akses penuh, akun lama) tidak ikut di peta. */
+function permsMapOf(modules: { role: InternalRole; perms?: ModulePerms }[]): ModulePermsMap {
+  const out: ModulePermsMap = {};
+  for (const m of modules) if (m.perms) out[m.role] = m.perms;
+  return out;
+}
+
+/** Izin terkini akun yang sedang login, per modul (owner 2026-12-10: modul yang hanya diberi Read = tombol aksi
+ *  disembunyikan di semua halamannya). Dibaca ulang dari database lewat requireSession, jadi perubahan Sysadmin ikut
+ *  terbawa tanpa login ulang. Tanpa sesi = peta kosong. HANYA untuk tampilan -- penjaga sebenarnya tetap
+ *  requireInternalRole di tiap aksi server. */
+export async function getMyModulePermsAction(): Promise<ModulePermsMap> {
+  try {
+    const session = await requireSession();
+    const out: ModulePermsMap = {};
+    for (const a of session.internalActors) if (a.perms) out[a.role] = a.perms;
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 /** Tulis cookie sesi untuk akun bernama: semua modul yang diizinkan ikut aktif, tiap modul membawa actor + izinnya.

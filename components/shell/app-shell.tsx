@@ -15,6 +15,8 @@ import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
 import { vendorHasPageAccess } from "@/lib/mrp/vendorPages";
 import { seenPoKey, useSeenPoIds } from "@/lib/shell/seen-po";
 import { INTERNAL_ACCOUNTS, type InternalRole } from "@/lib/internal-auth";
+import { getMyModulePermsAction } from "@/lib/auth/actions";
+import { ReadOnlyGuard } from "@/components/shell/read-only-guard";
 import {
   GOOGLE_SHEET_URLS,
   fetchGoogleSheetCsv,
@@ -141,6 +143,32 @@ export function AppShell({
   useEffect(() => {
     if (mounted && role === "sysadmin" && unlockedRoles.includes("sysadmin") && activeIdentity !== null && activeIdentity !== "sysadmin") setActiveIdentity("sysadmin");
   }, [mounted, role, unlockedRoles, activeIdentity, setActiveIdentity]);
+
+  // Izin C/R/U/D akun bernama per modul, untuk "Mode lihat saja" (lihat readOnly di bawah). Diambil ulang dari server saat
+  // modul dibuka dan saat jendela kembali fokus (paling sering 15 detik sekali), supaya perubahan Sysadmin ikut terbawa.
+  const modulePerms = useInternalAuthStore((s) => s.modulePerms);
+  const setModulePerms = useInternalAuthStore((s) => s.setModulePerms);
+  const hasNamedActor = !!internalActors[role as InternalRole];
+  useEffect(() => {
+    if (!mounted || !isGated || sysadminMode || !hasNamedActor) return;
+    let alive = true;
+    let last = 0;
+    const load = () => {
+      if (Date.now() - last < 15_000) return;
+      last = Date.now();
+      getMyModulePermsAction()
+        .then((p) => {
+          if (alive) setModulePerms(p);
+        })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener("focus", load);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", load);
+    };
+  }, [mounted, isGated, sysadminMode, hasNamedActor, role, setModulePerms]);
 
   // Identitas shell: di mode Sysadmin selalu Sysadmin (lihat komentar sysadminMode di atas).
   const shellRole: keyof typeof NAV = sysadminMode ? "sysadmin" : role;
@@ -350,6 +378,11 @@ export function AppShell({
   const switchableModules = INTERNAL_ACCOUNTS.filter(
     (a) => a.role !== "sysadmin" && unlockedRoles.includes(a.role) && internalActors[a.role]?.username === currentUsername
   );
+  // "Mode lihat saja" (owner 2026-12-10): akun bernama yang di modul ini HANYA diberi Read -> tombol aksi di semua
+  // halaman modul disembunyikan (ReadOnlyGuard). Halaman Profil Saya dikecualikan (ganti password sendiri tetap boleh).
+  const pagePerms = isGated && !sysadminMode ? modulePerms[role as InternalRole] : undefined;
+  const readOnly =
+    !!pagePerms && pagePerms.r && !pagePerms.c && !pagePerms.u && !pagePerms.d && pathname !== PROFILE_HREF[role as InternalRole];
   // Tampilan HP portal Vendor Produksi (tema oranye minimalis + bar menu bawah, lihat .vp-mobile di globals.css).
   const vendorShell = role === "vendorMaklon" && !sysadminMode;
   // Kerangka menu atas gaya Odoo (redesign paket B, owner 2026-11-16): semua modul internal. TIDAK berlaku untuk
@@ -360,6 +393,9 @@ export function AppShell({
     <div className={"flex min-h-screen bg-surface-page" + (vendorShell ? " vp-mobile" : "")}>
       {/* < lg: sidebar jadi laci; latar gelap menutupnya saat disentuh. */}
       {navOpen && <div className="fixed inset-0 z-30 bg-black/50 lg:hidden" onClick={() => setNavOpen(false)} aria-hidden />}
+      {readOnly && <ReadOnlyGuard />}
+      {/* data-ro-keep: sidebar & topbar tidak pernah disentuh "Mode lihat saja"; `contents` = tidak mengubah tata letak. */}
+      <div data-ro-keep="" className="contents">
       <Sidebar
         items={sidebarItems}
         groups={sysadminMode ? sysadminNavGroups() : undefined}
@@ -395,11 +431,13 @@ export function AppShell({
             : undefined
         }
       />
+      </div>
       {vendorShell && <VendorBottomNav items={sidebarItems} activeHref={activeHref} badgeOverrides={badgeOverrides} />}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Blok atas (navbar + judul + pilihan PO): di HP portal vendor menempel di atas saat halaman di-scroll (.vp-sticky-head);
             selain itu `contents` = tidak mengubah tata letak sama sekali. */}
         <div ref={vendorShell ? trackHeadHeight : undefined} className={vendorShell ? "vp-sticky-head" : "contents"}>
+        <div data-ro-keep="" className="contents">
         <Topbar
           sticky={!vendorShell}
           hideThemeToggle={vendorShell}
@@ -448,6 +486,7 @@ export function AppShell({
                 : undefined
           }
         />
+        </div>
         {/* Revisi 2026-09-30 (owner: hilangkan teks kuning, filter vendor dibuat simpel): spanduk
             "Mode Sysadmin" dihapus; di halaman portal Vendor Produksi cukup pemilih vendor saja. */}
         {sysadminMode && role === "vendorMaklon" && (
@@ -474,6 +513,12 @@ export function AppShell({
         {vendorShell && <VendorPoSwitch items={sidebarItems} activeHref={activeHref} />}
         </div>
         <div className={"flex min-w-0 flex-1 flex-col gap-3.5 px-4 py-4 sm:px-[22px]" + (vendorShell ? " vp-wrap max-md:gap-5 max-md:pb-28" : "")}>
+          {readOnly && (
+            <div className="rounded-[10px] border border-[#F5D48A] bg-[#FFF8E6] px-3.5 py-2.5 font-sans text-[12px] text-[#8A5A00]">
+              <span className="font-semibold">Mode lihat saja</span> — akun Anda hanya diberi izin Read di modul{" "}
+              {INTERNAL_ACCOUNTS.find((a) => a.role === role)?.label ?? nav.role}. Tombol tambah, ubah, dan hapus disembunyikan.
+            </div>
+          )}
           {/* [NONAKTIF-SYSADMIN] halaman /sysadmin/* tidak menunggu snapshot data. Mengaktifkan lagi: pakai `hydrated ? (` saja. */}
           {hydrated || pathname === "/sysadmin" || pathname.startsWith("/sysadmin/") ? (
             children

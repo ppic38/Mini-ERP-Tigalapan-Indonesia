@@ -22,6 +22,8 @@ export function Tabs({
         return (
           <button
             key={item.key}
+            // Tab = navigasi, tidak pernah disembunyikan "Mode lihat saja" walau labelnya mirip kata aksi (mis. "Klaim Aktif").
+            data-ro-keep=""
             onClick={() => onChange(item.key)}
             className={
               "relative flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 font-sans text-[12.5px] font-semibold " +

@@ -1427,3 +1427,8 @@
 .dark .text-\[\#B91C1C\] { color: #F08A8A !important; }
 .dark .text-\[\#4A4FB0\] { color: #A9ADF0 !important; }
 .dark .text-\[\#1F6E6E\] { color: #6FCFCF !important; }
+
+/* Mode lihat saja (owner 2026-12-10): tombol aksi yang disembunyikan ReadOnlyGuard (components/shell/read-only-guard.tsx). */
+.ro-hidden {
+  display: none !important;
+}
