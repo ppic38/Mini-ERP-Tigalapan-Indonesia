@@ -2,6 +2,7 @@ import type { MrpDetail } from "./store";
 import { SIZE_ORDER, compareNoKoli, invoiceAwaitingPayment, targetSizesForBatch } from "./derive";
 import { LT_CUTTING_KE_FG, LT_DEL_MAT_DEFAULT, LT_FG_KE_KIRIM, dayKey, ltDelMat, ltTiba, maxDay, minDay, parseLooseDay, plusDays } from "./itemEstimates";
 import { koliGrMap } from "./koliGr";
+import { compareText, compareTextNumeric } from "./textCompare";
 import type { WosKoliStatus } from "./wosStatusMap";
 import type { AduanPolaRow, DeliveryKoli, Lengan, MaterialPO, ProductionBatch, ProductionResult, RawMaterialInvoice, WarehouseReceipt } from "./types";
 
@@ -333,7 +334,7 @@ export function buildItemTracking(
     c.receivedKoli.sort(compareNoKoli);
     c.shipments = Array.from(shipByCell.get(c.key) ?? [])
       .map(([date, s]) => ({ date, qty: s.qty, koli: Array.from(s.koli).sort(compareNoKoli) }))
-      .sort((a, b) => a.date.localeCompare(b.date));
+      .sort((a, b) => compareText(a.date, b.date));
     c.shipLastAt = c.shipments.length > 0 ? c.shipments[c.shipments.length - 1].date : undefined;
 
     // Estimasi: hanya untuk qty yang masih menunggu tahap itu.
@@ -362,11 +363,11 @@ export function buildItemTracking(
 
   const out = Array.from(items.values());
   for (const it of out) {
-    it.breakdown.sort((a, b) => b.mrpId.localeCompare(a.mrpId, undefined, { numeric: true }) || a.vendorProduksi.localeCompare(b.vendorProduksi));
+    it.breakdown.sort((a, b) => compareTextNumeric(b.mrpId, a.mrpId) || compareText(a.vendorProduksi, b.vendorProduksi));
     applyBreakdown(it, it.breakdown);
-    it.mrpIds.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    it.mrpIds.sort((a, b) => compareTextNumeric(b, a));
   }
-  return out.sort((a, b) => a.warna.localeCompare(b.warna) || a.lengan.localeCompare(b.lengan) || sizeRank(a.size) - sizeRank(b.size) || a.size.localeCompare(b.size));
+  return out.sort((a, b) => compareText(a.warna, b.warna) || compareText(a.lengan, b.lengan) || sizeRank(a.size) - sizeRank(b.size) || compareText(a.size, b.size));
 }
 
 /** Satu koli yang memuat item ini (Tracking Item, klik item): isi koli, status kirim (ekspedisi, resi, tanggal), dan tanggal diterima gudang. */
@@ -400,7 +401,7 @@ export function koliRowsForItem(item: ItemTrackRow, kolis: DeliveryKoli[], recei
     });
   }
   return out.sort(
-    (a, b) => b.mrpId.localeCompare(a.mrpId, undefined, { numeric: true }) || a.vendorProduksi.localeCompare(b.vendorProduksi) || (a.noResi ?? "").localeCompare(b.noResi ?? "") || compareNoKoli(a.noKoli, b.noKoli)
+    (a, b) => compareTextNumeric(b.mrpId, a.mrpId) || compareText(a.vendorProduksi, b.vendorProduksi) || compareText(a.noResi ?? "", b.noResi ?? "") || compareNoKoli(a.noKoli, b.noKoli)
   );
 }
 
@@ -727,12 +728,12 @@ export function buildAduanTracking(
 
   return Array.from(rows.values()).sort(
     (a, b) =>
-      b.mrpId.localeCompare(a.mrpId, undefined, { numeric: true }) ||
-      a.vendorProduksi.localeCompare(b.vendorProduksi) ||
-      a.warna.localeCompare(b.warna) ||
-      a.lengan.localeCompare(b.lengan) ||
-      a.kode.localeCompare(b.kode) ||
-      a.codeRoll.localeCompare(b.codeRoll) ||
+      compareTextNumeric(b.mrpId, a.mrpId) ||
+      compareText(a.vendorProduksi, b.vendorProduksi) ||
+      compareText(a.warna, b.warna) ||
+      compareText(a.lengan, b.lengan) ||
+      compareText(a.kode, b.kode) ||
+      compareText(a.codeRoll, b.codeRoll) ||
       sizeRank(a.size) - sizeRank(b.size)
   );
 }
@@ -798,7 +799,7 @@ export function expandLinesByKoli(lines: TrackLine[]): TrackLine[] {
       continue;
     }
     [...refs]
-      .sort((a, b) => compareNoKoli(a.no, b.no) || a.resi.localeCompare(b.resi) || a.id.localeCompare(b.id))
+      .sort((a, b) => compareNoKoli(a.no, b.no) || compareText(a.resi, b.resi) || compareText(a.id, b.id))
       .forEach((x, i) => {
         out.push({
           ...l,
@@ -932,7 +933,7 @@ export function buildTrackLines(
   const alloc = new Map<string, number[]>();
   for (const [gk, aduans] of aduanByGroup) {
     const pool = [...(matByGroup.get(gk) ?? [0, 0, 0, 0, 0])];
-    const list = [...aduans.entries()].sort((a, b) => a[1].kode.localeCompare(b[1].kode, undefined, { numeric: true }));
+    const list = [...aduans.entries()].sort((a, b) => compareTextNumeric(a[1].kode, b[1].kode));
     for (const [rk, a] of list) {
       const counts = [0, 0, 0, 0, 0];
       let need = a.rolls;

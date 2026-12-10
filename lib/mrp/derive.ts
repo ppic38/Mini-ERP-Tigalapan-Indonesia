@@ -4,6 +4,7 @@ import type { EkspedisiRateRow, HargaKainPksRow, HargaKainRow, HargaKerahMansetR
 import { MIGRASI_SUPPLIER } from "./migrationTypes";
 import { isSplitInvoice, vendorInvoicePart, vendorInvoiceParts } from "./vendorInvoiceParts";
 import { buildRollTargetIndex, rollTargetInfo, standardTargetSizes, type RollTargetIndex, type RollTargetInfo } from "./rollTarget";
+import { compareTextNumeric } from "./textCompare";
 import type { AduanPolaRow, ColorBreakdown, DeliveryItemKind, DeliveryKoli, DeliveryKoliItem, Lengan, LenganGroup, MaklonInvoice, MaklonPO, MaterialPO, MaterialRow, Mrp, ProductionBatch, ProductionGroupMeta, ProductionResult, ProductionResultKind, ProductionYieldResolution, RawMaterialInvoice, ShippableKind, Usia, VendorDepositEntry, VendorInvoice, VendorInvoiceAdjustmentKind, VendorInvoiceLine, WarehouseReceipt } from "./types";
 
 export function formatRupiah(n: number) {
@@ -2536,7 +2537,7 @@ export function compareNoKoli(a?: string, b?: string): number {
   const y = formatNoKoli(b);
   const numeric = /^\d+$/;
   if (numeric.test(x) && numeric.test(y)) return Number(x) - Number(y);
-  return x.localeCompare(y, undefined, { numeric: true });
+  return compareTextNumeric(x, y);
 }
 
 /** Nomor koli yang kembar di antara koli yang akan dikirim dalam SATU resi (owner 2026-11-13: nomor koli tidak boleh sama di resi yang sama). Dibandingkan lewat
@@ -3830,10 +3831,30 @@ export function mrpProgressRows(
 ): MrpProgressRow[] {
   const mrpIds = Array.from(new Set([...mrpDetails.map((d) => d.mrp.id), ...maklonPOs.map((p) => p.mrpId)]));
 
+  // [ppic-cepat 2026-12-10] Data dikelompokkan SEKALI per MRP x vendor (x warna x lengan) -- dulu tiap baris warna menyaring ulang SELURUH PO, invoice,
+  // roll, hasil produksi, dan koli. Urutan di tiap kelompok = urutan array asal, jadi angka (termasuk urutan penjumlahan) sama persis.
+  const sep = "\u0000";
+  const group = <T,>(list: T[], key: (x: T) => string) => {
+    const m = new Map<string, T[]>();
+    for (const x of list) {
+      const k = key(x);
+      const arr = m.get(k);
+      if (arr) arr.push(x);
+      else m.set(k, [x]);
+    }
+    return m;
+  };
+  const maklonByMrp = group(maklonPOs, (p) => p.mrpId);
+  const matPoByMrpVendor = group(materialPOs, (p) => p.mrpId + sep + p.vendorProduksi);
+  const invByMrpVendor = group(invoices, (i) => i.mrpId + sep + i.destinationVendor);
+  const batchByColor = group(productionBatches, (b) => b.mrpId + sep + b.vendorProduksi + sep + b.warna + sep + b.lengan);
+  const resultsByGroup = group(productionResults, (r) => r.groupKey);
+  const koliByMrpVendor = group(deliveryKolis, (k) => k.mrpId + sep + k.vendorProduksi);
+
   return mrpIds.map((mrpId) => {
     const mrp = mrpMetaFor(mrpId, mrpDetails, staticMrps);
     const detail = mrpDetailFor(mrpId, mrpDetails);
-    const vendors = Array.from(new Set(maklonPOs.filter((p) => p.mrpId === mrpId).map((p) => p.vendorProduksi)));
+    const vendors = Array.from(new Set((maklonByMrp.get(mrpId) ?? []).map((p) => p.vendorProduksi)));
 
     const vendorRows: MrpProgressVendorRow[] = vendors.map((vendorProduksi) => {
       const aduanRowsForVendor = (detail?.aduanRows ?? []).filter((a) => a.vendor === vendorProduksi);
@@ -3843,27 +3864,24 @@ export function mrpProgressRows(
         const [warna, lengan] = key.split("|") as [string, Lengan];
         const po = aduanRowsForVendor.filter((a) => a.warna === warna && a.lengan === lengan).reduce((s, a) => s + a.qty, 0);
 
-        const matPOsForColor = materialPOs.filter(
-          (p) => p.mrpId === mrpId && p.vendorProduksi === vendorProduksi && p.colorBreakdown.some((c) => c.warna === warna && c.lengan === lengan)
-        );
+        const matPOsForColor = (matPoByMrpVendor.get(mrpId + sep + vendorProduksi) ?? []).filter((p) => p.colorBreakdown.some((c) => c.warna === warna && c.lengan === lengan));
         const invoiceRoll = matPOsForColor.reduce((s, p) => s + (p.invoicedByColor[key] ?? 0), 0);
 
-        const invoicesForMrpVendor = invoices.filter((i) => i.mrpId === mrpId && i.destinationVendor === vendorProduksi);
+        const invoicesForMrpVendor = invByMrpVendor.get(mrpId + sep + vendorProduksi) ?? [];
         const paidMaterial = invoicesForMrpVendor
           .filter((i) => PAID_OR_LATER.includes(i.status) && !invoiceAwaitingPayment(i))
           .reduce((s, i) => s + i.colorEntries.filter((c) => c.warna === warna && c.lengan === lengan).reduce((a, c) => a + c.rolls.length, 0), 0);
 
-        const rcvMaterial = receivedRollCountForColor(mrpId, vendorProduksi, warna, lengan, invoices);
+        // Fungsi yang sama, hanya diberi invoice MRP x vendor ini (fungsi itu sendiri menyaring MRP x vendor yang sama).
+        const rcvMaterial = receivedRollCountForColor(mrpId, vendorProduksi, warna, lengan, invoicesForMrpVendor);
 
-        const cutting = productionBatches
-          .filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendorProduksi && b.warna === warna && b.lengan === lengan)
-          .reduce((s, b) => s + b.qtyRoll, 0);
+        const cutting = (batchByColor.get(mrpId + sep + vendorProduksi + sep + warna + sep + lengan) ?? []).reduce((s, b) => s + b.qtyRoll, 0);
 
         const groupKey = mrpId + "|" + warna + "|" + lengan;
-        const fg = Object.values(cumulativeSizeQtyForGroup(groupKey, "FG", productionResults)).reduce((a, b) => a + b, 0);
+        const fg = Object.values(cumulativeSizeQtyForGroup(groupKey, "FG", resultsByGroup.get(groupKey) ?? [])).reduce((a, b) => a + b, 0);
 
-        const delivery = deliveryKolis
-          .filter((k) => k.mrpId === mrpId && k.vendorProduksi === vendorProduksi && k.deliveredAt)
+        const delivery = (koliByMrpVendor.get(mrpId + sep + vendorProduksi) ?? [])
+          .filter((k) => k.deliveredAt)
           .flatMap((k) => k.items)
           .filter((it) => it.warna === warna && it.lengan === lengan && (it.kind ?? "FG") === "FG")
           .reduce((s, it) => s + it.qty, 0);
@@ -3872,7 +3890,7 @@ export function mrpProgressRows(
       });
 
       const vendorTotal = sumProgressStages(warnaRows);
-      const maklonPo = maklonPOs.find((p) => p.mrpId === mrpId && p.vendorProduksi === vendorProduksi);
+      const maklonPo = (maklonByMrp.get(mrpId) ?? []).find((p) => p.vendorProduksi === vendorProduksi);
       return { vendorProduksi, warnaRows, ...vendorTotal, po: maklonPo?.qty ?? vendorTotal.po };
     });
 

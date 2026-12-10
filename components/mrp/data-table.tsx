@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { ChevronDown, ChevronRight, Filter, Layers, Search, Star, X } from "lucide-react";
 import { InfoPopover } from "@/components/ui/info-popover";
 import { SidePanel } from "@/components/ui/side-panel";
+import { compareTextId, compareTextIdNumericBase } from "@/lib/mrp/textCompare";
 
 export type ColumnDef<T> = {
   key: string;
@@ -65,7 +66,7 @@ function compareSortKeys(a: { n: number | null; t: string }, b: { n: number | nu
   const eb = b.n == null && b.t === "";
   if (ea || eb) return ea === eb ? 0 : ea ? 1 : -1;
   if (a.n != null && b.n != null) return a.n - b.n;
-  return a.t.localeCompare(b.t, "id-ID", { numeric: true, sensitivity: "base" });
+  return compareTextIdNumericBase(a.t, b.t);
 }
 
 /** Jumlah satu angka di baris kelompok. */
@@ -94,7 +95,7 @@ export function aggDistinct<T>(get: (row: T) => string, noun: string, render: (v
     if (values.size === 0) return null;
     if (values.size === 1) return render(Array.from(values)[0]);
     return (
-      <span className="font-sans text-text-secondary" title={Array.from(values).sort((a, b) => a.localeCompare(b, "id-ID")).join(", ")}>
+      <span className="font-sans text-text-secondary" title={Array.from(values).sort((a, b) => compareTextId(a, b)).join(", ")}>
         {values.size} {noun}
       </span>
     );
@@ -113,7 +114,7 @@ export function aggTally<T>(get: (row: T) => string, render: (value: string, cou
       if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
     }
     if (counts.size === 0) return null;
-    const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "id-ID"));
+    const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || compareTextId(a[0], b[0]));
     const rest = entries.slice(max);
     return (
       <span className="inline-flex max-w-[210px] flex-wrap items-center gap-1">

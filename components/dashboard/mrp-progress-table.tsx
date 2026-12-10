@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMrpStore } from "@/lib/mrp/store";
 import { formatPcs, mrpProgressRows, type MrpProgressStage } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
@@ -35,7 +35,11 @@ export function MrpProgressTable() {
   const [expandedMrp, setExpandedMrp] = useState<string | null>(null);
   const [expandedVendor, setExpandedVendor] = useState<string | null>(null);
 
-  const rows = mrpProgressRows(mrpDetails, staticMrps, materialPOs, maklonPOs, invoices, productionBatches, productionResults, deliveryKolis);
+  // [ppic-cepat] Di-cache: dulu dihitung ulang tiap klik baris (buka/tutup panel rincian).
+  const rows = useMemo(
+    () => mrpProgressRows(mrpDetails, staticMrps, materialPOs, maklonPOs, invoices, productionBatches, productionResults, deliveryKolis),
+    [mrpDetails, staticMrps, materialPOs, maklonPOs, invoices, productionBatches, productionResults, deliveryKolis]
+  );
 
   function toggleMrp(mrpId: string) {
     setExpandedMrp((prev) => (prev === mrpId ? null : mrpId));

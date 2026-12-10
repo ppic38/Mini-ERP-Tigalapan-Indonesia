@@ -14,6 +14,7 @@ import { getWosKoliStatusAction, type WosKoliStatusResult } from "@/lib/mrp/wosS
 import { TRACK_STAGES, TRACK_STATUSES, buildAduanTracking, buildItemTracking, buildTrackLines, expandLinesByKoli, type TrackLine, type TrackStage } from "@/lib/mrp/itemTracking";
 import { returnedRollKeys } from "@/lib/mrp/flowStatus";
 import { exportTrackLinesExcel } from "@/lib/mrp/exportTrackLinesExcel";
+import { compareTextNumeric } from "@/lib/mrp/textCompare";
 import { buildPersediaanDeliveryFg, filterPersediaan, mrpWeek, type PersediaanFilter, type PersediaanResult } from "@/lib/mrp/persediaanDeliveryFg";
 import { exportPersediaanExcel } from "@/lib/mrp/exportPersediaanExcel";
 import { PersediaanExportDialog } from "@/components/mrp/persediaan-export-dialog";
@@ -21,7 +22,7 @@ import { cn } from "@/lib/utils";
 
 const vendorLabel = (id: string) => (id ? VENDOR_PRODUKSI[id]?.name ?? id : "Belum dialokasikan");
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-const uniq = (xs: string[]) => Array.from(new Set(xs.filter(Boolean))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+const uniq = (xs: string[]) => Array.from(new Set(xs.filter(Boolean))).sort((a, b) => compareTextNumeric(a, b));
 const FLOW: readonly string[] = TRACK_STAGES;
 const qtyAt = (r: TrackLine, stages: readonly TrackStage[]) => (stages.includes(r.stage) ? r.qty : 0);
 
