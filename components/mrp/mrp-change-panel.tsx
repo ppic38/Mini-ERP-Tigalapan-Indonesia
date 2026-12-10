@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { alertDialog, confirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { SidePanel } from "@/components/ui/side-panel";
@@ -19,9 +19,10 @@ import {
   withdrawMrpChangeAction,
 } from "@/lib/mrp/actions";
 import { parseMrpImportFile, type ParsedMrpImport } from "@/lib/mrp/parseImport";
-import { materialSupplierNamesForWarna, formatPcs } from "@/lib/mrp/derive";
+import { formatPcs } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { readProofAsDataUrl, viewAndDownloadFile } from "@/lib/mrp/clientFiles";
+import { FileDropZone } from "@/components/ui/file-drop-zone";
 import {
   MRP_CHANGE_JENIS_LABEL,
   MRP_CHANGE_STATUS_LABEL,
@@ -32,7 +33,6 @@ import {
   summarizeRasio,
   validateAddColors,
   validateRasio,
-  type AddColorInput,
   type AddColorsPayload,
   type MrpChangeFileKind,
   type MrpChangeRecord,
@@ -126,7 +126,8 @@ function ChangeCard({ c, onChanged, decide, ppic }: { c: MrpChangeRecord; onChan
         <span className="font-mono text-[11.5px] font-semibold text-text-primary">{c.id}</span>
         <span className="font-semibold">{MRP_CHANGE_JENIS_LABEL[c.jenis]}</span>
         <span className="font-mono text-text-muted">· MRP {c.mrpId}</span>
-        <StatusPill tone={STATUS_TONE[c.status]}>{MRP_CHANGE_STATUS_LABEL[c.status]}</StatusPill>
+        <StatusPill tone={STATUS_TONE[c.status]}>{c.sudahDibayar && c.status === "APPROVED" ? "Diterapkan tanpa persetujuan" : MRP_CHANGE_STATUS_LABEL[c.status]}</StatusPill>
+        {c.jenis === "TAMBAH_WARNA" && <StatusPill tone={c.sudahDibayar ? "info" : "neutral"}>{c.sudahDibayar ? "Sudah dibayar" : "Belum dibayar"}</StatusPill>}
         <span className="ml-auto text-[11px] text-text-muted">
           {c.createdBy} · {fmtTime(c.createdAt)}
         </span>
@@ -149,7 +150,7 @@ function ChangeCard({ c, onChanged, decide, ppic }: { c: MrpChangeRecord; onChan
       {c.status === "APPROVED" && (
         <div className="mt-2 rounded border border-[#B7DFC5] bg-success-bg px-2.5 py-2 text-[11.5px] text-success-fg">
           <div className="font-semibold">
-            Diterapkan {fmtTime(c.appliedAt ?? c.decidedAt)} oleh {c.decidedBy ?? "SCM02"}
+            {c.sudahDibayar ? `Diterapkan ${fmtTime(c.appliedAt ?? c.decidedAt)} tanpa persetujuan (tambahan sudah dibayar)` : `Diterapkan ${fmtTime(c.appliedAt ?? c.decidedAt)} oleh ${c.decidedBy ?? "SCM02"}`}
           </div>
           <ul className="mt-1 list-disc space-y-0.5 pl-4">
             {c.applyReport.map((l, i) => (
@@ -233,7 +234,7 @@ export function MrpChangePpicPanel({ mrpId, open, onClose }: { mrpId: string; op
   const { items, error, loading, reload } = useMrpChanges(open ? mrpId : null);
   const openOne = items.find((c) => c.status === "DRAFT" || c.status === "WAITING_SCM");
   return (
-    <SidePanel open={open} onClose={onClose} width={900} title={`Perubahan MRP ${mrpId}`} subtitle="Diajukan PPIC, diterapkan setelah disetujui SCM02, dan semua perubahan tercatat dari-apa-ke-apa.">
+    <SidePanel open={open} onClose={onClose} width={900} title={`Perubahan MRP ${mrpId}`} subtitle="Diajukan PPIC. Tambahan belum dibayar dan ubah rasio menunggu SCM02; tambahan sudah dibayar langsung masuk MRP. Semua perubahan tercatat dari-apa-ke-apa.">
       <div className="flex flex-col gap-4">
         <div className="flex gap-1.5">
           {(
@@ -272,30 +273,24 @@ export function MrpChangePpicPanel({ mrpId, open, onClose }: { mrpId: string; op
 
 /** Unggah satu atau beberapa lampiran; mengembalikan daftar file terpilih (dibaca jadi data URI). */
 function FilePicker({ label, files, onChange, required }: { label: string; files: { dataUrl: string; fileName: string }[]; onChange: (f: { dataUrl: string; fileName: string }[]) => void; required?: boolean }) {
-  const ref = useRef<HTMLInputElement>(null);
-  async function pick(list: FileList | null) {
-    if (!list) return;
+  async function pick(list: File[]) {
     const next = [...files];
-    for (const f of Array.from(list)) {
+    for (const f of list) {
       if (next.length >= 3) break;
       const r = await readProofAsDataUrl(f);
       if ("error" in r) void alertDialog({ title: f.name, message: r.error, tone: "danger" });
       else next.push(r);
     }
     onChange(next);
-    if (ref.current) ref.current.value = "";
   }
   return (
-    <div className="rounded-md border border-dashed border-[#CBD5DF] bg-[#F7F9FB] p-3">
+    <div className="flex flex-col gap-1.5">
       <div className="font-sans text-[11.5px] font-semibold text-text-primary">
         {label} {required && <span className="text-danger-fg">*</span>}
         <span className="ml-1 font-normal text-text-muted">PDF, JPG, atau PNG, maksimal 3 file</span>
       </div>
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-        <Button size="sm" variant="accent" onClick={() => ref.current?.click()} disabled={files.length >= 3}>
-          Pilih file
-        </Button>
-        <input ref={ref} type="file" multiple accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={(e) => void pick(e.target.files)} />
+      <FileDropZone accept=".pdf,.jpg,.jpeg,.png" multiple disabled={files.length >= 3} onFiles={(fs) => void pick(fs)} title="Tarik file ke sini atau klik untuk memilih" compact />
+      <div className="flex flex-wrap items-center gap-1.5">
         {files.map((f, i) => (
           <span key={i} className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] text-[#31414F] ring-1 ring-border-subtle">
             {f.fileName}
@@ -309,45 +304,44 @@ function FilePicker({ label, files, onChange, required }: { label: string; files
   );
 }
 
-/** Kirim satu permintaan: buat draf, unggah lampiran, ajukan. Kalau salah satu langkah gagal, draf ditarik supaya tidak menggantung. */
+/** Kirim satu permintaan: buat draf, unggah lampiran, ajukan (tambahan sudah dibayar: langsung diterapkan, `report` = laporan penerapannya).
+ *  Kalau salah satu langkah gagal, draf ditarik supaya tidak menggantung. */
 async function sendChange(mrpId: string, payload: AddColorsPayload | RasioPayload, alasan: string, files: { kind: MrpChangeFileKind; items: { dataUrl: string; fileName: string }[] }[]) {
   const id = unwrapAction(await createMrpChangeAction(mrpId, payload, alasan));
+  let report: string[] = [];
   try {
     for (const g of files) for (const f of g.items) unwrapAction(await addMrpChangeFileAction(id, g.kind, f));
-    unwrapAction(await submitMrpChangeAction(id));
+    report = unwrapAction(await submitMrpChangeAction(id));
   } catch (e) {
     for (const g of files) await clearMrpChangeFilesAction(id, g.kind).catch(() => undefined);
     await withdrawMrpChangeAction(id).catch(() => undefined);
     throw e;
   }
-  return id;
+  return { id, report };
 }
 
+/** Tambah warna (revisi owner 2026-12-10): PPIC memilih dulu tambahan ini SUDAH atau BELUM dibayar, lalu hanya mengunggah form (template Import MRP).
+ *  - Belum dibayar: menunggu persetujuan SCM02; setelah disetujui warna masuk MRP dan Procurement membuat PO lewat alur biasa.
+ *  - Sudah dibayar: tanpa persetujuan; warna langsung masuk MRP dan Procurement mencatat PO, PV, dan bukti bayar di Paying Voucher.
+ *  Warna yang sudah ada di MRP boleh ditambah (mis. Maroon 5 roll + 3 roll); tambahannya menjadi baris warna tersendiri. */
 function AddColorsForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: boolean; onSubmitted: () => void }) {
   const refresh = useMrpStore((s) => s.refresh);
   const detail = useMrpStore((s) => s.mrpDetails.find((d) => d.mrp.id === mrpId));
-  const hargaKain = useMrpStore((s) => s.hargaKain);
-  const entitasList = useMrpStore((s) => s.entitasList);
   const kerahMansetSettings = useMrpStore((s) => s.kerahMansetSettings);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [jenisBayar, setJenisBayar] = useState<"" | "BELUM" | "SUDAH">("");
   const [parsed, setParsed] = useState<ParsedMrpImport | null>(null);
   const [fileName, setFileName] = useState("");
   const [parseError, setParseError] = useState<string | null>(null);
-  const [colors, setColors] = useState<AddColorInput[]>([]);
-  const [bayar, setBayar] = useState({ tanggal: "", nominal: "", catatan: "" });
-  const [invoice, setInvoice] = useState<{ dataUrl: string; fileName: string }[]>([]);
-  const [bukti, setBukti] = useState<{ dataUrl: string; fileName: string }[]>([]);
   const [alasan, setAlasan] = useState("");
   const [busy, setBusy] = useState(false);
+  const sudah = jenisBayar === "SUDAH";
 
   async function handleFile(file: File) {
     setParseError(null);
     setParsed(null);
     setFileName(file.name);
     try {
-      const result = await parseMrpImportFile(file, kerahMansetSettings);
-      setParsed(result);
-      setColors(result.lenganGroups.map((g) => ({ warna: g.warna, lengan: g.lengan, supplier: null, entitas: null, sudahDibayar: false })));
+      setParsed(await parseMrpImportFile(file, kerahMansetSettings));
     } catch (e) {
       setParseError(e instanceof Error ? e.message : "Gagal membaca file.");
     }
@@ -355,60 +349,85 @@ function AddColorsForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked
 
   const payload: AddColorsPayload | null = useMemo(
     () =>
-      parsed
-        ? {
-            jenis: "TAMBAH_WARNA",
-            kategori: parsed.kategori,
-            qty: parsed.qty,
-            groups: parsed.lenganGroups,
-            aduanRows: parsed.aduanRows,
-            materialRows: parsed.materialRows,
-            colors,
-            ...(colors.some((c) => c.sudahDibayar) ? { bayar: { tanggal: bayar.tanggal, nominal: Number(bayar.nominal.replace(/[^\d]/g, "")) || 0, catatan: bayar.catatan.trim() || undefined } } : {}),
-          }
+      parsed && jenisBayar
+        ? { jenis: "TAMBAH_WARNA", kategori: parsed.kategori, qty: parsed.qty, groups: parsed.lenganGroups, aduanRows: parsed.aduanRows, materialRows: parsed.materialRows, colors: [], sudahDibayar: jenisBayar === "SUDAH" }
         : null,
-    [parsed, colors, bayar]
+    [parsed, jenisBayar]
   );
-  const existing = useMemo(() => new Set((detail?.lenganGroups ?? []).map((g) => colorKey(g.warna, g.lengan))), [detail]);
-  const errors = payload ? validateAddColors(payload, existing) : [];
-  const anyPaid = colors.some((c) => c.sudahDibayar);
+  // Roll yang sudah ada di MRP per warna·lengan: untuk menandai tambahan pada warna yang sudah ada.
+  const existingRolls = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of detail?.aduanRows ?? []) m.set(colorKey(a.warna, a.lengan), (m.get(colorKey(a.warna, a.lengan)) ?? 0) + a.qtyRoll);
+    return m;
+  }, [detail]);
+  const errors = payload ? validateAddColors(payload) : [];
   const kategoriBeda = parsed && detail && parsed.kategori.trim().toUpperCase() !== detail.mrp.kategori.trim().toUpperCase();
-  const patch = (i: number, p: Partial<AddColorInput>) => setColors((cs) => cs.map((c, j) => (j === i ? { ...c, ...p } : c)));
+  const fmtRoll = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
 
   async function submit() {
     if (!payload) return;
     if (!alasan.trim()) return void alertDialog({ title: "Alasan wajib", message: "Isi alasan perubahan dulu." });
-    if (anyPaid && (invoice.length === 0 || bukti.length === 0)) return void alertDialog({ title: "Lampiran kurang", message: "Warna yang sudah dibayar wajib melampirkan invoice supplier dan bukti bayar." });
-    const ok = await confirmDialog({ title: "Ajukan ke SCM02?", message: "Setelah diajukan, perubahan menunggu persetujuan SCM02 dan baru ditulis ke data saat disetujui.", details: summarizeAddColors(payload), detailsTitle: "Yang diajukan", confirmLabel: "Ajukan" });
+    const ok = await confirmDialog({
+      title: sudah ? "Masukkan tambahan ke MRP sekarang?" : "Ajukan ke SCM02?",
+      message: sudah
+        ? "Tambahan sudah dibayar langsung masuk MRP tanpa persetujuan. Procurement lalu mencatat PO (supplier + entitas), PV, dan bukti bayarnya di halaman Paying Voucher."
+        : "Setelah diajukan, tambahan menunggu persetujuan SCM02 dan baru masuk MRP saat disetujui. Procurement lalu memilih supplier dan membuat PO lewat alur biasa.",
+      details: summarizeAddColors(payload, existingRolls),
+      detailsTitle: sudah ? "Yang masuk MRP" : "Yang diajukan",
+      confirmLabel: sudah ? "Masukkan ke MRP" : "Ajukan",
+    });
     if (!ok) return;
     setBusy(true);
     try {
-      const id = await sendChange(mrpId, payload, alasan, [
-        { kind: "INVOICE", items: invoice },
-        { kind: "BUKTI_BAYAR", items: bukti },
-      ]);
+      const { id, report } = await sendChange(mrpId, payload, alasan, []);
       await refresh({ full: true });
-      void alertDialog({ title: "Diajukan", message: `${id} menunggu persetujuan SCM02.` });
+      void alertDialog(
+        sudah
+          ? { title: "Tambahan masuk MRP", message: [`${id} sudah diterapkan. Procurement diberi tahu untuk mencatat PO, PV, dan bukti bayarnya.`, ...report].join("\n") }
+          : { title: "Diajukan", message: `${id} menunggu persetujuan SCM02.` }
+      );
       onSubmitted();
     } catch (e) {
-      void alertDialog({ title: "Gagal mengajukan", message: e instanceof Error ? e.message : String(e), tone: "danger" });
+      void alertDialog({ title: sudah ? "Gagal memasukkan tambahan" : "Gagal mengajukan", message: e instanceof Error ? e.message : String(e), tone: "danger" });
     } finally {
       setBusy(false);
     }
   }
 
+  const choice = (value: "BELUM" | "SUDAH", title: string, desc: string) => (
+    <label
+      className={
+        "flex flex-1 cursor-pointer items-start gap-2.5 rounded-md border px-3.5 py-2.5 " +
+        (jenisBayar === value ? "border-accent-blue bg-info-bg" : "border-border-subtle bg-white hover:border-[#B7C6D6]") +
+        (blocked ? " pointer-events-none opacity-60" : "")
+      }
+    >
+      <input type="radio" name="jenis-bayar" checked={jenisBayar === value} onChange={() => setJenisBayar(value)} disabled={blocked} className="mt-0.5 h-3.5 w-3.5 accent-accent-blue" />
+      <span>
+        <span className="block font-semibold text-text-primary">{title}</span>
+        <span className="block text-[11px] leading-[1.45] text-text-muted">{desc}</span>
+      </span>
+    </label>
+  );
+
   return (
     <div className="flex flex-col gap-3 font-sans text-xs text-[#31414F]">
-      <div className="rounded-md bg-[#F7F9FB] px-3.5 py-2.5 leading-[1.55]">
-        Unggah file dengan template yang sama seperti Import MRP (sheet &quot;MRP Template&quot; dan &quot;Aduan Pola&quot;), <span className="font-semibold">hanya berisi warna baru</span>. File yang tidak sesuai template ditolak. Warna baru disematkan ke PO yang sudah ada kalau supplier dan PO-nya cocok; kalau tidak, warna masuk MRP dan diproses Procurement lewat alur PO biasa.
+      <div className="font-semibold text-text-primary">1. Tambahan ini sudah dibayar atau belum?</div>
+      <div className="flex gap-2 max-md:flex-col">
+        {choice("BELUM", "Belum dibayar", "Perlu persetujuan SCM02. Setelah disetujui, Procurement memilih supplier dan membuat PO lewat alur biasa.")}
+        {choice("SUDAH", "Sudah dibayar", "Tanpa persetujuan. Langsung masuk MRP; Procurement mencatat PO (supplier + entitas), PV, dan bukti bayar di Paying Voucher.")}
       </div>
-      <div className="flex items-center gap-2">
-        <Button variant="primary" size="md" onClick={() => inputRef.current?.click()} disabled={blocked}>
-          Pilih file .xlsx
-        </Button>
-        <input ref={inputRef} type="file" accept=".xlsx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleFile(f); e.target.value = ""; }} />
-        <span className="font-mono text-text-muted">{fileName}</span>
-      </div>
+
+      {jenisBayar && (
+        <>
+          <div className="font-semibold text-text-primary">2. Unggah form</div>
+          <div className="rounded-md bg-[#F7F9FB] px-3.5 py-2.5 leading-[1.55]">
+            Template sama dengan Import MRP (sheet &quot;MRP Template&quot; dan &quot;Aduan Pola&quot;), <span className="font-semibold">hanya berisi tambahannya</span>. Warna baru maupun warna yang sudah ada di MRP boleh
+            (mis. Maroon sudah 5 roll, ditambah 3 roll: isi 3 roll saja). Tambahan untuk warna yang sudah ada menjadi baris tersendiri, jadi PO yang sudah berjalan tidak berubah.
+          </div>
+          <FileDropZone accept=".xlsx" disabled={blocked} onFiles={(fs) => void handleFile(fs[0])} title="Tarik file .xlsx ke sini atau klik untuk memilih" hint="Template Import MRP" fileLabel={fileName || undefined} />
+        </>
+      )}
       {parseError && <div className="rounded-md border border-[#EFC9C4] bg-danger-bg px-3.5 py-2.5 text-danger-fg">{parseError}</div>}
       {kategoriBeda && parsed && detail && (
         <div className="rounded-md border border-[#F0DDA8] bg-warning-bg px-3.5 py-2 text-warning-fg">
@@ -418,7 +437,7 @@ function AddColorsForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked
       {parsed && payload && (
         <>
           <div className="overflow-x-auto rounded-md border border-border-subtle">
-            <table className="w-full min-w-[820px] border-collapse">
+            <table className="w-full min-w-[640px] border-collapse">
               <thead>
                 <tr className="bg-[#F7F9FB] text-left text-[10.5px] font-medium uppercase tracking-wider text-text-muted">
                   <th className="px-3 py-2">Warna</th>
@@ -426,47 +445,30 @@ function AddColorsForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked
                   <th className="px-3 py-2 text-right">Qty</th>
                   <th className="px-3 py-2 text-right">Roll</th>
                   <th className="px-3 py-2">Vendor</th>
-                  <th className="px-3 py-2">Supplier</th>
-                  <th className="px-3 py-2">Entitas</th>
-                  <th className="px-3 py-2">Sudah dibayar</th>
+                  <th className="px-3 py-2">Keterangan</th>
                 </tr>
               </thead>
               <tbody>
-                {parsed.lenganGroups.map((g, i) => {
+                {parsed.lenganGroups.map((g) => {
                   const rows = parsed.aduanRows.filter((a) => a.lenganGroupId === g.id);
                   const roll = rows.reduce((s, a) => s + a.qtyRoll, 0);
                   const vendors = Array.from(new Set(rows.map((a) => VENDOR_PRODUKSI[a.vendor]?.name ?? a.vendor))).join(", ");
-                  const c = colors[i];
-                  if (!c) return null;
+                  const before = existingRolls.get(colorKey(g.warna, g.lengan));
                   return (
                     <tr key={g.id} className="border-t border-[#F1F4F7]">
                       <td className="px-3 py-2 font-semibold">{g.warna}</td>
                       <td className="px-3 py-2">{g.lengan}</td>
                       <td className="px-3 py-2 text-right font-mono">{formatPcs(g.totalQty)}</td>
-                      <td className="px-3 py-2 text-right font-mono">{roll.toLocaleString("id-ID", { maximumFractionDigits: 2 })}</td>
+                      <td className="px-3 py-2 text-right font-mono">{fmtRoll(roll)}</td>
                       <td className="px-3 py-2">{vendors || "—"}</td>
                       <td className="px-3 py-2">
-                        <select value={c.supplier ?? ""} onChange={(e) => patch(i, { supplier: e.target.value || null })} className="rounded-md border border-[#DDE4EB] px-2 py-1">
-                          <option value="">— belum dipilih —</option>
-                          {materialSupplierNamesForWarna(hargaKain, g.warna).map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-3 py-2">
-                        <select value={c.entitas ?? ""} onChange={(e) => patch(i, { entitas: e.target.value || null })} className="rounded-md border border-[#DDE4EB] px-2 py-1">
-                          <option value="">— belum dipilih —</option>
-                          {entitasList.map((e) => (
-                            <option key={e.id} value={e.nama}>
-                              {e.nama}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-3 py-2">
-                        <input type="checkbox" checked={c.sudahDibayar} onChange={(e) => patch(i, { sudahDibayar: e.target.checked })} className="h-3.5 w-3.5 accent-accent-blue" />
+                        {before !== undefined ? (
+                          <span className="text-warning-fg">
+                            Tambahan: sudah ada {fmtRoll(before)} roll, menjadi {fmtRoll(before + roll)} roll
+                          </span>
+                        ) : (
+                          <span className="text-text-muted">Warna baru</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -474,31 +476,11 @@ function AddColorsForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked
               </tbody>
             </table>
           </div>
-          {anyPaid && (
-            <div className="flex flex-col gap-2 rounded-md border border-border-subtle p-3">
-              <div className="font-semibold text-text-primary">Pembayaran yang sudah terjadi</div>
-              <div className="grid grid-cols-3 gap-2 max-md:grid-cols-1">
-                <label className="flex flex-col gap-1">
-                  Tanggal bayar
-                  <input type="date" value={bayar.tanggal} onChange={(e) => setBayar((b) => ({ ...b, tanggal: e.target.value }))} className="input text-[11.5px]" />
-                </label>
-                <label className="flex flex-col gap-1">
-                  Nominal (Rp)
-                  <input value={bayar.nominal} onChange={(e) => setBayar((b) => ({ ...b, nominal: e.target.value }))} inputMode="numeric" className="input text-[11.5px]" />
-                </label>
-                <label className="flex flex-col gap-1">
-                  Catatan
-                  <input value={bayar.catatan} onChange={(e) => setBayar((b) => ({ ...b, catatan: e.target.value }))} className="input text-[11.5px]" />
-                </label>
-              </div>
-              <FilePicker label="Invoice supplier" files={invoice} onChange={setInvoice} required />
-              <FilePicker label="Bukti bayar" files={bukti} onChange={setBukti} required />
-              <div className="text-[11px] text-text-muted">Lampiran disimpan sebagai bukti untuk SCM02. Menu ini tidak membuat paying voucher atau pembayaran baru; catat PV/pembayarannya lewat alur Procurement dan Finance seperti biasa.</div>
-            </div>
-          )}
           <label className="flex flex-col gap-1">
-            Alasan perubahan <span className="text-danger-fg">*</span>
-            <textarea value={alasan} onChange={(e) => setAlasan(e.target.value)} rows={2} className="input text-[11.5px]" placeholder="Mis. warna terlewat saat MRP dibuat, permintaan PPIC tanggal…" />
+            <span>
+              Alasan perubahan <span className="text-danger-fg">*</span>
+            </span>
+            <textarea value={alasan} onChange={(e) => setAlasan(e.target.value)} rows={2} className="input text-[11.5px]" placeholder="Mis. warna terlewat saat MRP dibuat, tambahan roll permintaan PPIC tanggal…" />
           </label>
           {errors.length > 0 && (
             <ul className="list-disc space-y-0.5 rounded-md border border-[#EFC9C4] bg-danger-bg py-2 pl-7 pr-3 text-danger-fg">
@@ -509,7 +491,7 @@ function AddColorsForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked
           )}
           <div>
             <Button variant="primary" size="md" disabled={busy || blocked || errors.length > 0} onClick={() => void submit()}>
-              {busy ? "Mengajukan…" : "Ajukan ke SCM02"}
+              {busy ? "Memproses…" : sudah ? "Masukkan ke MRP (tanpa persetujuan)" : "Ajukan ke SCM02"}
             </Button>
           </div>
         </>
@@ -530,7 +512,6 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
   const detail = useMrpStore((s) => s.mrpDetails.find((d) => d.mrp.id === mrpId));
   const batches = useMrpStore((s) => s.productionBatches);
   const kerahMansetSettings = useMrpStore((s) => s.kerahMansetSettings);
-  const inputRef = useRef<HTMLInputElement>(null);
   const [vendorCode, setVendorCode] = useState("");
   // Saringan tampilan tabel (tidak mengubah isian yang sudah dipilih).
   const [filterWarna, setFilterWarna] = useState("");
@@ -655,7 +636,7 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
     if (!ok) return;
     setBusy(true);
     try {
-      const id = await sendChange(mrpId, payload, alasan, [{ kind: "KONFIRMASI", items: bukti }]);
+      const { id } = await sendChange(mrpId, payload, alasan, [{ kind: "KONFIRMASI", items: bukti }]);
       await refresh({ full: true });
       void alertDialog({ title: "Diajukan", message: `${id} menunggu persetujuan SCM02.` });
       setPicks({});
@@ -799,14 +780,8 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
           {selected.length > 0 && (
             <div className="flex flex-col gap-2">
               <div className="font-semibold text-text-primary">3. File hasil perubahan</div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button variant="primary" size="md" onClick={() => inputRef.current?.click()} disabled={blocked}>
-                  Pilih file .xlsx
-                </Button>
-                <input ref={inputRef} type="file" accept=".xlsx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleFile(f); e.target.value = ""; }} />
-                <span className="font-mono text-text-muted">{fileName}</span>
-                <span className="text-text-muted">Total dipilih: {fmt(selected.reduce((s, r) => s + num(pickOf(r.id).rolls), 0))} roll</span>
-              </div>
+              <FileDropZone accept=".xlsx" disabled={blocked} onFiles={(fs) => void handleFile(fs[0])} title="Tarik file .xlsx ke sini atau klik untuk memilih" hint="Template Import MRP berisi hasil perubahan" fileLabel={fileName || undefined} compact />
+              <span className="text-text-muted">Total dipilih: {fmt(selected.reduce((s, r) => s + num(pickOf(r.id).rolls), 0))} roll</span>
               {parseError && <div className="rounded-md border border-[#EFC9C4] bg-danger-bg px-3.5 py-2.5 text-danger-fg">{parseError}</div>}
               {parsed && fileView.length > 0 && (
                 <div className="overflow-x-auto rounded-md border border-border-subtle">

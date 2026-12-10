@@ -130,6 +130,8 @@ export type MaterialPO = {
   approvalSubmittedAt?: string;
   /** Tanggal PO Material dibuat (kolom created_at). Dipakai Tracking Item. */
   createdAt?: string;
+  /** Migration 0099: PO dari "Tambah warna sudah dibayar" (Perubahan MRP). Tampil di wadah tersendiri di Paying Voucher, bukan di PO biasa. */
+  changeRequestId?: string;
 };
 
 export type MaklonPoStatus =

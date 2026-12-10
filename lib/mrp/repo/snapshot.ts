@@ -780,6 +780,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
       approvalLog: (p.approval_log ?? []) as PoApprovalEntry[],
       approvalSubmittedAt: p.approval_submitted_at ?? undefined,
       createdAt: p.created_at ?? undefined,
+      changeRequestId: p.change_request_id ?? undefined,
     };
   });
 

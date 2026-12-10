@@ -27,9 +27,14 @@ export type AddColorsPayload = {
   groups: LenganGroup[];
   aduanRows: AduanPolaRow[];
   materialRows: MaterialRow[];
+  /** Revisi owner 2026-12-10: PPIC hanya mengunggah form, jadi permintaan baru mengirim daftar kosong. Isi hanya ada di permintaan lama
+   *  (supplier/entitas dipilih PPIC, warna disematkan ke PO yang ada). */
   colors: AddColorInput[];
-  /** Hanya bila ada warna yang sudah dibayar. */
+  /** Permintaan lama saja: bila ada warna yang sudah dibayar. */
   bayar?: { tanggal: string; nominal: number; catatan?: string };
+  /** Revisi owner 2026-12-10: true = tambahan SUDAH dibayar ke supplier. Tanpa persetujuan SCM02; langsung masuk MRP lalu Procurement mencatat
+   *  PO baru (supplier + entitas), PV, dan bukti bayar di Paying Voucher. false/kosong = belum dibayar: menunggu SCM02, lalu alur PO biasa. */
+  sudahDibayar?: boolean;
 };
 
 export type RasioRowChange = {
@@ -61,16 +66,18 @@ const roll = (n: number): string => n.toLocaleString("id-ID", { maximumFractionD
 // Tambah warna
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-/** Pemeriksaan isi permintaan tambah warna terhadap MRP yang sudah ada. Mengembalikan daftar pesan galat (kosong = lolos). */
-export function validateAddColors(p: AddColorsPayload, existingColorKeys: Set<string>): string[] {
+/** Pemeriksaan isi permintaan tambah warna terhadap MRP yang sudah ada. Mengembalikan daftar pesan galat (kosong = lolos).
+ *  Revisi owner 2026-12-10: warna yang SUDAH ada di MRP boleh ditambah rollnya (mis. Maroon 5 roll + 3 roll). Tambahannya menjadi baris warna
+ *  tersendiri di MRP (grup baru dengan warna dan lengan yang sama), sehingga PO lama tidak tersentuh dan tambahannya bisa dibuatkan PO sendiri. */
+export function validateAddColors(p: AddColorsPayload): string[] {
   const errors: string[] = [];
   if (p.groups.length === 0) errors.push("File tidak berisi warna sama sekali.");
   const seen = new Set<string>();
+  const legacyColors = p.colors.length > 0;
   for (const g of p.groups) {
     const key = colorKey(g.warna, g.lengan);
     if (seen.has(key)) errors.push(`${g.warna} · ${g.lengan} muncul lebih dari satu kali di file.`);
     seen.add(key);
-    if (existingColorKeys.has(key)) errors.push(`${g.warna} · ${g.lengan} sudah ada di MRP ini. Perubahan lewat menu ini hanya untuk warna baru.`);
     if (g.catProd === "FOB") errors.push(`${g.warna} · ${g.lengan} berkategori FOB. Penambahan warna FOB belum didukung lewat menu ini.`);
     if (!(g.totalQty > 0)) errors.push(`${g.warna} · ${g.lengan} tidak punya qty. Hanya warna dengan pemesanan yang bisa ditambahkan.`);
     if (g.totalQty > 0 && !aduanRowsOfGroup(p, g.id).some((a) => a.qtyRoll > 0)) errors.push(`${g.warna} · ${g.lengan} belum punya baris aduan pola dengan roll.`);
@@ -85,7 +92,7 @@ export function validateAddColors(p: AddColorsPayload, existingColorKeys: Set<st
     if (c.sudahDibayar && !c.entitas) errors.push(`${label}: warna yang sudah dibayar wajib punya entitas (dari Finance).`);
   }
   for (const g of p.groups) {
-    if (g.catProd !== "FOB" && !p.colors.some((c) => colorKey(c.warna, c.lengan) === colorKey(g.warna, g.lengan))) errors.push(`${g.warna} · ${g.lengan}: data supplier/entitas belum diisi.`);
+    if (legacyColors && g.catProd !== "FOB" && !p.colors.some((c) => colorKey(c.warna, c.lengan) === colorKey(g.warna, g.lengan))) errors.push(`${g.warna} · ${g.lengan}: data supplier/entitas belum diisi.`);
   }
   if (p.colors.some((c) => c.sudahDibayar)) {
     if (!p.bayar || !p.bayar.tanggal) errors.push("Warna yang sudah dibayar wajib mengisi tanggal bayar.");
@@ -98,18 +105,33 @@ export function aduanRowsOfGroup(p: Pick<AddColorsPayload, "aduanRows">, groupId
   return p.aduanRows.filter((a) => a.lenganGroupId === groupId);
 }
 
+/** Roll yang sudah ada di MRP per warna·lengan (kunci `colorKey`), untuk menandai tambahan pada warna yang sudah ada. */
+export type ExistingColorRolls = Map<string, number>;
+
 /** Ringkasan terbaca "dari apa ke apa" untuk permintaan tambah warna (disimpan di catatan perubahan dan tampil untuk SCM02). */
-export function summarizeAddColors(p: AddColorsPayload): string[] {
+export function summarizeAddColors(p: AddColorsPayload, existing: ExistingColorRolls = new Map()): string[] {
   const lines: string[] = [];
+  const legacyColors = p.colors.length > 0;
+  lines.push(
+    p.sudahDibayar
+      ? "Tambahan SUDAH DIBAYAR ke supplier: tanpa persetujuan SCM02. Procurement mencatat PO, PV, dan bukti bayarnya di Paying Voucher (Tambahan warna sudah dibayar)."
+      : "Tambahan BELUM DIBAYAR: berlaku setelah disetujui SCM02, lalu Procurement memilih supplier dan membuat PO lewat alur PO biasa."
+  );
   for (const g of p.groups) {
     const rows = aduanRowsOfGroup(p, g.id);
     const rolls = rows.reduce((s, a) => s + a.qtyRoll, 0);
     const vendors = Array.from(new Set(rows.map((a) => a.vendor).filter((v) => v && v !== "-")));
+    const before = existing.get(colorKey(g.warna, g.lengan));
+    const head = before !== undefined ? `Tambah roll ${g.warna} · ${g.lengan} (sudah ada ${roll(before)} roll di MRP, menjadi ${roll(before + rolls)} roll)` : `Tambah warna baru ${g.warna} · ${g.lengan}`;
+    if (!legacyColors) {
+      lines.push(`${head}: ${pcs(g.totalQty)} pcs, ${roll(rolls)} roll, vendor ${vendors.join(", ") || "-"}.`);
+      continue;
+    }
     const c = p.colors.find((x) => colorKey(x.warna, x.lengan) === colorKey(g.warna, g.lengan));
     const supplier = c?.supplier ? `supplier ${c.supplier}` : "supplier belum dipilih";
     const entitas = c?.entitas ? `entitas ${c.entitas}` : "entitas belum dipilih";
     const bayar = c?.sudahDibayar ? "sudah dibayar" : "belum dibayar";
-    lines.push(`Tambah warna ${g.warna} · ${g.lengan}: ${pcs(g.totalQty)} pcs, ${roll(rolls)} roll, vendor ${vendors.join(", ") || "-"}, ${supplier}, ${entitas}, ${bayar}.`);
+    lines.push(`${head}: ${pcs(g.totalQty)} pcs, ${roll(rolls)} roll, vendor ${vendors.join(", ") || "-"}, ${supplier}, ${entitas}, ${bayar}.`);
   }
   if (p.bayar && p.colors.some((c) => c.sudahDibayar)) lines.push(`Pembayaran tercatat: ${rupiah(p.bayar.nominal)} pada ${p.bayar.tanggal}${p.bayar.catatan ? ` (${p.bayar.catatan})` : ""}.`);
   lines.push(`Total qty MRP bertambah ${pcs(p.qty)} pcs.`);
@@ -238,4 +260,16 @@ export type MrpChangeRecord = {
   /** Laporan penerapan (mis. PO mana yang disematkan, warna mana yang masuk alur PO biasa). */
   applyReport: string[];
   files: { kind: MrpChangeFileKind; fileName: string }[];
+  /** Tambah warna yang sudah dibayar (tanpa persetujuan SCM02). */
+  sudahDibayar: boolean;
 };
+
+/** Penanda pemutus untuk tambahan sudah dibayar (disimpan di `decided_by`): diterapkan tanpa persetujuan SCM02. */
+export const PAID_ADDITION_DECIDER = "Tanpa persetujuan (sudah dibayar)";
+
+/** Satu baris warna tambahan sudah dibayar yang menunggu Procurement mencatat PO-nya (wadah di Paying Voucher). */
+export type PaidAdditionLine = { materialRowId: string; warna: string; lengan: string; qtyRoll: number; vendors: string[] };
+/** Satu permintaan tambahan sudah dibayar yang belum punya PO. */
+export type PaidAdditionRequest = { crId: string; mrpId: string; createdBy: string; createdAt: string; alasan: string; lines: PaidAdditionLine[] };
+/** Pilihan Procurement per baris warna saat mencatat PO tambahan sudah dibayar. */
+export type PaidAdditionPick = { materialRowId: string; supplier: string; entitas: string };

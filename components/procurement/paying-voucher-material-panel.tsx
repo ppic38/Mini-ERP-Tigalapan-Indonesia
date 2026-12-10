@@ -6,6 +6,7 @@ import { SidePanel } from "@/components/ui/side-panel";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { ClosePoReasonModal } from "@/components/mrp/close-po-reason-modal";
 import { PilihPoBuatPvModal } from "@/components/procurement/pilih-po-buat-pv-modal";
+import { PaidAdditionSection } from "@/components/procurement/paid-addition-section";
 import { PayingVoucherWizard } from "@/components/mrp/paying-voucher-wizard";
 import { SetDeliveryInvoiceModal } from "@/components/procurement/set-delivery-invoice-modal";
 import { Button } from "@/components/ui/button";
@@ -122,7 +123,8 @@ export function PayingVoucherMaterialPanel() {
   const [shownOpenIds, setShownOpenIds] = useState<Set<string> | null>(null);
   const [shownInvIds, setShownInvIds] = useState<Set<string> | null>(null);
 
-  const openPOs = materialPOs.filter((po) => po.status !== "CANCELLED" && (po.approved || po.earlyRelease) && po.invoicedRolls < po.rollCount);
+  // PO dari tambahan warna sudah dibayar (migration 0099) punya wadah sendiri (PaidAdditionSection) dan tidak ikut tabel ini.
+  const openPOs = materialPOs.filter((po) => po.status !== "CANCELLED" && !po.changeRequestId && (po.approved || po.earlyRelease) && po.invoicedRolls < po.rollCount);
   const vendorName = (id: string) => VENDOR_PRODUKSI[id]?.name ?? id;
   const supplierOf = (s: string) => s || "Belum ada supplier";
   const uniqSorted = (xs: string[]) => Array.from(new Set(xs.filter(Boolean))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true }));
@@ -442,6 +444,9 @@ export function PayingVoucherMaterialPanel() {
         <KpiCard label="PV tercatat" value={shownInv.length} sub="riwayat yang tampil" accent="blue" />
         <KpiCard label="Nilai PV" value={formatRupiah(shownInv.reduce((s, i) => s + i.totalBiaya, 0))} valueClassName="text-[20px]" sub="riwayat yang tampil" accent="teal" />
       </div>
+
+      {/* Wadah tambahan warna sudah dibayar (owner 2026-12-10): hanya tampil kalau ada yang perlu diproses. */}
+      <PaidAdditionSection />
 
       <DataTable<MaterialPO>
         title="PO Material belum invoice"
