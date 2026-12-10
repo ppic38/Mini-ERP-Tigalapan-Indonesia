@@ -41,7 +41,8 @@ import type { RawMaterialInvoice } from "@/lib/mrp/types";
 // -- sama pola dengan getMaterialClaimPhotoAction (material-claims/page.tsx), payload PDF-nya
 // sengaja dikeluarkan dari snapshot (migration 0017), jadi cuma fetch on-demand saat user klik
 // "Lihat bukti".
-import { getInvoiceSupportFileAction } from "@/lib/mrp/actions";
+import { getInvoiceSupportFileAction, setInvoiceEntityAction } from "@/lib/mrp/actions";
+import { unwrapAction } from "@/lib/mrp/action-result";
 import { MultiFileInput } from "@/components/mrp/multi-file-input";
 import { saveExtraAttachments, viewAttachments, type AttachFile } from "@/lib/mrp/attachments";
 // Revisi 2026-09-06: preview+download konsisten di semua modul -- lihat komentar di file ini.
@@ -99,6 +100,24 @@ export function PaymentPanel() {
   const vendorDeposits = useMrpStore((s) => s.vendorDeposits);
   const applyVendorDeposit = useMrpStore((s) => s.applyVendorDeposit);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Entitas hanya dipilih Finance (owner 2026-12-10). PO Level 1-2 disetujui tanpa lewat Finance, jadi entitas PV-nya kosong dan dipilih di sini
+  // sebelum bisa dibayar. PV yang entitasnya sudah dari PO Approval tetap tampil sebagai teks.
+  const entitasList = useMrpStore((s) => s.entitasList);
+  const refreshStore = useMrpStore((s) => s.refresh);
+  const [entitySaving, setEntitySaving] = useState<string | null>(null);
+  async function chooseInvoiceEntity(inv: RawMaterialInvoice, entitas: string) {
+    if (!entitas) return;
+    if (!window.confirm(`Pilih entitas ${entitas} untuk PV ${inv.noInvoiceVendor || inv.id}? Entitas tidak bisa diganti dari halaman ini sesudahnya.`)) return;
+    setEntitySaving(inv.id);
+    try {
+      unwrapAction(await setInvoiceEntityAction(inv.id, entitas));
+      await refreshStore({ full: true });
+    } catch (e) {
+      window.alert("Gagal menyimpan entitas: " + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setEntitySaving(null);
+    }
+  }
 
   // Bukti pembayaran opsional yang dipilih SEBELUM klik "Bayar" — dipasangkan ke semua invoice
   // yang dibayar di klik itu (item 2.7).
@@ -234,7 +253,8 @@ export function PaymentPanel() {
   const underpay = transferNum !== undefined && transferNum < dueNet - 0.5;
   const overpay = transferNum !== undefined && !underpay ? Math.round(transferNum - dueNet) : 0;
   const overpayBlocked = overpay > 0 && paySuppliers.size > 1;
-  const canPay = proofFiles.length > 0 && selectableToPay.length > 0 && !underpay && !overpayBlocked;
+  const noEntityToPay = selectableToPay.filter((i) => !i.entity);
+  const canPay = proofFiles.length > 0 && selectableToPay.length > 0 && !underpay && !overpayBlocked && noEntityToPay.length === 0;
 
   async function handlePay() {
     if (proofFiles.length === 0) return;
@@ -454,7 +474,33 @@ export function PaymentPanel() {
       render: (i) => (i.sourceClaimId ? <StatusPill tone="info">Reorder klaim</StatusPill> : <span className="font-sans text-[11px] text-text-muted">PO biasa</span>),
     },
     { key: "roll", aggregate: aggSum((i) => i.qtyReady, (n) => <span className="font-semibold">{n}</span>), label: "Roll", default: false, align: "right", render: (i) => i.qtyReady },
-    { key: "entitas", label: "Entitas", default: false, render: (i) => i.entity },
+    {
+      key: "entitas",
+      label: "Entitas",
+      default: false,
+      render: (i) =>
+        i.entity ? (
+          i.entity
+        ) : invoiceAwaitingPayment(i) && !sysadminView ? (
+          <select
+            value=""
+            disabled={entitySaving === i.id}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => void chooseInvoiceEntity(i, e.target.value)}
+            className="rounded-md border border-warning bg-warning-bg px-2 py-1 font-sans text-xs"
+            title="PO ini tidak lewat approval Finance (Level 1-2): pilih entitas dulu sebelum dibayar"
+          >
+            <option value="">{entitySaving === i.id ? "Menyimpan…" : "— pilih entitas —"}</option>
+            {entitasList.map((e) => (
+              <option key={e.id} value={e.nama}>
+                {e.nama}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="text-text-muted">—</span>
+        ),
+    },
     {
       key: "bukti",
       label: "Lampiran Invoice",
@@ -958,10 +1004,15 @@ export function PaymentPanel() {
                     </span>
                   )}
                 </div>
+                {noEntityToPay.length > 0 && (
+                  <div className="mb-2 rounded-md border border-warning bg-warning-bg px-3 py-2 font-sans text-xs text-warning-fg">
+                    Pilih entitas dulu di kolom Entitas untuk: {noEntityToPay.map((i) => i.noInvoiceVendor || i.id).join(", ")}. PO-nya disetujui tanpa lewat Finance (Level 1–2).
+                  </div>
+                )}
                 <button
                   onClick={handlePay}
                   disabled={!canPay}
-                  title={proofFiles.length === 0 ? "Upload bukti pembayaran (PDF/JPG/PNG) dulu" : undefined}
+                  title={noEntityToPay.length > 0 ? "Pilih entitas dulu" : proofFiles.length === 0 ? "Upload bukti pembayaran (PDF/JPG/PNG) dulu" : undefined}
                   className="w-full rounded-md bg-success px-4 py-3 font-sans text-[13px] font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Bayar ({selectableToPay.length} invoice)

@@ -123,7 +123,7 @@ import { purgeAdjustmentEvidenceOfInvoices } from "./adjustmentPurge";
 import { parsePartKey, isSplitInvoice, vendorInvoiceMrpIds, vendorInvoiceParts } from "./vendorInvoiceParts";
 import { invoicesWithPaidPart, loadVendorInvoicesForParts, partTableError, readMrpPayments, seedMrpPaymentRows } from "./vendorInvoiceMrpServer";
 import { buildHppContext, liveMaterialPoLines, toFrozenLine } from "./poHppEstimate";
-import { ENTITAS_LIST, RESTING_TARGET_MINUTES, VENDOR_PRODUKSI } from "./seed";
+import { RESTING_TARGET_MINUTES, VENDOR_PRODUKSI } from "./seed";
 import { planRollRoundingByWarna } from "./rollRounding";
 import {
   APPROVAL_ROLE_LABEL,
@@ -380,12 +380,8 @@ export async function importMrpAction(parsed: ParsedMrpImport, customId?: string
   await requireInternalRole(await requireSession(), "ppic", "create");
   const db = supabaseServer();
 
-  // Gelombang 1: generate id (kalau belum dikasih customId) & cek entitas default -- 2 query yang
-  // sama sekali tidak saling bergantung.
-  const [id, entitasRows] = await Promise.all([
-    customId?.trim() ? Promise.resolve(customId.trim()) : nextReadableId("MRP"),
-    db.from("entitas").select("nama").order("nama").limit(1).then((r) => r.data),
-  ]);
+  // Gelombang 1: generate id (kalau belum dikasih customId). Entitas default tidak lagi diambil (owner 2026-12-10, lihat di bawah).
+  const id = customId?.trim() ? customId.trim() : await nextReadableId("MRP");
   const idMap = new Map<string, string>();
   const lenganGroups = parsed.lenganGroups.map((g) => {
     const newId = id + "-" + g.id;
@@ -393,8 +389,8 @@ export async function importMrpAction(parsed: ParsedMrpImport, customId?: string
     return { ...g, id: newId };
   });
   const aduanRows = parsed.aduanRows.map((a, i) => ({ ...a, id: id + "-ad-" + i, lenganGroupId: idMap.get(a.lenganGroupId) ?? a.lenganGroupId }));
-  const defaultEntitas = entitasRows?.[0]?.nama ?? ENTITAS_LIST[0];
-  const materialRows = parsed.materialRows.map((m) => ({ ...m, id: id + "-" + m.id, lenganGroupId: idMap.get(m.lenganGroupId) ?? m.lenganGroupId, entitas: defaultEntitas }));
+  // Entitas TIDAK diisi sistem (owner 2026-12-10: "hanya user finance yang bisa isi entitas"). Dulu diisi entitas pertama secara abjad.
+  const materialRows = parsed.materialRows.map((m) => ({ ...m, id: id + "-" + m.id, lenganGroupId: idMap.get(m.lenganGroupId) ?? m.lenganGroupId, entitas: undefined }));
 
   // Gelombang 2: insert mrp -- WAJIB selesai duluan (lengan_groups.mrp_id references mrp(id)).
   const { error: mrpErr } = await db.from("mrp").insert({
@@ -464,7 +460,7 @@ export async function importMrpAction(parsed: ParsedMrpImport, customId?: string
           kerah_kg: m.kerahKg,
           manset_kg: m.mansetKg,
           supplier: m.supplier,
-          entitas: m.entitas,
+          entitas: m.entitas ?? null,
         }))
       );
     })(),
@@ -573,12 +569,11 @@ export async function sendPoToFinanceAction(mrpId: string): Promise<{ materialPO
   // hargaMaklon/hargaKain/hargaKainPks/entitasList tabel lookup GLOBAL kecil, tetap di-fetch
   // penuh tapi cuma tabel-tabel itu (bukan 32 tabel seluruh app). lenganGroupsRes/hargaFobRes
   // (migration 0058/0059, tahap 3 skema FOB) -- lihat blok "PO Produksi FOB" di bawah.
-  const [aduanRows, materialRowsRes, hargaMaklonRes, harga, entitasRes, lenganGroupsRes, hargaFobRes] = await Promise.all([
+  const [aduanRows, materialRowsRes, hargaMaklonRes, harga, lenganGroupsRes, hargaFobRes] = await Promise.all([
     fetchAduanRowsForMrp(db, mrpId),
     db.from("material_rows").select("*").eq("mrp_id", mrpId),
     db.from("harga_maklon").select("*"),
     fetchHargaTables(db),
-    db.from("entitas").select("*"),
     db.from("lengan_groups").select("id,warna,lengan,total_qty,vendor_default,cat_prod,kategori,sent_to_po_at").eq("mrp_id", mrpId),
     db.from("harga_fob").select("*"),
   ]);
@@ -610,7 +605,6 @@ export async function sendPoToFinanceAction(mrpId: string): Promise<{ materialPO
     kapasitasMax: r.kapasitas_max ?? undefined,
     harga: Number(r.harga),
   }));
-  const entitasList: EntitasRow[] = (entitasRes.data ?? []).map((r) => ({ id: r.id, nama: r.nama }));
   const hargaFob: HargaFobRow[] = (hargaFobRes.data ?? []).map((r) => ({ id: r.id, vendorProduksi: r.vendor_produksi, item: r.item, hargaPerPcs: Number(r.harga_per_pcs) }));
 
   // Tahap 3 skema FOB (migration 0058/0059) -- grup catProd "FOB" yang belum pernah terkirim
@@ -690,7 +684,8 @@ export async function sendPoToFinanceAction(mrpId: string): Promise<{ materialPO
   for (const a of sendableAduanRows) vendorRows.set(a.vendor, [...(vendorRows.get(a.vendor) ?? []), a]);
 
   const pairTotals = new Map<string, { vendor: string; supplier: string; rolls: number; colorMap: Map<string, ColorBreakdown> }>();
-  const defaultEntitas = entitasList[0]?.nama ?? ENTITAS_LIST[0];
+  // Entitas TIDAK diisi sistem (owner 2026-12-10): rincian warna dan entitas utama PO kosong sampai Finance memilih (PO Approval untuk Level 3-4,
+  // halaman Payment untuk PO Level 1-2 yang tidak lewat Finance). Dulu diisi entitas pertama secara abjad (CV TIGALAPAN SUKSES INDO).
   const sentMaterialRowIds = new Set<string>();
   for (const a of sendableAduanRows) {
     const mr = materialRows.find((m) => m.lenganGroupId === a.lenganGroupId);
@@ -701,7 +696,7 @@ export async function sendPoToFinanceAction(mrpId: string): Promise<{ materialPO
     const cur = pairTotals.get(key) ?? { vendor: a.vendor, supplier, rolls: 0, colorMap: new Map<string, ColorBreakdown>() };
     cur.rolls += a.qtyRoll;
     const colorKey = a.warna + "|" + a.lengan;
-    const cc = cur.colorMap.get(colorKey) ?? { warna: a.warna, lengan: a.lengan, rollCount: 0, entitas: mr!.entitas ?? defaultEntitas };
+    const cc = cur.colorMap.get(colorKey) ?? { warna: a.warna, lengan: a.lengan, rollCount: 0, entitas: undefined };
     cc.rollCount += a.qtyRoll;
     cur.colorMap.set(colorKey, cc);
     pairTotals.set(key, cur);
@@ -743,8 +738,8 @@ export async function sendPoToFinanceAction(mrpId: string): Promise<{ materialPO
   const materialPOs: MaterialPO[] = pairEntries.map((p, idx) => {
     const colorBreakdown = Array.from(p.colorMap.values());
     const entitasCounts = new Map<string, number>();
-    for (const c of colorBreakdown) entitasCounts.set(c.entitas ?? defaultEntitas, (entitasCounts.get(c.entitas ?? defaultEntitas) ?? 0) + c.rollCount);
-    const majorityEntitas = Array.from(entitasCounts.entries()).sort((a2, b2) => b2[1] - a2[1])[0]?.[0] ?? defaultEntitas;
+    for (const c of colorBreakdown) if (c.entitas) entitasCounts.set(c.entitas, (entitasCounts.get(c.entitas) ?? 0) + c.rollCount);
+    const majorityEntitas = Array.from(entitasCounts.entries()).sort((a2, b2) => b2[1] - a2[1])[0]?.[0] ?? "";
     return {
       id: materialPoIds[idx],
       mrpId,
@@ -821,7 +816,7 @@ export async function sendPoToFinanceAction(mrpId: string): Promise<{ materialPO
           available_rolls: p.rollCount,
           invoiced_rolls: 0,
           amount: p.amount,
-          entity: p.entity,
+          entity: p.entity || null,
           status: "WAITING_INVOICE",
           approved: false,
           days_since_po: 0,
@@ -1049,7 +1044,7 @@ export async function approveMaterialPoAction(id: string): Promise<void> {
 async function writeMaterialPoSplit(db: ReturnType<typeof supabaseServer>, originalId: string, parts: MaterialPO[]) {
   if (parts.length === 1 && parts[0].id === originalId) {
     // Entitas ikut disimpan: PO satu entitas mengambil entitas warnanya (splitMaterialPoByEntitas), bukan entitas utama yang lama.
-    await db.from("material_pos").update({ approved: true, entity: parts[0].entity }).eq("id", originalId);
+    await db.from("material_pos").update({ approved: true, entity: parts[0].entity || null }).eq("id", originalId);
     return;
   }
   await db.from("material_pos").delete().eq("id", originalId);
@@ -1876,7 +1871,7 @@ export async function setInvoicesPaidAction(
   // lagi) supaya tidak ada celah invoice sempat PAID tanpa bukti walau cuma sesaat.
   if (paid && !proof?.dataUrl) throw new Error("Bukti pembayaran (PDF/JPG/PNG) wajib diupload sebelum invoice bisa ditandai lunas.");
   const db = supabaseServer();
-  const { data: invoices } = await db.from("raw_material_invoices").select("id,status,po_id,total_biaya,supplier,entity,kode_transaksi,early_release,paid_at").in("id", invoiceIds);
+  const { data: invoices } = await db.from("raw_material_invoices").select("id,status,po_id,total_biaya,supplier,entity,kode_transaksi,early_release,paid_at,no_invoice_vendor").in("id", invoiceIds);
   const uploadedAt = nowIso();
   // "Terima lebih awal" (migration 0089): invoice yang dimajukan Sysadmin ke DELIVERY sebelum dibayar tetap bisa dibayar; statusnya TIDAK mundur ke
   // INVOICED/PAID, cuma tanggal bayar + bukti yang terisi (belum dibayar = early_release && !paid_at).
@@ -1891,6 +1886,9 @@ export async function setInvoicesPaidAction(
     const { data: poRows } = await db.from("material_pos").select("id,approved").in("id", Array.from(new Set(payable.map((i) => i.po_id))));
     const unapproved = (poRows ?? []).filter((p) => !p.approved).map((p) => p.id);
     if (unapproved.length > 0) throw new Error(`Invoice dari PO ${unapproved.join(", ")} belum bisa dibayar: PO-nya belum disetujui penuh.`);
+    // Entitas hanya dipilih Finance (owner 2026-12-10). PO Level 1-2 tidak lewat Finance saat approval, jadi entitas PV-nya dipilih di halaman Payment dulu.
+    const noEntity = payable.filter((i) => !i.entity).map((i) => i.no_invoice_vendor || i.id);
+    if (noEntity.length > 0) throw new Error(`Pilih entitas dulu untuk PV ${noEntity.join(", ")} (kolom Entitas) sebelum dibayar.`);
   }
   let overpay = 0;
   if (paid && payable.length > 0 && extra?.transferAmount !== undefined) {
@@ -2832,6 +2830,32 @@ export async function setMaterialPoEntityAction(poId: string, entitas: string): 
   // Invoice yang dibuat sebelum entitas PO diisi (dispensasi migration 0090, entitasnya disalin kosong) ikut disamakan. Untuk PO biasa tidak ada efeknya
   // (entitas invoice sudah sama dengan entitas PO).
   await db.from("raw_material_invoices").update({ entity: entitas }).eq("po_id", poId);
+}
+
+/** Finance memilih entitas PV di halaman Payment (owner 2026-12-10): untuk PO Level 1-2 yang disetujui tanpa lewat Finance, entitasnya kosong
+ *  dan harus dipilih sebelum dibayar. Hanya PV yang belum dibayar dan entitasnya masih kosong. Bila entitas PO-nya juga kosong, PO dan rincian
+ *  warnanya ikut diisi supaya PV berikutnya dari PO yang sama memakai entitas yang sama. */
+export async function setInvoiceEntityAction(invoiceId: string, entitas: string): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("finance", "update");
+    const db = supabaseServer();
+    const name = (entitas ?? "").trim();
+    const { data: ent, error: entErr } = await db.from("entitas").select("nama").eq("nama", name).maybeSingle();
+    if (entErr) throw new Error(entErr.message);
+    if (!ent) throw new Error(`Entitas ${name || "(kosong)"} tidak ada di Master Data.`);
+    const { data: inv, error } = await db.from("raw_material_invoices").select("id,po_id,entity,status,early_release,paid_at,no_invoice_vendor").eq("id", invoiceId).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!inv) throw new Error("PV tidak ditemukan.");
+    if (inv.entity) throw new Error("Entitas PV ini sudah terisi.");
+    if (!invoiceAwaitingPayment({ status: inv.status, earlyRelease: !!inv.early_release, paidAt: inv.paid_at ?? undefined })) throw new Error("PV ini sudah dibayar.");
+    mustWrite(await db.from("raw_material_invoices").update({ entity: name }).eq("id", invoiceId).or("entity.is.null,entity.eq."), "Gagal menyimpan entitas PV");
+    const { data: po } = await db.from("material_pos").select("id,entity").eq("id", inv.po_id).maybeSingle();
+    if (po && !po.entity) {
+      await db.from("material_pos").update({ entity: name }).eq("id", po.id);
+      await db.from("material_po_color_breakdown").update({ entitas: name }).eq("material_po_id", po.id).is("entitas", null);
+    }
+    await logInternalAction(actor, `Pilih entitas ${name} untuk PV ${inv.no_invoice_vendor || invoiceId} (PO ${inv.po_id})`, "raw_material_invoices", invoiceId);
+  });
 }
 
 export async function setMaterialPoColorEntityAction(poId: string, warna: string, lengan: Lengan, entitas: string): Promise<void> {
@@ -8612,7 +8636,7 @@ async function importMigrationImpl(mrps: MigrationMrp[]): Promise<MigrationImpor
     }
   }
 
-  const [hargaMaklonRes, entitasRes] = await Promise.all([db.from("harga_maklon").select("*"), db.from("entitas").select("nama").order("nama").limit(1)]);
+  const hargaMaklonRes = await db.from("harga_maklon").select("*");
   const hargaMaklon: HargaMaklonRow[] = (hargaMaklonRes.data ?? []).map((r) => ({
     id: r.id,
     kodeVendor: r.kode_vendor,
@@ -8623,7 +8647,8 @@ async function importMigrationImpl(mrps: MigrationMrp[]): Promise<MigrationImpor
     kapasitasMax: r.kapasitas_max ?? undefined,
     harga: Number(r.harga),
   }));
-  const entity = entitasRes.data?.[0]?.nama ?? ENTITAS_LIST[0];
+  // Entitas tidak diisi sistem (owner 2026-12-10): Finance memilihnya di Payment untuk PV yang belum dibayar.
+  const entity: string | null = null;
 
   const created: MigrationImportResult["created"] = [];
   for (const m of mrps) {
@@ -8652,7 +8677,7 @@ function must(res: { error: { message: string } | null }, what: string) {
   if (res.error) throw new Error(`${what}: ${res.error.message}`);
 }
 
-async function createMigrationMrp(db: SupabaseClient, m: MigrationMrp, hargaMaklon: HargaMaklonRow[], entity: string): Promise<MigrationImportResult["created"][number]> {
+async function createMigrationMrp(db: SupabaseClient, m: MigrationMrp, hargaMaklon: HargaMaklonRow[], entity: string | null): Promise<MigrationImportResult["created"][number]> {
   const vendor = MIGRASI_VENDOR_ID;
   const mrpId = m.mrpId.trim();
   const todayStr = today();
@@ -10051,7 +10076,7 @@ async function applyAddColorsChange(db: SupabaseClient, mrpId: string, crId: str
   const errs = validateAddColors(p);
   if (errs.length > 0) throw new Error(errs.join(" "));
 
-  const [existingAduan, matRowsRes, maklonRes, matPoRes, hargaMaklonRes, harga, mrpRes, entitasRes] = await Promise.all([
+  const [existingAduan, matRowsRes, maklonRes, matPoRes, hargaMaklonRes, harga, mrpRes] = await Promise.all([
     fetchAduanRowsForMrp(db, mrpId),
     db.from("material_rows").select("lengan_group_id,sent_to_po_at").eq("mrp_id", mrpId),
     db.from("maklon_pos").select("id,vendor_produksi,qty,amount,approved,approval_level,is_fob").eq("mrp_id", mrpId),
@@ -10059,10 +10084,8 @@ async function applyAddColorsChange(db: SupabaseClient, mrpId: string, crId: str
     db.from("harga_maklon").select("*"),
     fetchHargaTables(db),
     db.from("mrp").select("qty,po_sent").eq("id", mrpId).single(),
-    db.from("entitas").select("nama").order("nama").limit(1),
   ]);
   for (const r of [matRowsRes, maklonRes, matPoRes, hargaMaklonRes, mrpRes]) if (r.error) throw new Error(r.error.message);
-  const defaultEntitas = entitasRes.data?.[0]?.nama ?? ENTITAS_LIST[0];
   const hargaMaklon: HargaMaklonRow[] = (hargaMaklonRes.data ?? []).map((r) => ({
     id: r.id, kodeVendor: r.kode_vendor, namaVendor: r.nama_vendor, tipeLengan: r.tipe_lengan, jenisHarga: r.jenis_harga,
     kapasitasMin: r.kapasitas_min ?? undefined, kapasitasMax: r.kapasitas_max ?? undefined, harga: Number(r.harga),
@@ -10141,7 +10164,7 @@ async function applyAddColorsChange(db: SupabaseClient, mrpId: string, crId: str
     const newGid = gid.get(m.lenganGroupId) ?? m.lenganGroupId;
     return {
       id: `${prefix}-${m.id}`, lengan_group_id: newGid, mrp_id: mrpId, warna: m.warna, lengan: m.lengan, qty_roll: m.qtyRoll, rib_kg: m.ribKg, kerah_kg: m.kerahKg, manset_kg: m.mansetKg,
-      supplier: paid ? null : (info?.supplier ?? null), entitas: info?.entitas ?? defaultEntitas, sent_to_po_at: paid || embedded(newGid) ? sentAt : null,
+      supplier: paid ? null : (info?.supplier ?? null), entitas: null, sent_to_po_at: paid || embedded(newGid) ? sentAt : null,
       // Kolom migration 0099 hanya ditulis untuk tambahan sudah dibayar, supaya tambahan belum dibayar tetap jalan walau migration itu belum dijalankan.
       ...(paid ? { change_request_id: crId } : {}),
     };
@@ -10166,12 +10189,11 @@ async function applyAddColorsChange(db: SupabaseClient, mrpId: string, crId: str
     const newId = gid.get(g.id)!;
     const plan = embedPlan.get(newId)!;
     if (plan.reason !== "") continue;
-    const info = infoOf(g)!;
     for (const a of newAduan.filter((x) => x.lenganGroupId === newId && x.qtyRoll > 0)) {
       const poId = plan.targets.get(a.vendor)!.poId;
       const bucket = addByPo.get(poId) ?? new Map();
       const key = `${a.warna}|${a.lengan}`;
-      const cur = bucket.get(key) ?? { warna: a.warna, lengan: a.lengan as Lengan, rolls: 0, entitas: info.entitas ?? defaultEntitas };
+      const cur = bucket.get(key) ?? { warna: a.warna, lengan: a.lengan as Lengan, rolls: 0, entitas: null };
       cur.rolls += a.qtyRoll;
       bucket.set(key, cur);
       addByPo.set(poId, bucket);
@@ -10436,16 +10458,14 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
     if (rows.length === 0) throw new Error("Tidak ada warna tambahan yang menunggu PO.");
 
     // --- Periksa pilihan Procurement.
-    const entitasNames = new Set((entitasRes.data ?? []).map((e) => e.nama as string));
-    const pickOf = new Map(picks.map((p) => [p.materialRowId, { supplier: (p.supplier ?? "").trim(), entitas: (p.entitas ?? "").trim() }]));
+    // Entitas TIDAK dipilih Procurement (owner 2026-12-10): Finance memilihnya di PO Approval sebelum PV + bukti bayar bisa dibuat.
+    const pickOf = new Map(picks.map((p) => [p.materialRowId, { supplier: (p.supplier ?? "").trim() }]));
     const problems: string[] = [];
     for (const m of rows) {
       const p = pickOf.get(m.id as string);
       const label = `${m.warna} · ${m.lengan}`;
       if (!p?.supplier) problems.push(`${label}: pilih supplier.`);
       else if (!materialSupplierNamesForWarna(harga.hargaKain, m.warna as string).includes(p.supplier)) problems.push(`${label}: supplier ${p.supplier} tidak punya harga kain untuk warna ini di Master Data.`);
-      if (!p?.entitas) problems.push(`${label}: pilih entitas.`);
-      else if (!entitasNames.has(p.entitas)) problems.push(`${label}: entitas ${p.entitas} tidak dikenal.`);
     }
     if (problems.length > 0) throw new Error(problems.join("\n"));
 
@@ -10455,40 +10475,36 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
     if (added.length === 0) throw new Error("Warna tambahan ini belum punya baris aduan pola dengan roll.");
     const rowOfGroup = new Map(rows.map((m) => [m.lengan_group_id as string, m]));
 
-    // --- Kelompok PO Material: vendor produksi x supplier x entitas (satu entitas per PO, jadi tidak perlu dipecah lagi).
-    type Bucket = { vendor: string; supplier: string; entitas: string; rolls: number; colors: Map<string, ColorBreakdown> };
+    // --- Kelompok PO Material: vendor produksi x supplier. Entitas kosong sampai Finance memilih (satu entitas per PO).
+    type Bucket = { vendor: string; supplier: string; rolls: number; colors: Map<string, ColorBreakdown> };
     const buckets = new Map<string, Bucket>();
     for (const a of added) {
       const m = rowOfGroup.get(a.lenganGroupId)!;
       const pick = pickOf.get(m.id as string)!;
-      const key = `${a.vendor}|${pick.supplier}|${pick.entitas}`;
-      const b = buckets.get(key) ?? { vendor: a.vendor, supplier: pick.supplier, entitas: pick.entitas, rolls: 0, colors: new Map<string, ColorBreakdown>() };
+      const key = `${a.vendor}|${pick.supplier}`;
+      const b = buckets.get(key) ?? { vendor: a.vendor, supplier: pick.supplier, rolls: 0, colors: new Map<string, ColorBreakdown>() };
       b.rolls += a.qtyRoll;
       const ck = `${a.warna}|${a.lengan}`;
-      const c = b.colors.get(ck) ?? { warna: a.warna, lengan: a.lengan, rollCount: 0, entitas: pick.entitas };
+      const c = b.colors.get(ck) ?? { warna: a.warna, lengan: a.lengan, rollCount: 0 };
       c.rollCount += a.qtyRoll;
       b.colors.set(ck, c);
       buckets.set(key, b);
     }
     const bucketList = Array.from(buckets.values());
-    const pairCount = new Map<string, number>();
-    for (const b of bucketList) pairCount.set(`${b.vendor}|${b.supplier}`, (pairCount.get(`${b.vendor}|${b.supplier}`) ?? 0) + 1);
-    const poIds = await Promise.all(
-      bucketList.map((b) => nextPoDisplayId("material_pos", "PO-SUP", (pairCount.get(`${b.vendor}|${b.supplier}`) ?? 0) > 1 ? [mrpId, b.vendor, b.supplier, b.entitas] : [mrpId, b.vendor, b.supplier]))
-    );
+    const poIds = await Promise.all(bucketList.map((b) => nextPoDisplayId("material_pos", "PO-SUP", [mrpId, b.vendor, b.supplier])));
 
     const undo: UndoStep[] = [];
     const report: string[] = [];
     const at = nowIso();
     try {
-      // 1) Supplier + entitas di baris material tambahan.
+      // 1) Supplier di baris material tambahan.
       for (const m of rows) {
         const pick = pickOf.get(m.id as string)!;
-        const old = { supplier: m.supplier ?? null, entitas: m.entitas ?? null };
+        const old = { supplier: m.supplier ?? null };
         undo.push(async () => {
           await db.from("material_rows").update(old).eq("id", m.id);
         });
-        mustWrite(await db.from("material_rows").update({ supplier: pick.supplier, entitas: pick.entitas }).eq("id", m.id), "Gagal menyimpan supplier/entitas");
+        mustWrite(await db.from("material_rows").update({ supplier: pick.supplier }).eq("id", m.id), "Gagal menyimpan supplier");
       }
 
       // 2) PO Material, langsung disetujui.
@@ -10512,7 +10528,7 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
             available_rolls: b.rolls,
             invoiced_rolls: 0,
             amount,
-            entity: b.entitas,
+            entity: null,
             status: "WAITING_INVOICE",
             approved: true,
             days_since_po: 0,
@@ -10527,7 +10543,7 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
           await db.from("material_po_color_breakdown").insert(colorBreakdown.map((c) => ({ material_po_id: poIds[i], warna: c.warna, lengan: c.lengan, roll_count: c.rollCount, entitas: c.entitas ?? null }))),
           "Gagal menulis rincian warna PO Material"
         );
-        report.push(`PO Material ${poIds[i]} (${b.supplier} → ${VENDOR_PRODUKSI[b.vendor]?.name ?? b.vendor}, entitas ${b.entitas}): ${b.rolls.toLocaleString("id-ID")} roll, Rp ${Math.round(amount).toLocaleString("id-ID")}, langsung disetujui.`);
+        report.push(`PO Material ${poIds[i]} (${b.supplier} → ${VENDOR_PRODUKSI[b.vendor]?.name ?? b.vendor}): ${b.rolls.toLocaleString("id-ID")} roll, Rp ${Math.round(amount).toLocaleString("id-ID")}, langsung disetujui. Entitas menunggu Finance.`);
       }
 
       // 3) PO Produksi: qty dan nilai vendor bertambah.
@@ -10575,7 +10591,8 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
     }
     await checkPoApproved(mrpId);
     await logInternalAction(actor, `Catat PO tambahan warna sudah dibayar ${crId} (${mrpId}): ${poIds.join(", ")}`, "material_pos", poIds[0]);
-    await insertNotification(notif(`PO tambahan warna sudah dibayar untuk ${mrpId} (${crId}) dicatat Procurement: ${poIds.join(", ")}. PV dan bukti bayar menyusul di Paying Voucher.`, ["procurement", "finance"]));
+    await insertNotification(notif(`PO tambahan warna sudah dibayar untuk ${mrpId} (${crId}) dicatat Procurement: ${poIds.join(", ")}. Finance: pilih entitasnya di PO Approval (Entitas PO tambahan warna sudah dibayar); sesudah itu Procurement membuat PV + bukti bayar.`, ["finance"]));
+    await insertNotification(notif(`PO tambahan warna sudah dibayar ${poIds.join(", ")} (${mrpId}) menunggu Finance memilih entitas sebelum PV + bukti bayar bisa dibuat.`, ["procurement"]));
     after(() => freezeMaterialPoHpp([mrpId], poIds));
     return report;
   });
@@ -10603,6 +10620,9 @@ export async function bookPaidAdditionInvoiceAction(poId: string, input: BookInv
   return toActionResultKeepAuth(async () => {
     const actor = await requireInternalRoleWithActor("procurement", "create");
     if (!proof?.dataUrl?.startsWith("data:")) throw new Error("Bukti bayar wajib diunggah untuk tambahan warna yang sudah dibayar.");
+    const { data: poEnt, error: poEntErr } = await supabaseServer().from("material_pos").select("entity").eq("id", poId).maybeSingle();
+    if (poEntErr) throw new Error(poEntErr.message);
+    if (!poEnt?.entity) throw new Error("Entitas PO ini belum dipilih Finance. Minta Finance memilihnya di PO Approval dulu.");
     const invoiceId = await bookInvoiceImpl(poId, input, { paidAddition: true });
     try {
       await markPaidAdditionInvoicePaid(supabaseServer(), invoiceId, proof, actor.actorName);

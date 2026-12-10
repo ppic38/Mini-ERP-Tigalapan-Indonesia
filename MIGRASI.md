@@ -1,5 +1,14 @@
 # Migrasi Project — Status & Riwayat
 
+## Entitas hanya diisi Finance: sistem dan Procurement tidak lagi mengisi entitas; PO Level 1-2 dipilih entitasnya di Payment (2026-12-10, tanpa migration) [entitas-finance]
+Owner: "jangan sampai ada tim procurement atau sistem itu isi entitas ... hanya user finance yang bisa isi entitas". Dulu sistem mengisi entitas pertama secara abjad (CV TIGALAPAN SUKSES INDO) saat MRP diimport dan PO dibuat; PO Level 1-2 (sampai Rp 50 juta) disetujui tanpa lewat Finance sehingga entitas bawaan itu terbawa ke PV.
+- **Tanpa isian otomatis**: import MRP, Buat PO (`sendPoToFinanceAction`), Perubahan MRP (tambah warna), dan import migrasi MRP Sysadmin tidak lagi mengisi entitas. Entitas di baris material tidak dipakai lagi untuk PO baru.
+- **PO Level 3-4**: tetap dipilih Finance di PO Approval (tidak berubah).
+- **PO Level 1-2**: entitas PV kosong. Di Finance > Payment kolom Entitas menampilkan pilihan entitas untuk PV yang belum dibayar dan entitasnya kosong (`setInvoiceEntityAction`); entitas PO yang masih kosong ikut terisi. Tombol Bayar terkunci selama ada PV terpilih tanpa entitas, dan server menolak membayar PV tanpa entitas (`setInvoicesPaidAction`).
+- **Tambahan warna sudah dibayar**: Procurement hanya memilih supplier; Finance memilih entitas di PO Approval (bagian "Entitas PO tambahan warna sudah dibayar", `components/finance/paid-addition-entitas-section.tsx`). Tombol "Buat PV + bukti bayar" terkunci sampai entitas terisi; server juga menolak.
+- **Data lama** (PV/PO Level 1-2 yang terlanjur berentitas bawaan) tidak diubah kode; owner memutuskan lewat SQL.
+- Diuji: tsc dan eslint (hanya temuan lama). BELUM di browser.
+
 ## PO Material: entitas utama PO dan PV ikut entitas warna bila semua warna satu entitas (2026-12-10, tanpa migration) [po-entitas-sinkron]
 Owner: PO Approval menampilkan PT TIGALAPAN SUKSES INDO, tapi PV di Payment CV TIGALAPAN SUKSES INDO (A005, W47). Penyebab: entitas dipilih Finance per warna; saat approval PO dipecah per entitas, tetapi kalau semua warna satu entitas PO tidak dipecah dan entitas utama PO dibiarkan yang lama, lalu PV menyalin entitas utama itu.
 - `splitMaterialPoByEntitas` (derive.ts): satu entitas -> PO tetap satu, entitas utama = entitas warna. `writeMaterialPoSplit` ikut menyimpan entitas itu.

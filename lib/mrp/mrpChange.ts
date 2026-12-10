@@ -272,4 +272,5 @@ export type PaidAdditionLine = { materialRowId: string; warna: string; lengan: s
 /** Satu permintaan tambahan sudah dibayar yang belum punya PO. */
 export type PaidAdditionRequest = { crId: string; mrpId: string; createdBy: string; createdAt: string; alasan: string; lines: PaidAdditionLine[] };
 /** Pilihan Procurement per baris warna saat mencatat PO tambahan sudah dibayar. */
-export type PaidAdditionPick = { materialRowId: string; supplier: string; entitas: string };
+/** Pilihan Procurement per warna tambahan sudah dibayar: hanya supplier. Entitas dipilih Finance (owner 2026-12-10). */
+export type PaidAdditionPick = { materialRowId: string; supplier: string };

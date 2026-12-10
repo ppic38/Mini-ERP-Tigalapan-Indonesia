@@ -26,6 +26,7 @@ import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { useSysadminMode } from "@/lib/shell/use-sysadmin-mode";
 import { materialPoCorrections } from "@/components/sysadmin/procurement-corrections";
 import type { ColorBreakdown, MaterialPO } from "@/lib/mrp/types";
+import { PaidAdditionEntitasSection } from "@/components/finance/paid-addition-entitas-section";
 import type { MrpDetail } from "@/lib/mrp/store";
 
 /** Item 3 (feedback batch 2026-09-10, owner: "bisa ada juga untuk penggunaan rib serta harga di
@@ -346,6 +347,7 @@ export function PoMaterialPanel() {
           untuk menambahkan (bisa manual atau import dari Google Sheets).
         </div>
       )}
+      <PaidAdditionEntitasSection />
       <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface-card px-4 py-3.5">
         <div>
           <div className="font-sans text-[11px] font-medium uppercase tracking-wider text-text-muted">No MRP (menunggu approval)</div>
