@@ -10,7 +10,6 @@ import { KoliDownloadDialog } from "@/components/warehouse/koli-download-dialog"
 import { runMokaPoDownload } from "@/components/warehouse/moka-po-download";
 import type { ItemSellingPriceRow } from "@/lib/mrp/masterData";
 import { alertDialog, confirmDialog } from "@/components/ui/confirm-dialog";
-import { GoodReceiveDialog } from "@/components/warehouse/good-receive-dialog";
 import { AppShell } from "@/components/shell/app-shell";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { Button } from "@/components/ui/button";
@@ -367,8 +366,6 @@ export default function WarehousePenerimaanPage() {
   const itemSellingPrices = useMrpStore((s) => s.itemSellingPrices);
   const hargaMaklon = useMrpStore((s) => s.hargaMaklon);
   const maklonPOs = useMrpStore((s) => s.maklonPOs);
-  const goodReceiveKolisStore = useMrpStore((s) => s.goodReceiveKolis);
-  const [grOpen, setGrOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [poOpen, setPoOpen] = useState(false);
 
@@ -593,12 +590,11 @@ export default function WarehousePenerimaanPage() {
 
       <DataTable
         title="Batch Pengiriman (Resi)"
-        subtitle="Langkah 1 Good Receive (barang tiba), langkah 2 Bongkar Koli. Klik baris untuk rincian item dan tombolnya"
+        // Owner 2026-12-10: keterangan langkah di bawah judul dihapus; kotak cari paling kiri sebaris dengan tombol; tombol Good Receive massal dihapus
+        // (Good Receive tetap di panel rincian tiap resi).
+        titleOwnRow
         headerActions={
           <div className="flex items-center gap-2">
-            <Button onClick={() => setGrOpen(true)} variant="primary" size="md" disabled={belumGrGroups.length === 0} title="Konfirmasi beberapa resi sekaligus sudah tiba di gudang (tanggal tiba boleh yang sudah lewat)">
-              Good Receive{belumGrGroups.length > 0 ? ` (${belumGrGroups.length})` : ""}
-            </Button>
             <Button onClick={() => setPoOpen(true)} variant="ghost" size="md" disabled={groups.length === 0} title="Isi template Import PO Moka (supplier, order = qty, unit cost = HPP) dari resi yang dipilih">
               Download PO
             </Button>
@@ -633,7 +629,6 @@ export default function WarehousePenerimaanPage() {
         renderExpanded={(g) => <ReceivableGroupPanel group={g} />}
         emptyText="Belum ada koli yang siap/menunggu diterima."
       />
-      {grOpen && <GoodReceiveDialog groups={belumGrGroups} vendorName={vendorName} onSubmit={goodReceiveKolisStore} onClose={() => setGrOpen(false)} />}
       {poOpen && <MokaPoDialog groups={groups} vendorName={vendorName} onDownload={downloadMokaPo} onClose={() => setPoOpen(false)} />}
       {downloadOpen && <ResiDownloadDialog groups={groups} vendorName={vendorName} onDownload={downloadResiSheets} onClose={() => setDownloadOpen(false)} pickKoli />}
     </AppShell>

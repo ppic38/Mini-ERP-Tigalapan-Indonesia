@@ -232,6 +232,7 @@ export function DataTable<T>({
   panelWidth,
   defaultGroupBy,
   searchRight,
+  titleOwnRow,
   fitExpanded,
   bordered,
   firstColumnSortValue,
@@ -269,6 +270,8 @@ export function DataTable<T>({
   fitExpanded?: boolean;
   /** Opsional: kotak cari ditaruh paling kanan di bar filter (filter dropdown di kiri, sesuai urutan `filterDefs`). Tidak diisi = kotak cari paling kiri seperti biasa. */
   searchRight?: boolean;
+  /** Opsional: judul tabel di baris sendiri, sehingga kotak cari gaya Odoo mulai dari paling kiri sebaris dengan tombol `headerActions`. Tidak diisi = judul, kotak cari, dan tombol berbagi satu baris seperti biasa. */
+  titleOwnRow?: boolean;
   /** Opsional -- di layar HP/tablet tegak (< 1024px) tiap baris jadi KARTU bertumpuk (label kolom di depan nilainya) alih-alih
    *  tabel yang digeser ke samping. Hanya dipakai halaman portal vendor; yang lain tidak berubah sama sekali. */
   mobileCards?: boolean;
@@ -855,7 +858,7 @@ export function DataTable<T>({
   return (
     <div className={(mobileCards ? "overflow-hidden " : "") + "rounded-lg border border-border-subtle bg-surface-card" + (mobileCards ? " m-cards" : "")}>
       <div className="dt-head flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border-subtle px-5 py-3">
-        <div className="flex-none">
+        <div className={titleOwnRow ? "basis-full" : "flex-none"}>
           <span className="font-sans text-[13px] font-semibold text-text-primary">{title}</span>
           {subtitle && <div className="mt-0.5 font-sans text-[10.5px] font-medium text-text-muted">{subtitle}</div>}
         </div>
