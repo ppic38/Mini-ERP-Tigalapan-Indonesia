@@ -33,6 +33,22 @@ export function isSysadminActive(unlockedRoles: InternalRole[], activeIdentity: 
   return unlockedRoles.includes("sysadmin") && (activeIdentity === null || activeIdentity === "sysadmin");
 }
 
+/** Revisi 2026-12-10 (owner: FINANCE01 yang hanya punya akses Finance bisa membuka SCM/Produksi dll. dan pindah modul
+ *  malah menampilkan username lain): login akun bernama MENGGANTI modul yang terbuka di browser ini -- modul dan nama
+ *  dari login orang lain sebelumnya dibuang, hanya Sysadmin (login terpisah) yang dipertahankan. Sama dengan cookie
+ *  sesi di server (issueNamedSession, lib/auth/actions.ts). */
+function namedSessionState(
+  prev: { unlockedRoles: InternalRole[]; actors: Partial<Record<InternalRole, InternalActorInfo>> },
+  granted: InternalRole[],
+  actor: InternalActorInfo | undefined
+): { unlockedRoles: InternalRole[]; actors: Partial<Record<InternalRole, InternalActorInfo>> } {
+  const keepSysadmin = prev.unlockedRoles.includes("sysadmin");
+  const actors: Partial<Record<InternalRole, InternalActorInfo>> = {};
+  if (keepSysadmin && prev.actors.sysadmin) actors.sysadmin = prev.actors.sysadmin;
+  for (const r of granted) actors[r] = actor;
+  return { unlockedRoles: Array.from(new Set([...(keepSysadmin ? (["sysadmin"] as InternalRole[]) : []), ...granted])), actors };
+}
+
 type InternalAuthState = {
   unlockedRoles: InternalRole[];
   actors: Partial<Record<InternalRole, InternalActorInfo>>;
@@ -72,9 +88,7 @@ export const useInternalAuthStore = create<InternalAuthState>()(
         const result = await loginInternalByUsernameAction(username, password);
         if (!result.ok || !result.landingRole) return null;
         const granted = result.roles && result.roles.length > 0 ? result.roles : [result.landingRole];
-        const nextActors = { ...get().actors };
-        for (const r of granted) nextActors[r] = result.actor;
-        set({ unlockedRoles: Array.from(new Set([...get().unlockedRoles, ...granted])), actors: nextActors, activeIdentity: result.landingRole });
+        set({ ...namedSessionState(get(), granted, result.actor), activeIdentity: result.landingRole });
         void useMrpStore.getState().refresh();
         return result.landingRole;
       },
@@ -83,9 +97,7 @@ export const useInternalAuthStore = create<InternalAuthState>()(
         if (!result.ok) return false;
         // Satu akun bisa membuka beberapa modul sekaligus (migration 0098): semua modul yang diizinkan ikut aktif.
         const granted = result.roles && result.roles.length > 0 ? result.roles : [role];
-        const nextActors = { ...get().actors };
-        for (const r of granted) nextActors[r] = result.actor;
-        set({ unlockedRoles: Array.from(new Set([...get().unlockedRoles, ...granted])), actors: nextActors, activeIdentity: role });
+        set({ ...namedSessionState(get(), granted, result.actor), activeIdentity: role });
         // [NONAKTIF-SYSADMIN] lihat catatan di login di atas.
         if (role !== "sysadmin") void useMrpStore.getState().refresh();
         // void useMrpStore.getState().refresh();
@@ -93,9 +105,13 @@ export const useInternalAuthStore = create<InternalAuthState>()(
       },
       logout: (role) => {
         void logoutInternalAction(role);
+        // Akun bernama multi-modul: keluar dari semua modul akun itu sekaligus (sama dengan logoutInternalAction).
+        const who = get().actors[role]?.username;
+        const leaving = new Set<InternalRole>([role, ...(Object.entries(get().actors) as [InternalRole, InternalActorInfo | undefined][]).filter(([, a]) => who && a?.username === who).map(([r]) => r)]);
         const nextActors = { ...get().actors };
-        delete nextActors[role];
-        set({ unlockedRoles: get().unlockedRoles.filter((r) => r !== role), actors: nextActors, activeIdentity: get().activeIdentity === role ? null : get().activeIdentity });
+        for (const r of leaving) delete nextActors[r];
+        const active = get().activeIdentity;
+        set({ unlockedRoles: get().unlockedRoles.filter((r) => !leaving.has(r)), actors: nextActors, activeIdentity: active && active !== "vendor" && leaving.has(active) ? null : active });
       },
     }),
     { name: "internal-auth-v1" }
