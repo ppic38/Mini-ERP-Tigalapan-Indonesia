@@ -15,12 +15,15 @@ import {
   sysadminDeleteInternalRoleUserAction,
   sysadminResetInternalRoleUserPasswordAction,
   sysadminRevealPasswordAction,
+  sysadminSetInternalUserModulesAction,
   sysadminUpdateInternalRoleUserAction,
   type InternalAccountRow,
   type InternalRoleUserRow,
   type VendorAccountRow,
 } from "@/lib/mrp/sysadminActions";
 import { INTERNAL_ACCOUNTS, type InternalRole } from "@/lib/internal-auth";
+import { permsLabel, type ModulePerms } from "@/lib/auth/perms";
+import { InternalPermissionPicker, type InternalPermValue } from "@/components/sysadmin/internal-permission-picker";
 
 function fmtTime(iso?: string): string {
   if (!iso) return "—";
@@ -319,6 +322,57 @@ function EditInternalRoleUserModal({
   );
 }
 
+/** Atur modul yang boleh dimasuki satu akun + izin Create / Read / Update / Delete per modul
+ *  (migration 0094, owner 2026-12-09). Modul induk selalu ada dan wajib Read. Sysadmin tidak ditawarkan. */
+function UserModulesModal({ member, onClose, onDone }: { member: InternalRoleUserRow; onClose: () => void; onDone: () => void }) {
+  const [perms, setPerms] = useState<InternalPermValue>(() => Object.fromEntries(member.modules.map((m) => [m.role, m.perms])));
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSave() {
+    if (!reason.trim()) return setError("Alasan wajib diisi.");
+    const grants = INTERNAL_ACCOUNTS.flatMap((a) => (perms[a.role] ? [{ role: a.role, perms: perms[a.role] as ModulePerms }] : []));
+    setSaving(true);
+    setError(null);
+    const res = await sysadminSetInternalUserModulesAction(member.id, grants, reason.trim());
+    setSaving(false);
+    if (!res.ok) return setError(res.error);
+    onDone();
+    onClose();
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B131B]/45 p-4" onClick={onClose}>
+      <div className="w-full max-w-[620px] rounded-lg bg-white shadow-[0_8px_24px_rgba(11,19,27,.2)]" onClick={(e) => e.stopPropagation()}>
+        <div className="border-b border-border-subtle px-5 py-3.5 font-sans text-[13px] font-semibold text-text-primary">
+          Akses Modul & Izin — <span className="font-mono">{member.username}</span>
+        </div>
+        <div className="flex flex-col gap-3 px-5 py-4">
+          <p className="font-sans text-[11.5px] leading-relaxed text-text-muted">
+            Satu akun bisa membuka beberapa modul sekaligus. Klik modul untuk mengatur izinnya: Read (melihat), Create (menambah), Update (mengubah), Delete (menghapus/membatalkan).
+            Modul induk ({INTERNAL_ACCOUNTS.find((a) => a.role === member.role)?.label}) selalu ada dan wajib Read. Perubahan berlaku seketika.
+          </p>
+          <InternalPermissionPicker homeRole={member.role} value={perms} onChange={setPerms} />
+          <div>
+            <div className="mb-1 font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted">Alasan (wajib, tercatat ke log audit)</div>
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} className="input w-full" />
+          </div>
+          {error && <div className="rounded-md border border-danger bg-danger-bg px-3 py-2 font-sans text-[11.5px] text-danger-fg">{error}</div>}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-border-subtle px-5 py-3.5">
+          <button onClick={onClose} className="rounded-md border border-[#CBD5DF] bg-white px-3.5 py-[7px] font-sans text-xs font-semibold text-action-primary">
+            Batal
+          </button>
+          <Button onClick={handleSave} disabled={saving} variant="primary" size="sm">
+            {saving ? "Menyimpan…" : "Simpan"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function SysadminAccountsPage() {
   // Revisi 2026-09-29 (owner: "buat per sub tab ... seperti di PO Approval milik finance") --
   // halaman dipecah 2 sub-tab: "Akun Internal" (password modul + akun login multi-user PPIC dst,
@@ -342,6 +396,7 @@ export default function SysadminAccountsPage() {
   const [internalUserSearch, setInternalUserSearch] = useState("");
   const [showAddInternalUser, setShowAddInternalUser] = useState(false);
   const [editingInternalUser, setEditingInternalUser] = useState<InternalRoleUserRow | null>(null);
+  const [modulesUser, setModulesUser] = useState<InternalRoleUserRow | null>(null);
   const [togglingInternalUser, setTogglingInternalUser] = useState<InternalRoleUserRow | null>(null);
   const [deletingInternalUser, setDeletingInternalUser] = useState<InternalRoleUserRow | null>(null);
 
@@ -364,7 +419,7 @@ export default function SysadminAccountsPage() {
   const selectedAccount = internalAccounts?.find((a) => a.role === selectedRole) ?? null;
   const selectedLabel = INTERNAL_ACCOUNTS.find((a) => a.role === selectedRole)?.label ?? selectedRole;
   const q = internalUserSearch.trim().toLowerCase();
-  const roleUsers = (internalRoleUsers ?? []).filter((m) => m.role === selectedRole && (!q || `${m.username} ${m.name}`.toLowerCase().includes(q)));
+  const roleUsers = (internalRoleUsers ?? []).filter((m) => m.modules.some((x) => x.role === selectedRole) && (!q || `${m.username} ${m.name}`.toLowerCase().includes(q)));
 
   return (
     <AppShell role="sysadmin" activeHref="/sysadmin/accounts" breadcrumb={["Dashboard", "Akun & Password"]} title="Akun & Password">
@@ -424,9 +479,10 @@ export default function SysadminAccountsPage() {
                 + Tambah Akun
               </Button>
             </div>
-            <div className="grid grid-cols-[1fr_1fr_100px_370px] gap-x-4 border-b border-border-subtle bg-[#F7F9FB] px-4 py-[9px] font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted">
+            <div className="grid grid-cols-[1fr_1fr_1.3fr_90px_450px] gap-x-4 border-b border-border-subtle bg-[#F7F9FB] px-4 py-[9px] font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted">
               <span>Username</span>
               <span>Nama</span>
+              <span>Modul & Izin</span>
               <span>Status</span>
               <span className="text-right">Aksi</span>
             </div>
@@ -435,13 +491,23 @@ export default function SysadminAccountsPage() {
               <div className="px-4 py-6 text-center font-sans text-xs text-text-muted">Belum ada akun login untuk modul {selectedLabel}.</div>
             )}
             {roleUsers.map((m) => (
-              <div key={m.id} className="grid grid-cols-[1fr_1fr_100px_370px] items-center gap-x-4 border-b border-[#F1F4F7] px-4 py-3 font-sans text-xs text-[#31414F] last:border-b-0">
+              <div key={m.id} className="grid grid-cols-[1fr_1fr_1.3fr_90px_450px] items-center gap-x-4 border-b border-[#F1F4F7] px-4 py-3 font-sans text-xs text-[#31414F] last:border-b-0">
                 <span className="font-mono">{m.username}</span>
                 <span>{m.name}</span>
+                <span className="flex flex-wrap gap-1">
+                  {m.modules.map((x) => (
+                    <span key={x.role} title={x.home ? "Modul induk" : "Modul tambahan"} className={cn("rounded border px-1.5 py-px text-[10.5px]", x.home ? "border-border-subtle bg-[#F7F9FB]" : "border-action-primary/40 bg-[#EFF5FF]")}>
+                      {INTERNAL_ACCOUNTS.find((a) => a.role === x.role)?.label ?? x.role} · <span className="font-mono">{permsLabel(x.perms)}</span>
+                    </span>
+                  ))}
+                </span>
                 <span className={m.active ? "font-semibold text-success-fg" : "text-text-muted"}>{m.active ? "Aktif" : "Nonaktif"}</span>
                 <span className="flex items-center justify-end gap-2">
                   <Button onClick={() => setRevealing({ kind: "internal_user", id: m.id, title: `${m.username} (${m.name})` })} variant="ghost" size="xs">
                     Lihat Password
+                  </Button>
+                  <Button onClick={() => setModulesUser(m)} variant="ghost" size="xs">
+                    Akses Modul
                   </Button>
                   <Button onClick={() => setEditingInternalUser(m)} variant="ghost" size="xs">
                     Edit
@@ -516,6 +582,7 @@ export default function SysadminAccountsPage() {
       )}
 
       {showAddInternalUser && <AddInternalRoleUserModal role={selectedRole} onClose={() => setShowAddInternalUser(false)} onDone={reload} />}
+      {modulesUser && <UserModulesModal member={modulesUser} onClose={() => setModulesUser(null)} onDone={reload} />}
       {editingInternalUser && (
         <EditInternalRoleUserModal
           member={editingInternalUser}

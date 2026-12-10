@@ -7,6 +7,7 @@ import type { ActionResult } from "./action-result";
 import { INTERNAL_ACCOUNTS, type InternalRole } from "../internal-auth";
 import { nextReadableId } from "./repo/ids";
 import { readPasswordCopy, savePasswordCopy } from "../auth/password-vault";
+import { FULL_PERMS, permsFromRow, type ModulePerms } from "../auth/perms";
 import type { AduanPolaRow, Lengan, NotificationAudience } from "./types";
 import { purgeAdjustmentEvidence, purgeAdjustmentEvidenceOfInvoices } from "./adjustmentPurge";
 import { isSplitInvoice, vendorInvoiceParts } from "./vendorInvoiceParts";
@@ -223,14 +224,101 @@ export async function sysadminDeleteVendorTeamMemberAction(id: string, reason: s
 // lib/mrp/actions.ts).
 // =========================================================================
 
-export type InternalRoleUserRow = { id: string; role: InternalRole; username: string; name: string; active: boolean; createdAt: string };
+export type InternalUserModuleGrant = { role: InternalRole; perms: ModulePerms; home: boolean };
+export type InternalRoleUserRow = {
+  id: string;
+  role: InternalRole;
+  username: string;
+  name: string;
+  active: boolean;
+  createdAt: string;
+  /** Modul yang boleh dimasuki akun ini + izinnya (modul induk selalu ada; tanpa baris izin = penuh). */
+  modules: InternalUserModuleGrant[];
+};
+
+/** Baca baris izin (migration 0094). Tabel belum ada = kosong (semua akun = hanya modul induk, akses penuh). */
+async function readModuleRows(userIds?: string[]): Promise<{ rows: Map<string, Map<string, ModulePerms>>; available: boolean }> {
+  let q = supabaseServer().from("internal_user_modules").select("user_id,role,can_create,can_read,can_update,can_delete");
+  if (userIds) q = q.in("user_id", userIds);
+  const { data, error } = await q;
+  const rows = new Map<string, Map<string, ModulePerms>>();
+  if (error) return { rows, available: false };
+  for (const r of data ?? []) {
+    const m = rows.get(r.user_id) ?? new Map<string, ModulePerms>();
+    m.set(r.role, permsFromRow(r));
+    rows.set(r.user_id, m);
+  }
+  return { rows, available: true };
+}
+
+function effectiveModules(home: InternalRole, grants: Map<string, ModulePerms> | undefined): InternalUserModuleGrant[] {
+  const out: InternalUserModuleGrant[] = [{ role: home, perms: grants?.get(home) ?? FULL_PERMS, home: true }];
+  for (const [role, perms] of grants ?? []) {
+    if (role !== home && INTERNAL_ACCOUNTS.some((a) => a.role === role)) out.push({ role: role as InternalRole, perms, home: false });
+  }
+  return out;
+}
 
 export async function listInternalRoleUsersAction(): Promise<ActionResult<InternalRoleUserRow[]>> {
   return toActionResult(async () => {
     await requireSysadmin();
     const { data, error } = await supabaseServer().from("internal_role_users").select("id,role,username,name,active,created_at").order("created_at", { ascending: false });
     if (error) throw new Error(error.message);
-    return (data ?? []).map((r) => ({ id: r.id, role: r.role as InternalRole, username: r.username, name: r.name, active: r.active, createdAt: r.created_at }));
+    const { rows } = await readModuleRows();
+    return (data ?? []).map((r) => ({
+      id: r.id,
+      role: r.role as InternalRole,
+      username: r.username,
+      name: r.name,
+      active: r.active,
+      createdAt: r.created_at,
+      modules: effectiveModules(r.role as InternalRole, rows.get(r.id)),
+    }));
+  });
+}
+
+/** Atur modul + izin C/R/U/D satu akun bernama (migration 0094). `grants` = daftar LENGKAP modul yang
+ *  boleh dimasuki (modul induk wajib ada dan wajib Read); modul yang tidak ada di daftar dicabut. Sysadmin
+ *  tidak bisa diberikan lewat sini. Berlaku seketika untuk sesi yang sedang berjalan (lihat requireSession). */
+export async function sysadminSetInternalUserModulesAction(userId: string, grants: { role: InternalRole; perms: ModulePerms }[], reason: string): Promise<ActionResult<void>> {
+  return toActionResult(async () => {
+    await requireSysadmin();
+    if (!reason.trim()) throw new Error("Alasan wajib diisi.");
+    const db = supabaseServer();
+    const { data: user, error: userErr } = await db.from("internal_role_users").select("id,role,username").eq("id", userId).maybeSingle();
+    if (userErr) throw new Error(userErr.message);
+    if (!user) throw new Error("Akun tidak ditemukan.");
+    const home = user.role as InternalRole;
+
+    const seen = new Set<string>();
+    for (const g of grants) {
+      if (!INTERNAL_ACCOUNTS.some((a) => a.role === g.role)) throw new Error("Modul tidak dikenali.");
+      if (g.role === "sysadmin") throw new Error("Modul Sysadmin tidak bisa diberikan ke akun bernama.");
+      if (seen.has(g.role)) throw new Error("Modul dobel di daftar.");
+      seen.add(g.role);
+    }
+    const homeGrant = grants.find((g) => g.role === home);
+    if (!homeGrant) throw new Error("Modul induk akun ini wajib tetap ada.");
+    if (!homeGrant.perms.r) throw new Error("Modul induk wajib tetap boleh dibaca (Read), kalau tidak akun tidak bisa login.");
+
+    const { rows, available } = await readModuleRows([userId]);
+    if (!available) throw new Error("Tabel izin belum ada -- jalankan migration 0094_internal_user_modules.sql di Supabase dulu.");
+    const before = effectiveModules(home, rows.get(userId));
+
+    const normalized = grants.map((g) => ({
+      role: g.role,
+      // Read adalah syarat: tanpa Read, Create/Update/Delete tidak berarti apa-apa.
+      perms: g.perms.r ? g.perms : { c: false, r: false, u: false, d: false },
+    }));
+    const keep = normalized.map((g) => g.role);
+    const { error: delErr } = await db.from("internal_user_modules").delete().eq("user_id", userId).not("role", "in", `(${keep.join(",")})`);
+    if (delErr) throw new Error(delErr.message);
+    const { error: upErr } = await db.from("internal_user_modules").upsert(
+      normalized.map((g) => ({ user_id: userId, role: g.role, can_create: g.perms.c, can_read: g.perms.r, can_update: g.perms.u, can_delete: g.perms.d, updated_at: new Date().toISOString() })),
+      { onConflict: "user_id,role" }
+    );
+    if (upErr) throw new Error(upErr.message);
+    await writeAuditLog("SET_INTERNAL_USER_MODULES", "internal_role_users", userId, reason.trim(), before, normalized.map((g) => ({ role: g.role, ...g.perms })));
   });
 }
 

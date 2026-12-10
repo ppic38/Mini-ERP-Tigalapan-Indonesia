@@ -14,7 +14,7 @@ import { isSysadminActive, useInternalAuthStore } from "@/lib/internal-auth-stor
 import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
 import { vendorHasPageAccess } from "@/lib/mrp/vendorPages";
 import { seenPoKey, useSeenPoIds } from "@/lib/shell/seen-po";
-import type { InternalRole } from "@/lib/internal-auth";
+import { INTERNAL_ACCOUNTS, type InternalRole } from "@/lib/internal-auth";
 import {
   GOOGLE_SHEET_URLS,
   fetchGoogleSheetCsv,
@@ -343,6 +343,8 @@ export function AppShell({
         : (roleOverride ?? nav.role);
   // Logout/profil milik shell internal (bukan shell vendor) -- termasuk Sysadmin yang sedang di halaman vendor.
   const internalShell = isGated || sysadminMode;
+  // Modul internal yang sudah terbuka di sesi ini (Sysadmin tidak ikut daftar pindah modul).
+  const switchableModules = INTERNAL_ACCOUNTS.filter((a) => a.role !== "sysadmin" && unlockedRoles.includes(a.role));
   // Tampilan HP portal Vendor Produksi (tema oranye minimalis + bar menu bawah, lihat .vp-mobile di globals.css).
   const vendorShell = role === "vendorMaklon" && !sysadminMode;
   // Kerangka menu atas gaya Odoo (redesign paket B, owner 2026-11-16): semua modul internal. TIDAK berlaku untuk
@@ -364,6 +366,21 @@ export function AppShell({
         drawerOnly={topNav}
         // Tombol lipat sidebar (layar lebar): modul internal termasuk Mode Sysadmin (sidebar bertumpuk: grup jadi singkatan, klik membuka penuh). Portal Vendor Produksi tidak berubah.
         collapsible={internalShell}
+        // Satu akun, beberapa modul: pindah modul dari sidebar tanpa login ulang (hanya modul internal biasa; Mode Sysadmin punya sidebar bertumpuk sendiri).
+        moduleSwitch={
+          isGated && !sysadminMode && switchableModules.length > 1
+            ? {
+                current: role,
+                modules: switchableModules.map((a) => ({ role: a.role, label: a.label })),
+                onSwitch: (r) => {
+                  const target = switchableModules.find((a) => a.role === r);
+                  if (!target) return;
+                  setActiveIdentity(target.role);
+                  router.push(target.homeHref);
+                },
+              }
+            : undefined
+        }
         // PO Produksi Saya & PO Material Saya dibingkai garis ungu (tanpa latar/label) di portal Vendor Produksi.
         boxedHrefs={role === "vendorMaklon" && !sysadminMode ? ["/vendor-maklon/po-produksi", "/vendor-maklon/po-material"] : undefined}
         // Link Panduan Penggunaan: untuk saat ini HANYA portal Vendor Produksi (bukan mode Sysadmin).

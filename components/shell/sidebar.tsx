@@ -25,6 +25,7 @@ import {
   BookOpen,
   PanelLeftClose,
   PanelLeftOpen,
+  Repeat,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -147,7 +148,11 @@ export function Sidebar({
   boxedHrefs,
   drawerOnly = false,
   collapsible = false,
+  moduleSwitch,
 }: {
+  /** Pindah modul tanpa login ulang (owner 2026-12-09): satu akun bisa membuka beberapa modul. Hanya tampil kalau ada
+   *  lebih dari satu modul yang terbuka di sesi ini. Kosong = tidak tampil. */
+  moduleSwitch?: { current: string; modules: { role: string; label: string }[]; onSwitch: (role: string) => void };
   /** Tombol lipat sidebar jadi ikon saja (hanya layar lebar; di HP sidebar tetap laci penuh). Pilihan diingat per browser. Bawaan false = perilaku lama. */
   collapsible?: boolean;
   /** Kerangka menu atas (gaya Odoo): sidebar hanya dipakai sebagai laci di layar kecil dan disembunyikan di
@@ -253,6 +258,34 @@ export function Sidebar({
           </button>
         )}
       </div>
+      {moduleSwitch && moduleSwitch.modules.length > 1 && (
+        <div className={cn("border-b border-white/8 px-2.5 pb-2.5 pt-2.5", collapsed && "lg:hidden")}>
+          <div className="mb-1.5 flex items-center gap-1.5 px-1 font-sans text-[10px] font-semibold uppercase tracking-wider text-[#7C89A6]">
+            <Repeat size={11} />
+            Pindah modul
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {moduleSwitch.modules.map((m) => (
+              <button
+                key={m.role}
+                type="button"
+                onClick={() => {
+                  if (m.role !== moduleSwitch.current) {
+                    onClose?.();
+                    moduleSwitch.onSwitch(m.role);
+                  }
+                }}
+                className={cn(
+                  "rounded-md px-2 py-1 font-sans text-[11px] font-semibold transition-colors",
+                  m.role === moduleSwitch.current ? "bg-accent-blue text-white" : "bg-white/8 text-[#9AA4BE] hover:bg-white/15 hover:text-white"
+                )}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className={cn("flex flex-col gap-0.5 p-2.5", collapsed && "lg:px-1.5")}>
         {groups
           ? groups.map((group) => {

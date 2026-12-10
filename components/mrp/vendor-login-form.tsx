@@ -10,7 +10,9 @@ import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
  *  SATU form rata (revisi 2026-09-29): "Username" (nama vendor untuk akun utama, atau username anggota tim) +
  *  Password. Server yang menentukan jenis akunnya -- dicoba login() dulu (akun utama), kalau gagal baru
  *  loginUser() (anggota tim), tanpa toggle yang menimbulkan kesan berjenjang. */
-export function VendorLoginForm({ onSuccess, autoFocus = true }: { onSuccess: () => void; autoFocus?: boolean }) {
+export function VendorLoginForm({ onSuccess, autoFocus = true, variant = "default" }: { onSuccess: () => void; autoFocus?: boolean; variant?: "default" | "card" }) {
+  // "card" = tampilan kartu login baru di halaman utama (label biasa, kolom lebih besar, tombol oranye penuh).
+  const card = variant === "card";
   const login = useVendorAuthStore((s) => s.login);
   const loginUser = useVendorAuthStore((s) => s.loginUser);
 
@@ -33,21 +35,21 @@ export function VendorLoginForm({ onSuccess, autoFocus = true }: { onSuccess: ()
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-3">
       <div>
-        <div className="font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted">Username</div>
+        <div className={card ? "font-sans text-[13px] font-medium text-text-primary" : "font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted"}>Username</div>
         <input
           value={identifier}
           onChange={(e) => {
             setIdentifier(e.target.value);
             setError("");
           }}
-          className="input mt-1"
+          className={card ? "input mt-1.5 !rounded-xl !border-[#D5DAE1] !px-3.5 !py-2.5 !font-sans !text-[13px]" : "input mt-1"}
           autoFocus={autoFocus}
         />
       </div>
       <div>
-        <div className="font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted">Password</div>
+        <div className={card ? "font-sans text-[13px] font-medium text-text-primary" : "font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted"}>Password</div>
         <div className="relative mt-1">
-          <input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} className="input !pr-9" />
+          <input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} className={card ? "input !rounded-xl !border-[#D5DAE1] !px-3.5 !py-2.5 !pr-10 !font-sans !text-[13px]" : "input !pr-9"} />
           <button
             type="button"
             onClick={() => setShowPassword((v) => !v)}
@@ -63,7 +65,11 @@ export function VendorLoginForm({ onSuccess, autoFocus = true }: { onSuccess: ()
       <button
         type="submit"
         disabled={submitting}
-        className="mt-1 flex items-center justify-center gap-1.5 rounded-md bg-accent-orange px-3.5 py-2 font-sans text-xs font-semibold text-white disabled:opacity-60"
+        className={
+          card
+            ? "mt-2 flex items-center justify-center gap-1.5 rounded-xl bg-[#EA580C] px-3.5 py-3 font-sans text-[13px] font-semibold text-white shadow-[0_8px_20px_rgba(234,88,12,.35)] transition-transform hover:-translate-y-px disabled:opacity-60"
+            : "mt-1 flex items-center justify-center gap-1.5 rounded-md bg-accent-orange px-3.5 py-2 font-sans text-xs font-semibold text-white disabled:opacity-60"
+        }
       >
         {submitting ? "Memeriksa..." : "Masuk"}
       </button>

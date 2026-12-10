@@ -1,6 +1,7 @@
 import "server-only";
 import { SignJWT, jwtVerify } from "jose";
 import type { InternalRole } from "../internal-auth";
+import { FULL_PERMS, OP_LABEL, parsePerms, permsAllow, permsFromRow, type InternalOp, type ModulePerms } from "./perms";
 
 // CATATAN DESAIN (revisi setelah testing lintas-modul): DULU ada SATU cookie sesi untuk
 // internal+vendor sekaligus, isinya cuma SATU role/vendor -- akibatnya login ke modul lain (atau
@@ -34,7 +35,16 @@ export type VendorActor = { vendorUserId: string; username: string; name: string
  *  bersama). Satu cookie sesi internal bisa punya BEBERAPA role aktif sekaligus (lihat catatan di
  *  atas), jadi actor disimpan per-role (array), BUKAN satu field tunggal -- role yang login lewat
  *  akun utama tidak punya entri di sini sama sekali. */
-export type InternalActor = { internalUserId: string; username: string; name: string; role: InternalRole };
+export type InternalActor = {
+  internalUserId: string;
+  username: string;
+  name: string;
+  role: InternalRole;
+  /** Izin C/R/U/D akun ini DI MODUL `role` (migration 0094, owner 2026-12-09). Tidak ada = akses penuh
+   *  (token lama, akun yang tidak dibatasi). Satu akun bernama bisa punya beberapa actor sekaligus,
+   *  satu per modul yang boleh dimasukinya, masing-masing dengan izinnya sendiri. */
+  perms?: ModulePerms;
+};
 
 export type Session = { internalRoles: InternalRole[]; internalActors: InternalActor[]; vendorId: string | null; vendorActor: VendorActor | null };
 
@@ -66,7 +76,8 @@ function parseInternalActor(raw: unknown): InternalActor | null {
   if (!raw || typeof raw !== "object") return null;
   const a = raw as Record<string, unknown>;
   if (typeof a.internalUserId !== "string" || typeof a.username !== "string" || typeof a.name !== "string" || typeof a.role !== "string") return null;
-  return { internalUserId: a.internalUserId, username: a.username, name: a.name, role: a.role as InternalRole };
+  const perms = parsePerms(a.perms);
+  return { internalUserId: a.internalUserId, username: a.username, name: a.name, role: a.role as InternalRole, ...(perms ? { perms } : {}) };
 }
 
 async function verifyInternalToken(token: string | undefined): Promise<{ roles: InternalRole[]; actors: InternalActor[] }> {
@@ -126,14 +137,82 @@ export function internalActorForRole(session: Session, role: InternalRole): Inte
  *  wajib panggil ini sendiri di baris pertama sebelum menyentuh Supabase. */
 export async function requireSession(): Promise<Session> {
   const { cookies } = await import("next/headers");
-  const session = await readSession(await cookies());
-  if (session.internalRoles.length === 0 && !session.vendorId) {
+  const raw = await readSession(await cookies());
+  if (raw.internalRoles.length === 0 && !raw.vendorId) {
     throw new Error("Unauthorized: sesi login tidak valid atau kedaluwarsa.");
+  }
+  // Akun bernama yang izinnya dibatasi/multi-modul: izin dibaca ulang dari database supaya perubahan
+  // Sysadmin (cabut modul, ubah C/R/U/D, nonaktifkan akun) berlaku seketika, tidak menunggu login ulang.
+  const session = await refreshRestrictedActors(raw);
+  if (session.internalRoles.length === 0 && !session.vendorId) {
+    throw new Error("Unauthorized: akses akun ini sudah dicabut oleh Sysadmin. Silakan login ulang.");
   }
   return session;
 }
 
-export function requireInternalRole(session: Session, role: InternalRole): void {
+type GrantCacheEntry = { at: number; active: boolean; homeRole: string; grants: Map<string, ModulePerms> };
+const GRANT_CACHE_MS = 10_000;
+const grantCache = new Map<string, GrantCacheEntry>();
+/** Setelah galat baca izin (mis. tabel belum ada), jangan coba lagi tiap request selama jeda ini. */
+let grantReadBackoffUntil = 0;
+
+/** Berlaku untuk akun bernama (internal_role_users). Akun yang di cookie-nya sudah membawa `perms`
+ *  (multi-modul/dibatasi) ikut dicabut/diubah seketika; akun lama tanpa `perms` hanya berubah kalau
+ *  Sysadmin sudah memberinya baris izin -- selain itu perilakunya sama persis seperti sebelum migration
+ *  0094. Galat database (mis. migration belum dijalankan) = pakai isi cookie apa adanya, supaya login
+ *  tidak ikut terkunci. */
+async function refreshRestrictedActors(session: Session): Promise<Session> {
+  if (session.internalActors.length === 0 || Date.now() < grantReadBackoffUntil) return session;
+  const ids = Array.from(new Set(session.internalActors.map((a) => a.internalUserId)));
+  const now = Date.now();
+  const missing = ids.filter((id) => {
+    const c = grantCache.get(id);
+    return !c || now - c.at > GRANT_CACHE_MS;
+  });
+  if (missing.length > 0) {
+    try {
+      const { supabaseServer } = await import("../supabase/server");
+      const db = supabaseServer();
+      const [users, mods] = await Promise.all([
+        db.from("internal_role_users").select("id,role,active").in("id", missing),
+        db.from("internal_user_modules").select("user_id,role,can_create,can_read,can_update,can_delete").in("user_id", missing),
+      ]);
+      if (users.error || mods.error) {
+        grantReadBackoffUntil = Date.now() + 60_000;
+        return session;
+      }
+      for (const id of missing) {
+        const u = (users.data ?? []).find((r) => r.id === id);
+        const grants = new Map<string, ModulePerms>();
+        for (const m of (mods.data ?? []).filter((r) => r.user_id === id)) grants.set(m.role as string, permsFromRow(m));
+        grantCache.set(id, { at: now, active: !!u && u.active !== false, homeRole: (u?.role as string) ?? "", grants });
+      }
+    } catch {
+      grantReadBackoffUntil = Date.now() + 60_000;
+      return session;
+    }
+  }
+  const dropped = new Set<InternalRole>();
+  const actors: InternalActor[] = [];
+  for (const a of session.internalActors) {
+    const c = grantCache.get(a.internalUserId);
+    const row = c?.grants.get(a.role);
+    if (!c || (!a.perms && !row)) {
+      actors.push(a);
+      continue;
+    }
+    const perms = row ?? (a.role === c.homeRole ? FULL_PERMS : undefined);
+    if (!c.active || !perms || !perms.r) {
+      dropped.add(a.role);
+      continue;
+    }
+    actors.push({ ...a, perms });
+  }
+  if (dropped.size === 0 && actors.every((a, i) => a === session.internalActors[i])) return session;
+  return { ...session, internalActors: actors, internalRoles: session.internalRoles.filter((r) => !dropped.has(r)) };
+}
+
+export function requireInternalRole(session: Session, role: InternalRole, op?: InternalOp): void {
   if (!session.internalRoles.includes(role)) {
     // Sysadmin bisa MELIHAT semua halaman modul (proxy.ts) tapi bukan menjalankan transaksi modul --
     // pesannya dibuat jelas supaya tidak dikira error sistem.
@@ -141,6 +220,13 @@ export function requireInternalRole(session: Session, role: InternalRole): void 
       throw new Error(`Mode Sysadmin hanya untuk melihat & mengoreksi -- aksi ini milik modul ${role}. Untuk koreksi data pakai menu Sysadmin.`);
     }
     throw new Error(`Forbidden: aksi ini hanya untuk modul ${role}.`);
+  }
+  // Izin C/R/U/D akun bernama (migration 0094). Akun utama / akun tanpa pembatasan tidak punya `perms` -> lolos.
+  if (op) {
+    const actor = internalActorForRole(session, role);
+    if (!permsAllow(actor?.perms, op)) {
+      throw new Error(`Forbidden: akun Anda tidak diizinkan ${OP_LABEL[op]} di modul ${role}. Minta Sysadmin mengubah izin akun Anda.`);
+    }
   }
 }
 

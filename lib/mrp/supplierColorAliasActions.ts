@@ -17,7 +17,7 @@ const normWarna = (s: string) => s.toUpperCase().replace(/\s+/g, " ").trim();
 
 export async function listSupplierColorAliasesAction(supplier: string): Promise<ActionResult<SupplierColorAlias[]>> {
   try {
-    await requireInternalRole(await requireSession(), "procurement");
+    await requireInternalRole(await requireSession(), "procurement", "read");
     const db = supabaseServer();
     const { data, error } = await db.from("supplier_color_aliases").select("invoice_warna,benang,mrp_warna").eq("supplier", normSupplier(supplier));
     if (error) return { ok: true, data: [] }; // tabel belum ada (migration 0064 belum dijalankan)
@@ -30,7 +30,7 @@ export async function listSupplierColorAliasesAction(supplier: string): Promise<
 export async function saveSupplierColorAliasesAction(supplier: string, items: SupplierColorAlias[]): Promise<ActionResult<{ saved: number }>> {
   try {
     const session = await requireSession();
-    await requireInternalRole(session, "procurement");
+    await requireInternalRole(session, "procurement", "update");
     const rows = items
       .filter((i) => i.invoiceWarna.trim() && i.mrpWarna.trim())
       .map((i) => ({
