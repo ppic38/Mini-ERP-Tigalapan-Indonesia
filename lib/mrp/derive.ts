@@ -1373,9 +1373,67 @@ export function ekspedisiActualBiaya(koli: DeliveryKoli): number | null {
  *  atau koli itu sendiri (koli lama tanpa grup). Koli yang dioper wajib sudah punya `ekspedisiInvoice`. */
 function ekspedisiInvoiceMembers(koli: DeliveryKoli, allKolis: DeliveryKoli[]): DeliveryKoli[] {
   const gk = koli.ekspedisiInvoice?.groupKey;
-  if (gk) return allKolis.filter((k) => k.ekspedisiInvoice?.groupKey === gk);
-  if (koli.resiGroupId) return allKolis.filter((k) => k.resiGroupId === koli.resiGroupId);
+  if (gk) return koliIndex(allKolis).byEkspedisiGroup.get(gk) ?? [];
+  if (koli.resiGroupId) return resiGroupMembers(koli.resiGroupId, allKolis);
   return [koli];
+}
+
+/** [wh-cepat 2026-12-10] Indeks daftar koli pengiriman, dibuat SEKALI per array `deliveryKolis` (store selalu mengganti array, tidak pernah mengubah isinya di tempat).
+ *  Dulu tiap baris HPP menyaring ULANG seluruh koli (semua vendor, semua riwayat) untuk mencari koli segrup resi, koli yang membawa satu roll+size, dan
+ *  roll yang sudah dikirim -- dikalikan semua baris invoice vendor, halaman Penerimaan Warehouse (dan badge-nya) jadi sangat lambat dimuat.
+ *  Hasil indeks SAMA PERSIS dengan penyaringan lama (urutan koli dipertahankan sesuai urutan array). */
+type KoliIndex = {
+  byResiGroup: Map<string, DeliveryKoli[]>;
+  byEkspedisiGroup: Map<string, DeliveryKoli[]>;
+  /** vendorProduksi + "\u0000" + mrpId -> koli. */
+  byVendorMrp: Map<string, DeliveryKoli[]>;
+  /** Roll yang dibawa minimal satu koli (lewat `sourceBatchIds` koli atau `sourceBatchId` item). */
+  shippedBatchIds: Set<string>;
+  /** roll + size -> klaim per koli (qty item ber-`sourceBatchId` > 0), sudah diurutkan seperti `koliClaimsForRollSize`. */
+  claimsByRollSize: Map<string, { koli: DeliveryKoli; qty: number }[]>;
+  /** Koli PERTAMA yang mencantumkan roll di `sourceBatchIds` (koli lama). */
+  legacyKoliByRoll: Map<string, DeliveryKoli>;
+};
+const koliIndexCache = new WeakMap<DeliveryKoli[], KoliIndex>();
+const rollSizeKey = (rollId: string, size: string) => rollId + "\u0000" + size;
+function pushTo<K, V>(m: Map<K, V[]>, key: K, v: V) {
+  const arr = m.get(key);
+  if (arr) arr.push(v);
+  else m.set(key, [v]);
+}
+function koliIndex(kolis: DeliveryKoli[]): KoliIndex {
+  const hit = koliIndexCache.get(kolis);
+  if (hit) return hit;
+  const idx: KoliIndex = { byResiGroup: new Map(), byEkspedisiGroup: new Map(), byVendorMrp: new Map(), shippedBatchIds: new Set(), claimsByRollSize: new Map(), legacyKoliByRoll: new Map() };
+  for (const k of kolis) {
+    if (k.resiGroupId) pushTo(idx.byResiGroup, k.resiGroupId, k);
+    pushTo(idx.byVendorMrp, k.vendorProduksi + "\u0000" + k.mrpId, k);
+    const gk = k.ekspedisiInvoice?.groupKey;
+    if (gk) pushTo(idx.byEkspedisiGroup, gk, k);
+    for (const rollId of k.sourceBatchIds ?? []) {
+      idx.shippedBatchIds.add(rollId);
+      if (!idx.legacyKoliByRoll.has(rollId)) idx.legacyKoliByRoll.set(rollId, k);
+    }
+    const qtyByKey = new Map<string, number>();
+    for (const it of k.items) {
+      if (it.sourceBatchId === undefined || it.sourceBatchId === null) continue;
+      idx.shippedBatchIds.add(it.sourceBatchId);
+      if (it.qty > 0) {
+        const key = rollSizeKey(it.sourceBatchId, it.size);
+        qtyByKey.set(key, (qtyByKey.get(key) ?? 0) + it.qty);
+      }
+    }
+    for (const [key, qty] of qtyByKey) if (qty > 0) pushTo(idx.claimsByRollSize, key, { koli: k, qty });
+  }
+  for (const claims of idx.claimsByRollSize.values()) {
+    claims.sort((a, b) => (a.koli.createdAt !== b.koli.createdAt ? (a.koli.createdAt < b.koli.createdAt ? -1 : 1) : a.koli.id < b.koli.id ? -1 : a.koli.id > b.koli.id ? 1 : 0));
+  }
+  koliIndexCache.set(kolis, idx);
+  return idx;
+}
+/** Sama dengan `allKolis.filter((k) => k.resiGroupId === resiGroupId)` (resiGroupId tidak kosong). */
+function resiGroupMembers(resiGroupId: string, allKolis: DeliveryKoli[]): DeliveryKoli[] {
+  return koliIndex(allKolis).byResiGroup.get(resiGroupId) ?? [];
 }
 
 export function koliOngkirShare(koli: DeliveryKoli, allKolis: DeliveryKoli[], rates: EkspedisiRateRow[]): number {
@@ -1389,7 +1447,7 @@ export function koliOngkirShare(koli: DeliveryKoli, allKolis: DeliveryKoli[], ra
     return weight > 0 ? actual * ((koli.beratKoli ?? 0) / weight) : actual / Math.max(1, members.length);
   }
   if (!koli.resiGroupId) return ekspedisiPrice(koli.ekspedisi, koli.beratKoli ?? 0, rates);
-  const group = allKolis.filter((k) => k.resiGroupId === koli.resiGroupId);
+  const group = resiGroupMembers(koli.resiGroupId, allKolis);
   const totalWeight = group.reduce((s, k) => s + (k.beratKoli ?? 0), 0);
   if (totalWeight <= 0) return 0;
   const totalOngkir = ekspedisiPrice(koli.ekspedisi, totalWeight, rates);
@@ -1400,13 +1458,13 @@ export function koliOngkirShare(koli: DeliveryKoli, allKolis: DeliveryKoli[], ra
  *  SAMA dengan `koliOngkirShare` (koli tanpa grup resi: resi = koli itu sendiri; ekspedisi kosong atau berat resi 0 = semua 0). */
 export function koliOngkirBreakdown(koli: DeliveryKoli, allKolis: DeliveryKoli[], rates: EkspedisiRateRow[]): { ongkirResi: number; beratResi: number; beratKoli: number } {
   const beratKoli = koli.beratKoli ?? 0;
-  if (!koli.ekspedisi) return { ongkirResi: 0, beratResi: koli.resiGroupId ? allKolis.filter((k) => k.resiGroupId === koli.resiGroupId).reduce((s, k) => s + (k.beratKoli ?? 0), 0) : beratKoli, beratKoli };
+  if (!koli.ekspedisi) return { ongkirResi: 0, beratResi: koli.resiGroupId ? resiGroupMembers(koli.resiGroupId, allKolis).reduce((s, k) => s + (k.beratKoli ?? 0), 0) : beratKoli, beratKoli };
   const actual = ekspedisiActualBiaya(koli);
   // Biaya aktual (Invoice Ekspedisi) dipakai apa adanya; share koli = ongkirResi x beratKoli / beratResi, sama dengan koliOngkirShare.
   // Invoice gabungan (beberapa grup resi bernomor sama): beratResi = berat SEMUA koli yang tercakup invoice itu.
   if (actual != null) return { ongkirResi: actual, beratResi: ekspedisiInvoiceMembers(koli, allKolis).reduce((s, k) => s + (k.beratKoli ?? 0), 0), beratKoli };
   if (!koli.resiGroupId) return { ongkirResi: ekspedisiPrice(koli.ekspedisi, beratKoli, rates), beratResi: beratKoli, beratKoli };
-  const beratResi = allKolis.filter((k) => k.resiGroupId === koli.resiGroupId).reduce((s, k) => s + (k.beratKoli ?? 0), 0);
+  const beratResi = resiGroupMembers(koli.resiGroupId, allKolis).reduce((s, k) => s + (k.beratKoli ?? 0), 0);
   return { ongkirResi: beratResi > 0 ? ekspedisiPrice(koli.ekspedisi, beratResi, rates) : 0, beratResi, beratKoli };
 }
 
@@ -4912,18 +4970,11 @@ export function hppRowsForInvoice(
  *  fallback ke SATU "klaim" utuh dari koli yang tercatat di `sourceBatchIds` level-koli (perilaku
  *  identik sebelum perubahan ini -- whole-roll, tidak berubah demi kompatibilitas histori HPP). */
 function koliClaimsForRollSize(roll: ProductionBatch, size: string, deliveryKolis: DeliveryKoli[]): { koli: DeliveryKoli; qty: number }[] {
-  const newStyle: { koli: DeliveryKoli; qty: number }[] = [];
-  for (const k of deliveryKolis) {
-    let qty = 0;
-    for (const it of k.items) {
-      if (it.sourceBatchId === roll.id && it.size === size && it.qty > 0) qty += it.qty;
-    }
-    if (qty > 0) newStyle.push({ koli: k, qty });
-  }
-  if (newStyle.length > 0) {
-    return newStyle.sort((a, b) => (a.koli.createdAt !== b.koli.createdAt ? (a.koli.createdAt < b.koli.createdAt ? -1 : 1) : a.koli.id < b.koli.id ? -1 : a.koli.id > b.koli.id ? 1 : 0));
-  }
-  const legacyKoli = deliveryKolis.find((k) => (k.sourceBatchIds ?? []).includes(roll.id));
+  // [wh-cepat] Dibaca dari indeks (lihat koliIndex): klaim per koli = jumlah qty item ber-sourceBatchId roll ini + size ini (qty > 0), urut createdAt lalu id koli.
+  const idx = koliIndex(deliveryKolis);
+  const newStyle = idx.claimsByRollSize.get(rollSizeKey(roll.id, size));
+  if (newStyle && newStyle.length > 0) return newStyle.slice();
+  const legacyKoli = idx.legacyKoliByRoll.get(roll.id);
   if (!legacyKoli) return [];
   const fgQty = (roll.fgSizeQty ?? {})[size] ?? 0;
   return fgQty > 0 ? [{ koli: legacyKoli, qty: fgQty }] : [];
@@ -4972,6 +5023,7 @@ export function hppRowsForInvoicePerRoll(
   const orderedLines = [...inv.lines].sort((a, b) => (a.usia ? 1 : 0) - (b.usia ? 1 : 0));
   for (const [lineIdx, line] of orderedLines.entries()) {
     const groupKey = line.mrpId + "|" + line.warna + "|" + line.lengan;
+    const shippedBatchIds = koliIndex(deliveryKolis).shippedBatchIds;
     const shippedRolls = productionBatches.filter(
       (b) =>
         b.mrpId === line.mrpId &&
@@ -4979,7 +5031,7 @@ export function hppRowsForInvoicePerRoll(
         b.warna === line.warna &&
         b.lengan === line.lengan &&
         b.fgSizeQty &&
-        deliveryKolis.some((k) => (k.sourceBatchIds ?? []).includes(b.id) || k.items.some((it) => it.sourceBatchId === b.id))
+        shippedBatchIds.has(b.id)
     );
 
     // Chunk kanonik per (roll,size), reject sudah dinetting FIFO -- murni fungsi dari
@@ -5034,8 +5086,9 @@ export function hppRowsForInvoicePerRoll(
     // deliveryKolis/k.items sudah deterministik (fix ORDER BY PR #39), jadi alokasi FIFO di bawah
     // konsisten tiap dipanggil ulang untuk groupKey yang sama.
     const reworkChunks: ReworkChunk[] = [];
-    for (const k of deliveryKolis) {
-      if (k.vendorProduksi !== inv.vendorProduksi || k.mrpId !== line.mrpId || !k.deliveredAt) continue;
+    // [wh-cepat] Hanya koli vendor + MRP ini (indeks, urutan sama dengan deliveryKolis), bukan seluruh koli semua vendor.
+    for (const k of koliIndex(deliveryKolis).byVendorMrp.get(inv.vendorProduksi + "\u0000" + line.mrpId) ?? []) {
+      if (!k.deliveredAt) continue;
       for (const it of k.items) {
         if (it.kind === "REWORK" && it.warna === line.warna && it.lengan === line.lengan && it.qty > 0) {
           reworkChunks.push({ koli: k, size: it.size, usia: it.usia, qty: it.qty });
@@ -5937,4 +5990,17 @@ export function warehouseReceivableGroups(
   }
 
   return result.sort((a, b) => (a.deliveredAt ?? "").localeCompare(b.deliveredAt ?? ""));
+}
+
+/** [wh-cepat 2026-12-10] `warehouseReceivableGroups` dengan cache satu entri (argumen dibandingkan per referensi -- array store hanya diganti, tidak diubah di tempat).
+ *  Halaman Penerimaan dan badge sidebar Warehouse memanggil perhitungan berat yang SAMA; dengan ini dihitung sekali, bukan dua kali, dan tidak diulang selama
+ *  data store tidak berubah. Khusus browser (halaman/badge): hasilnya dipakai bersama, JANGAN diubah oleh pemanggil. */
+let wrgLastArgs: Parameters<typeof warehouseReceivableGroups> | null = null;
+let wrgLastResult: WarehouseReceivableGroup[] = [];
+export function warehouseReceivableGroupsCached(...args: Parameters<typeof warehouseReceivableGroups>): WarehouseReceivableGroup[] {
+  const prev = wrgLastArgs;
+  if (prev && prev.length === args.length && args.every((a, i) => a === prev[i])) return wrgLastResult;
+  wrgLastResult = warehouseReceivableGroups(...args);
+  wrgLastArgs = args;
+  return wrgLastResult;
 }

@@ -15,7 +15,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { Button } from "@/components/ui/button";
 import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
 import { useMrpStore } from "@/lib/mrp/store";
-import { formatDate, formatPcs, formatRupiah, localDateString, isMlsOnBaseWarna, mokaItemName, skuKategoriLookup, skuWarnaFor,warehouseReceivableGroups, warnaWithUsia, type WarehouseReceivableGroup } from "@/lib/mrp/derive";
+import { formatDate, formatPcs, formatRupiah, localDateString, isMlsOnBaseWarna, mokaItemName, skuKategoriLookup, skuWarnaFor, warehouseReceivableGroupsCached, warnaWithUsia, type WarehouseReceivableGroup } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 
 // Di luar komponen supaya referensinya stabil (popup Download memakainya sebagai dependensi memo).
@@ -373,7 +373,7 @@ export default function WarehousePenerimaanPage() {
   // (owner 2026-11-16: membuka/menutup popup Download terasa sangat lambat karena halaman menghitung ulang semuanya tiap state popup berubah).
   const groups = useMemo(() => {
     if (!mounted) return [] as WarehouseReceivableGroup[];
-    const unsorted = warehouseReceivableGroups(
+    const unsorted = warehouseReceivableGroupsCached(
       deliveryKolis,
       vendorInvoices,
       mrpDetails,

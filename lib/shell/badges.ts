@@ -17,13 +17,13 @@ import {
   mrpIdsWithUnpackedFg,
   pendingWeighRollsCount,
   productionYieldAlertsList,
-  warehouseReceivableGroups,
+  warehouseReceivableGroupsCached,
   warnaLenganGroupsWithFg,
   rollRemainingBySizeForMrp,
 } from "@/lib/mrp/derive";
 import { poApprovalState, scmMayActAtStep, type ApprovalRole } from "@/lib/mrp/poApproval";
 import type { MrpDetail } from "@/lib/mrp/store";
-import type { EkspedisiRateRow, ItemSellingPriceRow } from "@/lib/mrp/masterData";
+import type { EkspedisiRateRow, HargaMaklonRow, ItemSellingPriceRow } from "@/lib/mrp/masterData";
 import type { DeliveryKoli, MaklonInvoice, MaklonPO, MaterialPO, Mrp, ProductionBatch, ProductionGroupMeta, ProductionResult, ProductionYieldResolution, RawMaterialInvoice, ShippableKind, VendorInvoice, WarehouseReceipt } from "@/lib/mrp/types";
 
 /** Minimal shape yang dibutuhkan dari `MrpDetail` — dideklarasikan lokal (bukan import
@@ -446,9 +446,12 @@ export function countWarehousePendingReceipt(
   rawInvoices: RawMaterialInvoice[],
   warehouseReceipts: WarehouseReceipt[],
   ekspedisiRates: EkspedisiRateRow[],
-  itemSellingPrices: ItemSellingPriceRow[]
+  itemSellingPrices: ItemSellingPriceRow[],
+  /** [wh-cepat] Diisi sama dengan halaman Penerimaan supaya keduanya memakai SATU hasil hitung yang di-cache (lihat warehouseReceivableGroupsCached).
+   *  Tidak mengubah angka badge: estimasi Harga Maklon hanya mengisi HPP item yang belum diinvoice, grup seperti itu tetap tertahan gate. */
+  hargaMaklon?: HargaMaklonRow[]
 ): number {
-  return warehouseReceivableGroups(
+  return warehouseReceivableGroupsCached(
     deliveryKolis,
     vendorInvoices,
     mrpDetails,
@@ -459,7 +462,8 @@ export function countWarehousePendingReceipt(
     rawInvoices,
     warehouseReceipts,
     ekspedisiRates,
-    itemSellingPrices
+    itemSellingPrices,
+    hargaMaklon
   ).filter((g) => g.grStatus !== "SUDAH" || !g.gateReason).length;
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "@/components/shell/sidebar";
 import { Topbar } from "@/components/shell/topbar";
@@ -263,6 +263,16 @@ export function AppShell({
   const seenPoMaterial = useSeenPoIds(seenPoKey(vendorId, "po-material"));
   const seenInvoicePayment = useSeenPoIds(seenPoKey(vendorId, "invoice-payment"));
 
+  // [wh-cepat 2026-12-10] Badge Penerimaan Warehouse = perhitungan HPP seluruh resi (berat). Dulu dihitung ulang di SETIAP render AppShell (tiap ketik di kotak cari,
+  // buka popup, dst.); sekarang hanya saat data store berubah, dan memakai hasil yang sama dengan halaman Penerimaan (warehouseReceivableGroupsCached).
+  const warehousePendingCount = useMemo(
+    () =>
+      role === "warehouse" && !sysadminMode
+        ? countWarehousePendingReceipt(deliveryKolis, vendorInvoices, mrpDetails, staticMrps, productionBatches, productionResults, productionGroupMeta, invoices, warehouseReceipts, ekspedisiRates, itemSellingPrices, hargaMaklon)
+        : null,
+    [role, sysadminMode, deliveryKolis, vendorInvoices, mrpDetails, staticMrps, productionBatches, productionResults, productionGroupMeta, invoices, warehouseReceipts, ekspedisiRates, itemSellingPrices, hargaMaklon]
+  );
+
   // Dihitung PER modul (parameter `role` di sini sengaja menimpa prop `role` di luar) supaya mode
   // Sysadmin bisa menggabungkan badge SEMUA modul untuk sidebar bertumpuknya.
   function computeBadges(role: keyof typeof NAV): Record<string, number> | undefined {
@@ -298,19 +308,22 @@ export function AppShell({
     };
   } else if (role === "warehouse") {
     badgeOverrides = {
-      "/warehouse/penerimaan": countWarehousePendingReceipt(
-        deliveryKolis,
-        vendorInvoices,
-        mrpDetails,
-        staticMrps,
-        productionBatches,
-        productionResults,
-        productionGroupMeta,
-        invoices,
-        warehouseReceipts,
-        ekspedisiRates,
-        itemSellingPrices
-      ),
+      "/warehouse/penerimaan":
+        warehousePendingCount ??
+        countWarehousePendingReceipt(
+          deliveryKolis,
+          vendorInvoices,
+          mrpDetails,
+          staticMrps,
+          productionBatches,
+          productionResults,
+          productionGroupMeta,
+          invoices,
+          warehouseReceipts,
+          ekspedisiRates,
+          itemSellingPrices,
+          hargaMaklon
+        ),
     };
   } else if (role === "vendorMaklon" && vendorId) {
     badgeOverrides = {
