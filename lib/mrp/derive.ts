@@ -1399,6 +1399,8 @@ type KoliIndex = {
   claimsByRollSize: Map<string, { koli: DeliveryKoli; qty: number }[]>;
   /** Koli PERTAMA yang mencantumkan roll di `sourceBatchIds` (koli lama). */
   legacyKoliByRoll: Map<string, DeliveryKoli>;
+  /** [finance-cepat] id -> koli PERTAMA ber-id itu (= `kolis.find((k) => k.id === id)`). */
+  byId: Map<string, DeliveryKoli>;
 };
 const koliIndexCache = new WeakMap<DeliveryKoli[], KoliIndex>();
 const rollSizeKey = (rollId: string, size: string) => rollId + "\u0000" + size;
@@ -1410,8 +1412,9 @@ function pushTo<K, V>(m: Map<K, V[]>, key: K, v: V) {
 function koliIndex(kolis: DeliveryKoli[]): KoliIndex {
   const hit = koliIndexCache.get(kolis);
   if (hit) return hit;
-  const idx: KoliIndex = { byResiGroup: new Map(), byEkspedisiGroup: new Map(), byVendorMrp: new Map(), shippedBatchIds: new Set(), claimsByRollSize: new Map(), legacyKoliByRoll: new Map() };
+  const idx: KoliIndex = { byResiGroup: new Map(), byEkspedisiGroup: new Map(), byVendorMrp: new Map(), shippedBatchIds: new Set(), claimsByRollSize: new Map(), legacyKoliByRoll: new Map(), byId: new Map() };
   for (const k of kolis) {
+    if (!idx.byId.has(k.id)) idx.byId.set(k.id, k);
     if (k.resiGroupId) pushTo(idx.byResiGroup, k.resiGroupId, k);
     pushTo(idx.byVendorMrp, k.vendorProduksi + "\u0000" + k.mrpId, k);
     const gk = k.ekspedisiInvoice?.groupKey;
@@ -4372,7 +4375,27 @@ export function vendorInvoiceBadge(status: VendorInvoice["status"]) {
 
 const HPP_LENGAN_ABBR: Record<Lengan, string> = { PENDEK: "PDK", PANJANG: "PJG" };
 
-function materialCostForWarna(warna: string, vendorProduksi: string, rawInvoices: RawMaterialInvoice[]) {
+// [finance-cepat 2026-12-10] Indeks/hasil per array (WeakMap) untuk hppRowsForInvoicePerRoll, yang dipanggil untuk SETIAP invoice vendor (Dashboard,
+// Laporan HPP) dengan array yang sama -- dulu tiap baris invoice menyisir ulang seluruh invoice bahan, roll, dan hasil produksi. Store selalu mengganti
+// array (tidak mengubah isinya di tempat), jadi aman disimpan per identitas array. Urutan elemen di setiap kelompok = urutan asal, jadi hasil
+// (termasuk urutan penjumlahan) identik dengan penyisiran lama.
+type MaterialCostPool = { rollCount: number; totalNetWeight: number; hargaBahanTotal: number };
+const materialCostCache = new WeakMap<RawMaterialInvoice[], Map<string, MaterialCostPool>>();
+function materialCostForWarna(warna: string, vendorProduksi: string, rawInvoices: RawMaterialInvoice[]): MaterialCostPool {
+  let byKey = materialCostCache.get(rawInvoices);
+  if (!byKey) {
+    byKey = new Map();
+    materialCostCache.set(rawInvoices, byKey);
+  }
+  const key = vendorProduksi + "\u0000" + warna;
+  let hit = byKey.get(key);
+  if (!hit) {
+    hit = materialCostForWarnaScan(warna, vendorProduksi, rawInvoices);
+    byKey.set(key, hit);
+  }
+  return { ...hit };
+}
+function materialCostForWarnaScan(warna: string, vendorProduksi: string, rawInvoices: RawMaterialInvoice[]): MaterialCostPool {
   let rollCount = 0;
   let totalNetWeight = 0;
   let hargaBahanTotal = 0;
@@ -4415,19 +4438,38 @@ function materialCostForWarna(warna: string, vendorProduksi: string, rawInvoices
  *  catatan bug fix di materialCostForWarna) dikembalikan APA ADANYA (belum dikali berat) --
  *  caller yang mengalikan dengan `grossKg` roll ini sendiri untuk dapat total biaya roll itu. */
 export function findRawMaterialRollForBatch(batch: ProductionBatch, rawInvoices: RawMaterialInvoice[]): { hargaPerKg: number; grossKg: number; netKg: number } | null {
+  const hit = rawRollSource(batch, rawInvoices);
+  if (!hit) return null;
+  const { rawInv, c, idx } = hit;
+  const receipts = rawInv.rollReceipts[c.warna + "|" + c.lengan] ?? [];
+  const grossKg = c.rolls[idx] ?? 0;
+  return { hargaPerKg: c.hargaPerRoll, grossKg, netKg: receipts[idx]?.netKg ?? grossKg };
+}
+
+/** [finance-cepat] Asal roll bahan baku sebuah roll produksi: invoice bahan PERTAMA (urutan array) ke vendor yang sama, warna yang sama, yang
+ *  penerimaan rollnya mencantumkan `codeRoll` itu, dan indeks PERTAMA di dalamnya -- persis hasil penyisiran lama (loop invoice -> warna ->
+ *  `receipts.findIndex`), hanya dibangun sekali per array invoice bahan. */
+type RawRollSource = { rawInv: RawMaterialInvoice; c: RawMaterialInvoice["colorEntries"][number]; idx: number };
+const rawRollSourceCache = new WeakMap<RawMaterialInvoice[], Map<string, RawRollSource>>();
+function rawRollSource(batch: ProductionBatch, rawInvoices: RawMaterialInvoice[]): RawRollSource | null {
   if (!batch.codeRoll) return null;
-  for (const rawInv of rawInvoices) {
-    if (rawInv.destinationVendor !== batch.vendorProduksi) continue;
-    for (const c of rawInv.colorEntries) {
-      if (c.warna !== batch.warna) continue;
-      const receipts = rawInv.rollReceipts[c.warna + "|" + c.lengan] ?? [];
-      const idx = receipts.findIndex((r) => r?.codeRoll === batch.codeRoll);
-      if (idx === -1) continue;
-      const grossKg = c.rolls[idx] ?? 0;
-      return { hargaPerKg: c.hargaPerRoll, grossKg, netKg: receipts[idx]?.netKg ?? grossKg };
+  let index = rawRollSourceCache.get(rawInvoices);
+  if (!index) {
+    index = new Map();
+    for (const rawInv of rawInvoices) {
+      for (const c of rawInv.colorEntries) {
+        const receipts = rawInv.rollReceipts[c.warna + "|" + c.lengan] ?? [];
+        for (let i = 0; i < receipts.length; i++) {
+          const code = receipts[i]?.codeRoll;
+          if (!code) continue;
+          const key = rawInv.destinationVendor + "\u0000" + c.warna + "\u0000" + code;
+          if (!index.has(key)) index.set(key, { rawInv, c, idx: i });
+        }
+      }
     }
+    rawRollSourceCache.set(rawInvoices, index);
   }
-  return null;
+  return index.get(batch.vendorProduksi + "\u0000" + batch.warna + "\u0000" + batch.codeRoll) ?? null;
 }
 
 /** Porsi biaya SATU roll dari invoice materialnya (template CAL HPP ERP, revisi 2026-11-02):
@@ -4439,35 +4481,27 @@ export function rawRollCostShares(
   batch: ProductionBatch,
   rawInvoices: RawMaterialInvoice[]
 ): { invoiceNo: string; hargaPerKg: number; grossKg: number; body: number; diskonShare: number; ribShare: number; invoiceDiskon: number; invoiceKg: number; warnaRibCost: number; warnaKg: number } | null {
-  if (!batch.codeRoll) return null;
-  for (const rawInv of rawInvoices) {
-    if (rawInv.destinationVendor !== batch.vendorProduksi) continue;
-    for (const c of rawInv.colorEntries) {
-      if (c.warna !== batch.warna) continue;
-      const receipts = rawInv.rollReceipts[c.warna + "|" + c.lengan] ?? [];
-      const idx = receipts.findIndex((r) => r?.codeRoll === batch.codeRoll);
-      if (idx === -1) continue;
-      const grossKg = c.rolls[idx] ?? 0;
-      const sumKg = (rows: typeof rawInv.colorEntries) => rows.reduce((t, e) => t + e.rolls.reduce((a, w) => a + w, 0), 0);
-      const fabricKg = sumKg(rawInv.colorEntries);
-      const colorKg = sumKg(rawInv.colorEntries.filter((e) => e.warna === batch.warna));
-      const ribCost = rawInv.addBuys.filter((a) => a.warna === batch.warna).reduce((t, a) => t + a.totalHarga, 0);
-      return {
-        invoiceNo: rawInv.noInvoiceVendor?.trim() || rawInv.id,
-        hargaPerKg: c.hargaPerRoll,
-        grossKg,
-        body: c.hargaPerRoll * grossKg,
-        diskonShare: fabricKg > 0 ? (rawInv.diskon * grossKg) / fabricKg : 0,
-        ribShare: colorKg > 0 ? (ribCost * grossKg) / colorKg : 0,
-        // Pembilang dan penyebut porsi di atas, supaya unduhan Excel bisa menuliskannya sebagai rumus yang bisa ditelusuri.
-        invoiceDiskon: rawInv.diskon,
-        invoiceKg: fabricKg,
-        warnaRibCost: ribCost,
-        warnaKg: colorKg,
-      };
-    }
-  }
-  return null;
+  const hit = rawRollSource(batch, rawInvoices);
+  if (!hit) return null;
+  const { rawInv, c, idx } = hit;
+  const grossKg = c.rolls[idx] ?? 0;
+  const sumKg = (rows: typeof rawInv.colorEntries) => rows.reduce((t, e) => t + e.rolls.reduce((a, w) => a + w, 0), 0);
+  const fabricKg = sumKg(rawInv.colorEntries);
+  const colorKg = sumKg(rawInv.colorEntries.filter((e) => e.warna === batch.warna));
+  const ribCost = rawInv.addBuys.filter((a) => a.warna === batch.warna).reduce((t, a) => t + a.totalHarga, 0);
+  return {
+    invoiceNo: rawInv.noInvoiceVendor?.trim() || rawInv.id,
+    hargaPerKg: c.hargaPerRoll,
+    grossKg,
+    body: c.hargaPerRoll * grossKg,
+    diskonShare: fabricKg > 0 ? (rawInv.diskon * grossKg) / fabricKg : 0,
+    ribShare: colorKg > 0 ? (ribCost * grossKg) / colorKg : 0,
+    // Pembilang dan penyebut porsi di atas, supaya unduhan Excel bisa menuliskannya sebagai rumus yang bisa ditelusuri.
+    invoiceDiskon: rawInv.diskon,
+    invoiceKg: fabricKg,
+    warnaRibCost: ribCost,
+    warnaKg: colorKg,
+  };
 }
 
 export type HppRow = {
@@ -5018,6 +5052,65 @@ function rollCoveredPcsForKoli(koli: DeliveryKoli, productionBatches: Production
   }, 0);
 }
 
+/** [finance-cepat] Indeks pembantu hppRowsForInvoicePerRoll (lihat catatan materialCostForWarna). Semua kelompok mempertahankan urutan array asal. */
+const vendorRowsCache = new WeakMap<object[], Map<string, unknown[]>>();
+/** = `onlyVendor(rows, vendorId)`, disimpan per array. Hasilnya dipakai bersama -- jangan diubah. */
+function onlyVendorShared<T extends { vendorProduksi: string }>(rows: T[], vendorId: string): T[] {
+  let byVendor = vendorRowsCache.get(rows);
+  if (!byVendor) {
+    byVendor = new Map();
+    vendorRowsCache.set(rows, byVendor);
+  }
+  let hit = byVendor.get(vendorId) as T[] | undefined;
+  if (!hit) {
+    hit = onlyVendor(rows, vendorId);
+    byVendor.set(vendorId, hit);
+  }
+  return hit;
+}
+const hppGroupKey = (mrpId: string, warna: string, lengan: string) => mrpId + "\u0000" + warna + "\u0000" + lengan;
+const batchesByGroupCache = new WeakMap<ProductionBatch[], Map<string, ProductionBatch[]>>();
+/** = `batches.filter((b) => b.mrpId === mrpId && b.warna === warna && b.lengan === lengan)`. */
+function batchesOfGroup(batches: ProductionBatch[], mrpId: string, warna: string, lengan: string): ProductionBatch[] {
+  let index = batchesByGroupCache.get(batches);
+  if (!index) {
+    index = new Map();
+    for (const b of batches) pushTo(index, hppGroupKey(b.mrpId, b.warna, b.lengan), b);
+    batchesByGroupCache.set(batches, index);
+  }
+  return index.get(hppGroupKey(mrpId, warna, lengan)) ?? [];
+}
+type InvoiceGroupEntry = { invId: string; submittedAt: string; qty: number };
+const invoiceLinesByGroupCache = new WeakMap<VendorInvoice[], Map<string, InvoiceGroupEntry[]>>();
+/** = baris semua invoice non-REVISION milik vendor itu untuk mrp·warna·lengan ini, urut invoice lalu baris (sama seperti filter+flatMap lama). */
+function invoiceLinesOfGroup(allVendorInvoices: VendorInvoice[], vendorProduksi: string, mrpId: string, warna: string, lengan: string): InvoiceGroupEntry[] {
+  let index = invoiceLinesByGroupCache.get(allVendorInvoices);
+  if (!index) {
+    index = new Map();
+    for (const o of allVendorInvoices) {
+      if (o.status === "REVISION") continue;
+      for (const l of o.lines) pushTo(index, o.vendorProduksi + "\u0000" + hppGroupKey(l.mrpId, l.warna, l.lengan), { invId: o.id, submittedAt: o.submittedAt, qty: l.qty });
+    }
+    invoiceLinesByGroupCache.set(allVendorInvoices, index);
+  }
+  return index.get(vendorProduksi + "\u0000" + hppGroupKey(mrpId, warna, lengan)) ?? [];
+}
+const reworkedAwayCache = new WeakMap<ProductionResult[], Map<string, Record<string, number>>>();
+/** = `reworkedAwayBySize(groupKey, results)`, disimpan per array. Hasilnya dipakai bersama -- salin sebelum diubah. */
+function reworkedAwayBySizeShared(groupKey: string, results: ProductionResult[]): Record<string, number> {
+  let byGroup = reworkedAwayCache.get(results);
+  if (!byGroup) {
+    byGroup = new Map();
+    reworkedAwayCache.set(results, byGroup);
+  }
+  let hit = byGroup.get(groupKey);
+  if (!hit) {
+    hit = reworkedAwayBySize(groupKey, results);
+    byGroup.set(groupKey, hit);
+  }
+  return hit;
+}
+
 export function hppRowsForInvoicePerRoll(
   inv: VendorInvoice,
   allVendorInvoices: VendorInvoice[],
@@ -5031,9 +5124,10 @@ export function hppRowsForInvoicePerRoll(
   ekspedisiRates: EkspedisiRateRow[],
   itemSellingPrices: ItemSellingPriceRow[]
 ): HppRow[] {
-  productionBatches = onlyVendor(productionBatches, inv.vendorProduksi);
-  productionResults = onlyVendor(productionResults, inv.vendorProduksi);
-  productionGroupMeta = onlyVendor(productionGroupMeta, inv.vendorProduksi);
+  // [finance-cepat] Hasil saringan per vendor dipakai bersama antar invoice (tidak diubah di fungsi ini maupun yang dipanggilnya).
+  productionBatches = onlyVendorShared(productionBatches, inv.vendorProduksi);
+  productionResults = onlyVendorShared(productionResults, inv.vendorProduksi);
+  productionGroupMeta = onlyVendorShared(productionGroupMeta, inv.vendorProduksi);
   const rows: HppRow[] = [];
   const legacyLines: VendorInvoiceLine[] = [];
   const groupKeyHasRolls = new Map<string, boolean>();
@@ -5047,14 +5141,8 @@ export function hppRowsForInvoicePerRoll(
   for (const [lineIdx, line] of orderedLines.entries()) {
     const groupKey = line.mrpId + "|" + line.warna + "|" + line.lengan;
     const shippedBatchIds = koliIndex(deliveryKolis).shippedBatchIds;
-    const shippedRolls = productionBatches.filter(
-      (b) =>
-        b.mrpId === line.mrpId &&
-        b.vendorProduksi === inv.vendorProduksi &&
-        b.warna === line.warna &&
-        b.lengan === line.lengan &&
-        b.fgSizeQty &&
-        shippedBatchIds.has(b.id)
+    const shippedRolls = batchesOfGroup(productionBatches, line.mrpId, line.warna, line.lengan).filter(
+      (b) => b.vendorProduksi === inv.vendorProduksi && b.fgSizeQty && shippedBatchIds.has(b.id)
     );
 
     // Chunk kanonik per (roll,size), reject sudah dinetting FIFO -- murni fungsi dari
@@ -5069,7 +5157,7 @@ export function hppRowsForInvoicePerRoll(
     // `koli`-nya sendiri, jadi baris konsumsi di bawah baca `c.koli` langsung (bukan `.find()` lagi,
     // yang salah begitu 1 roll+size dibawa >1 koli).
     const chunks: RollChunk[] = [];
-    const reworkPoolRemaining: Record<string, number> = { ...reworkedAwayBySize(groupKey, productionResults) };
+    const reworkPoolRemaining: Record<string, number> = { ...reworkedAwayBySizeShared(groupKey, productionResults) };
     for (const roll of shippedRolls) {
       const fgSizeQty = roll.fgSizeQty ?? {};
       const targetSizes = roll.sizeQty ?? {};
@@ -5123,9 +5211,7 @@ export function hppRowsForInvoicePerRoll(
     // Berapa banyak pool (roll DULU, baru rework -- diperlakukan sebagai SATU pool berkelanjutan)
     // groupKey ini SUDAH diklaim invoice lain yang urutannya lebih dulu.
     const totalPool = totalRollFgForGroup + totalReworkForGroup;
-    const invoicesForGroup = allVendorInvoices
-      .filter((o) => o.status !== "REVISION" && o.vendorProduksi === inv.vendorProduksi)
-      .flatMap((o) => o.lines.filter((l) => l.mrpId === line.mrpId && l.warna === line.warna && l.lengan === line.lengan).map((l) => ({ invId: o.id, submittedAt: o.submittedAt, qty: l.qty })));
+    const invoicesForGroup = invoiceLinesOfGroup(allVendorInvoices, inv.vendorProduksi, line.mrpId, line.warna, line.lengan);
     // BUG FIX 2026-11-04 (W39 YOGI 02, VINV-13102): satu invoice boleh punya LEBIH DARI SATU baris untuk warna·lengan yang sama (mis. baris
     // utama + baris KIDS/DEWASA). Dulu hanya invoice LAIN yang dihitung sebagai "sudah mengklaim", jadi baris kedua mulai dari titik yang sama
     // dengan baris pertama: pcs roll di awal pool ditagih dua kali (baris roll kelebihan) dan pcs rework di ujung pool tidak pernah tertagih.
@@ -5158,7 +5244,7 @@ export function hppRowsForInvoicePerRoll(
     const target = targetDoneProduksiForGroup(line.mrpId, inv.vendorProduksi, line.warna, rawInvoices);
     const status = productionStatusFromDates(target, meta?.doneAt);
     const statusLabel = status ? (status.label === "DELAY" ? "Delay" : status.label === "ONTIME" ? "Ontime" : "Lebih Cepat") : "—";
-    const jumlahRoll = productionBatches.filter((b) => b.mrpId === line.mrpId && b.warna === line.warna && b.lengan === line.lengan).reduce((s, b) => s + b.qtyRoll, 0);
+    const jumlahRoll = batchesOfGroup(productionBatches, line.mrpId, line.warna, line.lengan).reduce((s, b) => s + b.qtyRoll, 0);
 
     // Ambil chunk roll pada rentang qty [rollBefore, rollAfter) -- kalau batas jatuh di tengah 1
     // chunk, chunk itu dipecah proporsional (qty & turunannya diskalakan takeQty/fgQty, rate PER
@@ -5481,7 +5567,7 @@ export function invoiceKoliBreakdown(
       legacyRows.push(row);
       continue;
     }
-    const koli = deliveryKolis.find((k) => k.id === r.koliId);
+    const koli = koliIndex(deliveryKolis).byId.get(r.koliId);
     // Sama seperti `resiKeyFor` di halaman Pengiriman -- resiGroupId kalau ada, fallback ke
     // koliId sendiri (koli lama sebelum migration 0026, tetap tampil sebagai "grup isi 1" wajar).
     const resiKey = koli?.resiGroupId ?? r.koliId;
