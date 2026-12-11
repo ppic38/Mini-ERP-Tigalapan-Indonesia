@@ -604,6 +604,8 @@ type FlowActions = {
   undoFgConfirm: (groupKey: string, vendorProduksi: string) => Promise<void>;
   /** TAHAP 2 -- "Selesai Produksi" di tab Final Produksi (kunci final, basis on-time/delay). */
   markProductionGroupDone: (groupKey: string, mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan) => Promise<void>;
+  /** Final Produksi otomatis (ProductionAutoComplete): tanpa optimistic & tanpa notifikasi galat -- yang memanggil mencatatnya sendiri. */
+  autoFinalizeProductionGroup: (groupKey: string, mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan) => Promise<void>;
   undoProductionGroupDone: (groupKey: string, vendorProduksi: string) => Promise<void>;
   /** Item 21: "Close PO" per PO Produksi (mrpId+vendorProduksi) -- kunci SEMUA warna/lengannya
    *  sekaligus DAN blokir Pengiriman untuk sisa FG yang belum masuk koli (item 22). */
@@ -2738,6 +2740,10 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
       notifyError("Gagal mengunci Selesai Produksi -- perubahan dibatalkan. " + (err instanceof Error ? err.message : String(err)));
       throw err;
     }
+    backgroundRefresh();
+  },
+  autoFinalizeProductionGroup: async (groupKey, mrpId, vendorProduksi, warna, lengan) => {
+    unwrapAction(await actions.autoFinalizeProductionGroupAction(groupKey, mrpId, vendorProduksi, warna, lengan));
     backgroundRefresh();
   },
   undoProductionGroupDone: async (groupKey, vendorProduksi) => {

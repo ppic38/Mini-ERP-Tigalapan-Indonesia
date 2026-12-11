@@ -5854,6 +5854,60 @@ export async function markProductionGroupDoneAction(groupKey: string, mrpId: str
   await maybeAdvanceMaklonToDelivery(mrpId, vendorProduksi);
 }
 
+/** Final Produksi OTOMATIS (owner 2026-12-11) -- dipanggil ProductionAutoComplete di portal vendor untuk warna·lengan yang sudah Selesai Produksi,
+ *  semua rollnya tertutup, dan rejectnya tuntas (lihat autoFinalCandidates di derive.ts). Guard sama dengan markProductionGroupDoneAction, ditambah:
+ *  sisa reject > 0 tanpa remark ditolak. Bedanya: done_at = tanggal aktivitas produksi TERAKHIR grup ini (Selesai Produksi, roll ditutup,
+ *  FG/reject/rework/buang tercatat), bukan hari ini -- supaya warna lama yang baru terselesaikan otomatis tidak tercatat DELAY berminggu-minggu
+ *  di status ONTIME/DELAY internal (productionStatusFromDates). Tidak pernah lebih dari hari ini. */
+export async function autoFinalizeProductionGroupAction(groupKey: string, mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan): Promise<ActionResult<{ doneAt: string }>> {
+  return toActionResult(() => autoFinalizeProductionGroupImpl(groupKey, mrpId, vendorProduksi, warna, lengan));
+}
+async function autoFinalizeProductionGroupImpl(groupKey: string, mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan): Promise<{ doneAt: string }> {
+  const actor = await requireVendorSessionWithActor();
+  assertSameVendor(actor.vendorId, vendorProduksi, "Grup produksi ini");
+  if (groupKey !== `${mrpId}|${warna}|${lengan}`) throw new Error("Grup produksi tidak cocok.");
+  const db = supabaseServer();
+  const { data: meta, error: metaErr } = await db
+    .from("production_group_meta")
+    .select("fg_confirmed_at,done_at,remark_sisa_reject")
+    .eq("group_key", groupKey)
+    .eq("vendor_produksi", vendorProduksi)
+    .maybeSingle();
+  if (metaErr) throw new Error(metaErr.message);
+  if (!meta?.fg_confirmed_at) throw new Error("Warna ini belum Selesai Produksi.");
+  if (meta.done_at) return { doneAt: String(meta.done_at).slice(0, 10) };
+  const { data: rolls, error: rollErr } = await db
+    .from("production_batches")
+    .select("closed_at")
+    .eq("mrp_id", mrpId)
+    .eq("vendor_produksi", vendorProduksi)
+    .eq("warna", warna)
+    .eq("lengan", lengan);
+  if (rollErr) throw new Error(rollErr.message);
+  if ((rolls ?? []).some((r) => !r.closed_at)) throw new Error("Masih ada roll warna ini yang belum ditutup.");
+  const { data: results, error: resErr } = await db
+    .from("production_results")
+    .select("kind,recorded_at,production_result_sizes(qty)")
+    .eq("group_key", groupKey)
+    .eq("vendor_produksi", vendorProduksi);
+  if (resErr) throw new Error(resErr.message);
+  const sisaReject = (results ?? [])
+    .filter((r) => r.kind === "REJECT")
+    .reduce((n, r) => n + ((r.production_result_sizes as { qty: number }[] | null) ?? []).reduce((a, s) => a + Number(s.qty ?? 0), 0), 0);
+  if (sisaReject > 0 && !String(meta.remark_sisa_reject ?? "").trim()) throw new Error("Sisa reject warna ini belum dikonfirmasi.");
+  const dates = [String(meta.fg_confirmed_at).slice(0, 10)];
+  for (const r of rolls ?? []) if (r.closed_at) dates.push(String(r.closed_at).slice(0, 10));
+  for (const r of results ?? []) if (r.recorded_at) dates.push(localDateString(new Date(r.recorded_at)));
+  const todayStr = today();
+  const doneAt = dates.reduce((a, b) => (b > a ? b : a), dates[0]);
+  const finalDate = doneAt > todayStr ? todayStr : doneAt;
+  const { error } = await db.from("production_group_meta").update({ done_at: finalDate }).eq("group_key", groupKey).eq("vendor_produksi", vendorProduksi).is("done_at", null);
+  if (error) throw new Error(error.message);
+  await maybeAdvanceMaklonToDelivery(mrpId, vendorProduksi);
+  await logVendorAction(actor, `Final Produksi otomatis ${warna} · ${lengan} (${mrpId}), tanggal ${finalDate}`, "production_group_meta", groupKey);
+  return { doneAt: finalDate };
+}
+
 /** Item 21 (feedback batch 2026-09-04): "Close PO" untuk siklus produksi PARSIAL -- menutup SATU
  *  PO Produksi (mrpId+vendorProduksi) sekaligus, SEMUA warna/lengan-nya bersamaan (bukan satu per
  *  satu, sesuai keputusan OQ6a). Reference pattern: closePoWithReasonAction (Procurement, PO

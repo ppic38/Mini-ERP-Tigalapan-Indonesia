@@ -8,6 +8,7 @@ import { VendorAuthGuard } from "@/components/mrp/vendor-auth-guard";
 import { ProductionCuttingTab } from "@/components/mrp/production-cutting-tab";
 import { ProductionResultPanel } from "@/components/mrp/production-result-panel";
 import { ProductionFinalTab } from "@/components/mrp/production-final-tab";
+import { ProductionAutoComplete } from "@/components/mrp/production-auto-complete";
 import { useMrpStore } from "@/lib/mrp/store";
 import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
 import { vendorAllowedSubTabs } from "@/lib/mrp/vendorPages";
@@ -129,6 +130,8 @@ function ProductionContent({ vendorId }: { vendorId: string }) {
       {TABS.some((t) => t.key === "FG") && <KeepAliveTab active={effectiveTab === "FG"}><ProductionResultPanel vendorId={vendorId} kind="FG" title="Finish Good" /></KeepAliveTab>}
       {TABS.some((t) => t.key === "REJECT") && <KeepAliveTab active={effectiveTab === "REJECT"}><ProductionResultPanel vendorId={vendorId} kind="REJECT" title="Reject & Rework" canRework={canRework} /></KeepAliveTab>}
       {TABS.some((t) => t.key === "FINAL") && <KeepAliveTab active={effectiveTab === "FINAL"}><ProductionFinalTab vendorId={vendorId} /></KeepAliveTab>}
+      {/* Tutup roll lengkap -> Selesai Produksi -> Final otomatis (owner 2026-12-11), hanya untuk anggota yang boleh membuka Finish Good / Final. */}
+      {TABS.some((t) => t.key === "FG" || t.key === "FINAL") && <ProductionAutoComplete vendorId={vendorId} />}
     </AppShell>
   );
 }

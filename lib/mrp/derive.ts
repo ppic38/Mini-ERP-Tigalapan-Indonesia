@@ -6251,13 +6251,99 @@ export function fgAutoConfirmCandidates(
     if (meta?.fgConfirmedAt || meta?.doneAt) continue;
     const gb = mine.filter((b) => b.mrpId === g.mrpId && b.warna === g.warna && b.lengan === g.lengan);
     if (gb.some((b) => !b.cuttingAt || b.cuttingApproval?.status === "PENDING" || !b.closedAt)) continue;
-    const full = gb.every((b) => {
-      const cut = Object.entries(b.sizeQty ?? {}).filter(([, q]) => q > 0);
-      return cut.length > 0 && cut.every(([size, q]) => (b.fgSizeQty?.[size] ?? 0) >= q);
-    });
-    if (!full) continue;
+    if (!gb.every(rollFgComplete)) continue;
     if (waitingOf(g.mrpId).has(`${g.warna}|${g.lengan}`)) continue;
     out.push({ groupKey, mrpId: g.mrpId, warna: g.warna, lengan: g.lengan });
+  }
+  return out;
+}
+
+/** Finish Good 1 roll sudah lengkap: tiap size hasil cutting DAN tiap size tambahan (sisa kain) sudah terisi penuh. */
+export function rollFgComplete(b: ProductionBatch): boolean {
+  const cut = Object.entries(b.sizeQty ?? {}).filter(([, q]) => q > 0);
+  const extras = (b.extraResults ?? []).filter((x) => x.qty > 0);
+  if (cut.length === 0 && extras.length === 0) return false;
+  return cut.every(([size, q]) => (b.fgSizeQty?.[size] ?? 0) >= q) && extras.every((x) => (x.fgQty ?? 0) >= x.qty);
+}
+
+/** Roll vendor ini yang masih TERBUKA padahal Finish Good-nya sudah lengkap (owner 2026-12-11: DENIM BLUE 24S PJG W40 CECEP tertahan
+ *  "Sebagian selesai" karena roll berisi size tambahan yang FG-nya sudah penuh tapi rollnya tidak ikut tertutup). Ditutup otomatis oleh
+ *  ProductionAutoComplete -- sama dengan klik "Tutup", tidak ada angka yang berubah. Grup yang sudah Final dilewati (server menolak). */
+export function completeOpenRolls(vendorId: string, batches: ProductionBatch[], metas: ProductionGroupMeta[]): ProductionBatch[] {
+  return batches.filter(
+    (b) =>
+      b.vendorProduksi === vendorId &&
+      !!b.cuttingAt &&
+      !b.closedAt &&
+      b.cuttingApproval?.status !== "PENDING" &&
+      !productionGroupMetaFor(`${b.mrpId}|${b.warna}|${b.lengan}`, metas, vendorId)?.doneAt &&
+      rollFgComplete(b)
+  );
+}
+
+/** Final Produksi otomatis (owner 2026-12-11: "biar di tim internal seperti ppic itu ketahuan progres suatu mrp sudah selesai atau tidak";
+ *  status selesai/ONTIME/DELAY internal dibaca dari doneAt). Warna·lengan vendor ini yang:
+ *  - sudah Selesai Produksi (fgConfirmedAt) tapi belum Final;
+ *  - semua rollnya sudah dicutting (tidak ada yang menunggu persetujuan cutting) dan sudah tertutup;
+ *  - tidak ada roll yang sudah diterima tapi belum diproses, dan bahan rencana MRP sudah diterima semua (supaya roll yang masih di jalan
+ *    tidak terkunci -- sesudah Final roll baru tidak bisa dicutting lagi);
+ *  - sisa reject 0 (semua sudah dirework/dibuang) ATAU remark sisa reject sudah dikonfirmasi;
+ *  - tidak ada klaim material yang belum selesai.
+ *  Kekurangan Finish Good terhadap RENCANA MRP (pcs) tidak menahan: target yang dipakai adalah hasil cutting, sama seperti tombol manual. */
+export function autoFinalCandidates(
+  vendorId: string,
+  mrpDetails: MrpDetail[],
+  invoices: RawMaterialInvoice[],
+  batches: ProductionBatch[],
+  results: ProductionResult[],
+  metas: ProductionGroupMeta[],
+  claims: {
+    resolutions: Record<string, unknown>;
+    returRequests: Record<string, unknown>;
+    returDeliveries: Record<string, unknown>;
+    returReceipts: Record<string, unknown>;
+    replacements: Record<string, unknown>;
+    acceptances: Record<string, unknown>;
+  }
+): { groupKey: string; mrpId: string; warna: string; lengan: Lengan }[] {
+  const mine = onlyVendor(batches, vendorId);
+  const myResults = onlyVendor(results, vendorId);
+  const waitingByMrp = new Map<string, Set<string>>();
+  const waitingOf = (mrpId: string) => {
+    let s = waitingByMrp.get(mrpId);
+    if (!s) {
+      s = new Set(restingCandidateRolls(mrpId, vendorId, invoices, batches).map((r) => `${r.warna}|${r.lengan}`));
+      waitingByMrp.set(mrpId, s);
+    }
+    return s;
+  };
+  const out: { groupKey: string; mrpId: string; warna: string; lengan: Lengan }[] = [];
+  for (const meta of onlyVendor(metas, vendorId)) {
+    if (!meta.fgConfirmedAt || meta.doneAt) continue;
+    const { groupKey, mrpId, warna, lengan } = meta;
+    const gb = mine.filter((b) => b.mrpId === mrpId && b.warna === warna && b.lengan === lengan);
+    if (gb.length === 0) continue;
+    if (gb.some((b) => !b.cuttingAt || b.cuttingApproval?.status === "PENDING" || !b.closedAt)) continue;
+    if (waitingOf(mrpId).has(`${warna}|${lengan}`)) continue;
+    const sisaReject = Object.values(cumulativeSizeQtyForGroup(groupKey, "REJECT", myResults)).reduce((a, b) => a + b, 0);
+    if (sisaReject > 0 && !meta.remarkSisaReject?.trim()) continue;
+    const summary = groupCloseSummary(mrpId, vendorId, warna, lengan, mrpDetails, invoices, batches, results);
+    if (summary.notReceivedRoll > 0 || summary.receivedNotUsedRoll > 0) continue;
+    const openClaims = openMaterialClaimsForGroup(
+      mrpId,
+      vendorId,
+      warna,
+      lengan,
+      invoices,
+      claims.resolutions,
+      claims.returRequests,
+      claims.returDeliveries,
+      claims.returReceipts,
+      claims.replacements,
+      claims.acceptances
+    );
+    if (openClaims.length > 0) continue;
+    out.push({ groupKey, mrpId, warna, lengan });
   }
   return out;
 }

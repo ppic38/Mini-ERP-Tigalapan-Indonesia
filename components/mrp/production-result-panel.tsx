@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useState } from "react";
 import { KategoriBanner } from "@/components/vendor-maklon/kategori-banner";
 import { jenisTampilanOf, kelompokLabel, sortByJenis } from "@/lib/mrp/kategoriTampilan";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
@@ -44,7 +44,6 @@ import {
   sizeShiftLabel,
   rollShippedBySize,
   compareNoKoli,
-  fgAutoConfirmCandidates,
 } from "@/lib/mrp/derive";
 import { countFgShortfallGroupsForMrp, countRejectActionableGroupsForMrp, pendingMarker } from "@/lib/shell/badges";
 import type { DeliveryKoli, Lengan, ProductionBatch, ProductionResult } from "@/lib/mrp/types";
@@ -495,27 +494,6 @@ export function ProductionResultPanel({ vendorId, kind, title, canRework = false
     runKeyed(key, promise, setActionError);
   }
 
-  // Selesai Produksi otomatis (owner 2026-12-11): warna·lengan yang Finish Good-nya sudah 100% hasil cutting, semua roll tertutup, dan
-  // tidak ada roll yang masih menunggu diproses, diselesaikan sendiri tanpa klik vendor (lihat fgAutoConfirmCandidates). Berlaku untuk
-  // semua MRP vendor ini (bukan hanya MRP yang sedang dipilih), jadi warna lama yang sudah 100% ikut terselesaikan saat halaman dibuka.
-  // Hanya di sesi vendor (bukan Mode Sysadmin) dan hanya dari tab Finish Good. Tiap grup dicoba sekali per halaman; kalau server menolak
-  // (mis. hasil cutting belum lengkap), tombol "Selesai Produksi" manual tetap ada.
-  const autoConfirmTried = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (kind !== "FG" || sysadmin || !vendorId) return;
-    const todo = fgAutoConfirmCandidates(vendorId, rawInvoices, productionBatches, productionGroupMeta).filter((c) => !autoConfirmTried.current.has(c.groupKey));
-    if (todo.length === 0) return;
-    for (const c of todo) autoConfirmTried.current.add(c.groupKey);
-    void (async () => {
-      for (const c of todo) {
-        try {
-          await confirmFgDone(c.groupKey, c.mrpId, vendorId, c.warna, c.lengan);
-        } catch (e) {
-          console.warn("Selesai Produksi otomatis gagal untuk", c.groupKey, e);
-        }
-      }
-    })();
-  }, [kind, sysadmin, vendorId, rawInvoices, productionBatches, productionGroupMeta, confirmFgDone]);
 
   const mrpIds = Array.from(new Set(productionBatches.filter((b) => b.vendorProduksi === vendorId && b.cuttingAt && b.cuttingApproval?.status !== "PENDING").map((b) => b.mrpId)));
   // warnaLenganGroupsWithFg (bukan cutWarnaLenganGroups) -- ikutkan grup TUJUAN rework lintas
