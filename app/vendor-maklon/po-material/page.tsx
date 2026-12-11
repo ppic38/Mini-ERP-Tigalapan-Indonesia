@@ -53,6 +53,8 @@ type InvoiceSub = {
   /** Item tambahan (Rib/Kerah/Manset/dst) invoice ini, dipakai untuk kolom kg per warna. */
   addBuys: { item: string; warna: string; beratKg: number }[];
   roll: number;
+  /** Roll invoice ini yang sudah ditandai diterima di Good Receive. */
+  rollDiterima: number;
   status: string;
   deliveredAt?: string;
   receivedAt?: string;
@@ -172,7 +174,14 @@ function InvoiceCard({ vendorId, inv }: { vendorId: string; inv: InvoiceSub }) {
   );
 }
 
-// Rincian per invoice (owner 2026-12-11): tampil nama supplier + No. invoice supplier; nomor PO dan status invoice tidak ditampilkan lagi.
+/** Status 1 invoice di rincian (owner 2026-12-11): aturan yang sama dengan status per MRP, dihitung dari roll invoice itu sendiri. */
+function invoiceMaterialStatus(inv: InvoiceSub): MrpMaterialStatus {
+  // Dibandingkan ke jumlah roll per warna invoice itu (roll yang bisa ditandai diterima satu per satu di Good Receive).
+  const totalRoll = inv.colorDetail.reduce((s, c) => s + c.roll, 0) || inv.roll;
+  return mrpMaterialStatus(totalRoll, inv.rollDiterima, 0, [inv.status]);
+}
+
+// Rincian per invoice (owner 2026-12-11): nama supplier + No. invoice supplier + status invoice itu; nomor PO tidak ditampilkan.
 function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row }) {
   const [openInvoiceId, setOpenInvoiceId] = useState<string | null>(null);
 
@@ -205,6 +214,10 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                       <span className="font-mono font-medium text-text-primary">{inv.noInvoiceVendor}</span>
                     </span>
                   )}
+                  <StatusPill tone={invoiceMaterialStatus(inv).tone} className="max-md:col-start-1 max-md:row-start-3 max-md:justify-self-start">
+                    {invoiceMaterialStatus(inv).label}
+                  </StatusPill>
+                  <span className="text-text-muted max-md:hidden">{invoiceMaterialStatus(inv).remark}</span>
                   <span className="ml-auto font-mono text-text-muted max-md:col-start-2 max-md:row-start-1">{inv.roll} roll</span>
                   {/* HP saja: tanggal delivery (di desktop ada di rincian invoice). */}
                   <span className="text-right font-sans text-[12px] text-text-muted md:hidden max-md:col-start-2 max-md:row-start-2">Delivery {formatDate(inv.deliveredAt)}</span>
@@ -243,6 +256,7 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
         addBuys: i.addBuys.map((b) => ({ item: b.item, warna: b.warna, beratKg: b.beratKg })),
         colorDetail: i.colorEntries.map((c) => ({ warna: c.warna, lengan: c.lengan, roll: c.rolls.length })),
         roll: i.qtyReady,
+        rollDiterima: Object.values(i.rollArrivals).reduce((n, list) => n + list.filter((r) => r != null).length, 0),
         status: i.status,
         deliveredAt: i.deliveredAt,
         receivedAt: i.receivedAt,

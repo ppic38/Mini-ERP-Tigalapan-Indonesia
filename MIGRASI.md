@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Portal vendor PO Material: status per invoice di rincian (2026-12-11, tanpa migration) [vendor-inv-status]
+Owner: "tambahkan status di sublist ini untuk tau bagaimana statusnya per invoice". Rincian per invoice kembali menampilkan status + keterangannya, dengan aturan yang sama dengan status per MRP [vendor-po-status] tapi dihitung dari roll invoice itu sendiri: sebagian roll diterima = SEBAGIAN DITERIMA (kuning), semua = GOOD RECEIPT (hijau), belum ada = tahap invoice (INVOICED, PAID, DELIVERY ...). Nomor PO tetap tidak ditampilkan. Diuji: tsc, eslint bersih. BELUM di browser.
+
 ## Portal vendor: status PO Produksi & PO Material dirapikan (2026-12-11, tanpa migration) [vendor-po-status]
 Owner (screenshot YOGI 02).
 - PO Produksi Saya: filter No PO disembunyikan. Status (`vendorPoStatusBadge`, hanya portal vendor): tahap bahan dengan warna berbeda (Proses PO/Menunggu invoice abu, Menunggu pembayaran/pengiriman ungu-biru, Dalam pengiriman hijau-toska, Sebagian diterima kuning, Siap produksi ungu) -> PRODUCTION (biru; tidak lagi maju ke DELIVERY/INVOICE/PAID/FULLY PAID) -> SELESAI (hijau) begitu PO di-Close di tab Final Produksi.
