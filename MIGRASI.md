@@ -1,5 +1,12 @@
 # Migrasi Project — Status & Riwayat
 
+## Vendor Produksi: warna yang Finish Good-nya 100% otomatis "Selesai Produksi" (2026-12-11, tanpa migration) [fg-auto-selesai]
+Owner (W39 ABU MUDA 24S · PENDEK, 1320/1320 pcs, semua roll Ditutup): ketika progres FG suatu warna 100%, otomatis tertutup/selesai produksi tanpa klik manual vendor.
+- `fgAutoConfirmCandidates` (derive.ts): MRP x warna x lengan vendor itu yang semua rollnya sudah dicutting (tidak ada yang menunggu cutting/persetujuan cutting), semua roll tertutup, FG tiap size = hasil cutting (tanpa kekurangan/reject), tidak ada roll diterima yang belum diproses, dan belum Selesai Produksi / Final.
+- `ProductionResultPanel` tab Finish Good (portal vendor): saat data berubah (halaman dibuka, roll tertutup otomatis setelah Simpan), grup yang memenuhi syarat diselesaikan lewat `confirmFgDone` yang sama dengan tombol manual. Berlaku untuk semua MRP vendor, jadi warna lama yang sudah 100% ikut terselesaikan saat vendor membuka halaman. Tidak jalan di Mode Sysadmin. Tiap grup dicoba sekali per halaman; galat hanya dicatat di console (tombol manual tetap ada).
+- Warna yang FG-nya kurang dari hasil cutting TETAP manual (kekurangannya jadi reject, perlu keputusan vendor). Roll baru yang masuk sesudahnya tetap bisa diisi (aturan gelombang tidak berubah); Edit FG roll tetap bisa selama belum ada rework/buang sisa.
+- Diuji: tsc, eslint (hanya temuan lama), aturan dengan data contoh (penuh+tertutup = otomatis; FG kurang, roll terbuka, sudah Selesai, roll belum dicutting, roll diterima belum diresting, vendor lain = tidak). BELUM di browser.
+
 ## Validasi qty dikirim vs diinvoice: lacak resi, invoice, dan koli per selisih (2026-12-11, tanpa migration) [validasi-lacak-koli]
 Owner: "bisa kamu buat untuk tau size apa yang tidak cocok? serta informasi kolinya ... biar saya bisa tracking untuk yang selisih itu" (kasus BAYU W45 NAVY: koli 45 resi 12603 dikoreksi PENDEK M 45 -> PANJANG L 45 sesudah invoice diajukan).
 - Invoice vendor hanya menyimpan qty per warna·lengan (tanpa size, tanpa nomor koli/resi), jadi size yang selisih tidak bisa dihitung langsung. Yang ditampilkan: resi dan invoice yang qty-nya berbeda untuk warna·lengan itu, plus isi per size setiap koli di resi tersebut (isi SEKARANG).

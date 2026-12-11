@@ -6219,3 +6219,45 @@ export function warehouseReceivableGroupsCached(...args: Parameters<typeof wareh
   wrgLastArgs = args;
   return wrgLastResult;
 }
+
+/** Warna·lengan yang Finish Good-nya sudah 100% tapi belum "Selesai Produksi" (owner 2026-12-11: "ketika 100% progres FG suatu warna
+ *  maka otomatis tertutup ... vendor tidak perlu klik manual"). Syarat, per MRP x warna x lengan milik vendor ini:
+ *  - sudah ada roll yang dicutting, dan TIDAK ada roll yang masih menunggu: belum diresting, sudah diresting tapi belum dicutting,
+ *    hasil cutting menunggu persetujuan, atau sudah diterima di Good Receive tapi belum diproses;
+ *  - SEMUA roll yang dicutting sudah ditutup dan Finish Good tiap size = hasil cutting size itu (tidak ada kekurangan yang jadi reject);
+ *  - belum Selesai Produksi (fgConfirmedAt) dan belum Final (doneAt).
+ *  Warna yang FG-nya kurang dari hasil cutting tetap diselesaikan manual, karena kekurangannya menjadi reject. */
+export function fgAutoConfirmCandidates(
+  vendorId: string,
+  invoices: RawMaterialInvoice[],
+  batches: ProductionBatch[],
+  metas: ProductionGroupMeta[]
+): { groupKey: string; mrpId: string; warna: string; lengan: Lengan }[] {
+  const mine = batches.filter((b) => b.vendorProduksi === vendorId);
+  const keys = new Map<string, { mrpId: string; warna: string; lengan: Lengan }>();
+  for (const b of mine) if (b.cuttingAt) keys.set(`${b.mrpId}|${b.warna}|${b.lengan}`, { mrpId: b.mrpId, warna: b.warna, lengan: b.lengan });
+  const waitingByMrp = new Map<string, Set<string>>();
+  const waitingOf = (mrpId: string) => {
+    let s = waitingByMrp.get(mrpId);
+    if (!s) {
+      s = new Set(restingCandidateRolls(mrpId, vendorId, invoices, batches).map((r) => `${r.warna}|${r.lengan}`));
+      waitingByMrp.set(mrpId, s);
+    }
+    return s;
+  };
+  const out: { groupKey: string; mrpId: string; warna: string; lengan: Lengan }[] = [];
+  for (const [groupKey, g] of keys) {
+    const meta = productionGroupMetaFor(groupKey, metas, vendorId);
+    if (meta?.fgConfirmedAt || meta?.doneAt) continue;
+    const gb = mine.filter((b) => b.mrpId === g.mrpId && b.warna === g.warna && b.lengan === g.lengan);
+    if (gb.some((b) => !b.cuttingAt || b.cuttingApproval?.status === "PENDING" || !b.closedAt)) continue;
+    const full = gb.every((b) => {
+      const cut = Object.entries(b.sizeQty ?? {}).filter(([, q]) => q > 0);
+      return cut.length > 0 && cut.every(([size, q]) => (b.fgSizeQty?.[size] ?? 0) >= q);
+    });
+    if (!full) continue;
+    if (waitingOf(g.mrpId).has(`${g.warna}|${g.lengan}`)) continue;
+    out.push({ groupKey, mrpId: g.mrpId, warna: g.warna, lengan: g.lengan });
+  }
+  return out;
+}
