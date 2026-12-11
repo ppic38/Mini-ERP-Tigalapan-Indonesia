@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## Portal vendor Good Receive: tabel PO material pakai DataTable (2026-12-11, tanpa migration) [vendor-gr-table]
+Owner: tombol Semua/Delivery/Receiving/Parsial jadi filter; fitur Kolom dengan No PO disembunyikan; header seperti PO Material Saya; No. invoice sehuruf dengan supplier; kolom pertama/terakhir ke pinggir, di antaranya rata tengah; judul kolom satu baris.
+- Tabel PO material (app/vendor-maklon/receiving/page.tsx) diganti `DataTable` (`tidy`, `nowrap`, `singleExpand`, `mobileCards`): filter Status (label pill DELIVERY/RECEIVING/PARSIAL), kolom pertama No. Invoice, No PO di menu Kolom (bawaan tersembunyi). Chip Delivery/Parsial di HP ikut diganti filter.
+- Rincian warna tetap terbuka tepat di bawah baris (klik baris / tombol Lihat Detail), satu baris sekaligus; `ExpandSync` menyamakan baris terbuka dengan `selectedInvoiceId`. Popup HP ditutup lewat `collapseSignal`; Mulai Produksi juga menutup baris.
+- Diuji: tsc, eslint (hanya temuan lama set-state-in-effect di efek code roll). BELUM di browser.
+
 ## Portal vendor PO Material: status per invoice di rincian (2026-12-11, tanpa migration) [vendor-inv-status]
 Owner: "tambahkan status di sublist ini untuk tau bagaimana statusnya per invoice". Rincian per invoice kembali menampilkan status + keterangannya, dengan aturan yang sama dengan status per MRP [vendor-po-status] tapi dihitung dari roll invoice itu sendiri: sebagian roll diterima = SEBAGIAN DITERIMA (kuning), semua = GOOD RECEIPT (hijau), belum ada = tahap invoice (INVOICED, PAID, DELIVERY ...). Nomor PO tetap tidak ditampilkan. Diuji: tsc, eslint bersih. BELUM di browser.
 

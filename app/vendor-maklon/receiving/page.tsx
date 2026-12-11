@@ -1,7 +1,8 @@
 "use client";
 
 import { useSysadminMode } from "@/lib/shell/use-sysadmin-mode";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
 import { alertDialog } from "@/components/ui/confirm-dialog";
 import { AppShell } from "@/components/shell/app-shell";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -79,6 +80,20 @@ function generateCodeRoll(taken: Set<string>): string {
   return code;
 }
 
+/** Menyamakan baris yang dibuka DataTable dengan invoice terpilih halaman ini: dipasang di rincian baris, jadi terpasang = baris terbuka. */
+function ExpandSync({ id, onOpen, onClose, children }: { id: string; onOpen: (id: string) => void; onClose: (id: string) => void; children: ReactNode }) {
+  const handlers = useRef({ onOpen, onClose });
+  useEffect(() => {
+    handlers.current = { onOpen, onClose };
+  });
+  useEffect(() => {
+    const h = handlers.current;
+    h.onOpen(id);
+    return () => h.onClose(id);
+  }, [id]);
+  return <>{children}</>;
+}
+
 function ReceivingContent({ vendorId }: { vendorId: string }) {
   const sysadminMode = useSysadminMode();
   const invoices = useMrpStore((s) => s.invoices);
@@ -93,7 +108,8 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
   // Filter status PO material — default "Semua" (perilaku lama). Sengaja dipisah dari status
   // asli invoice ("DELIVERY"/"RECEIVING") supaya list yang sudah RECEIVING (biasanya jauh lebih
   // banyak) tidak menenggelamkan yang masih DELIVERY dan justru butuh dipantau/ditindaklanjuti.
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "DELIVERY" | "RECEIVING" | "PARSIAL">("ALL");
+  // Dinaikkan untuk menutup rincian baris yang terbuka di tabel PO material (tombol Tutup popup HP).
+  const [collapseSignal, setCollapseSignal] = useState(0);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
   // Revisi 2026-09-23 (owner: "tidak usah dibagi jadi sub tab tipe lengan ... buat ada halaman-
@@ -120,15 +136,6 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
   // hilang begitu roll pertama ditandai meski masih ada roll lain yang belum ditandai.
   const mrpIds = Array.from(new Set(eligible.map((i) => i.mrpId)));
   const mrpInvoicesAll = eligible.filter((i) => i.mrpId === selectedMrpId);
-  const mrpInvoices =
-    statusFilter === "ALL"
-      ? mrpInvoicesAll
-      : statusFilter === "PARSIAL"
-        ? mrpInvoicesAll.filter((i) => rollArrivalStatus(i) === "PARSIAL")
-        : mrpInvoicesAll.filter((i) => i.status === statusFilter);
-  const deliveryCount = mrpInvoicesAll.filter((i) => i.status === "DELIVERY").length;
-  const receivingCount = mrpInvoicesAll.filter((i) => i.status === "RECEIVING").length;
-  const parsialCount = mrpInvoicesAll.filter((i) => rollArrivalStatus(i) === "PARSIAL").length;
   const selectedInvoice = eligible.find((i) => i.id === selectedInvoiceId) ?? null;
   // PO maklon untuk MRP ini yang masih menunggu bahan TAPI bahannya sudah mulai diterima —
   // aksi "Mulai Produksi" sengaja ditaruh di sini (bukan di PO Produksi Saya) supaya begitu
@@ -241,25 +248,27 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
   // tabelnya") -- dulu SELALU set selectedInvoiceId (sekali diklik, tidak bisa ditutup lagi selain
   // pindah pilih invoice lain). Sekarang toggle: klik baris yang SEDANG terbuka lagi -> tutup
   // (selectedInvoiceId dikosongkan), sama seperti pola expand/collapse baris di tabel lain.
-  function pickInvoice(id: string) {
-    if (selectedInvoiceId === id) {
-      setSelectedInvoiceId("");
-      setSelectedWarna("");
-      setDraftCode({});
-      setRollPage(0);
-      return;
-    }
+  // Sejak 2026-12-11 buka/tutup baris diatur DataTable (klik baris); ExpandSync memanggil dua fungsi ini.
+  // Revisi 2026-10-21 (owner: "jangan munculkan popupnya"): membuka baris HANYA menampilkan tabel warna di bawahnya -- popup Terima Material
+  // baru muncul saat tombol Terima/Lihat di baris warna diklik (pickWarna).
+  // Invoice terpilih terbaru untuk closeInvoice (dipanggil dari efek pembersih ExpandSync, bisa setelah baris lain sudah dibuka).
+  const selectedInvoiceRef = useRef("");
+  function openInvoice(id: string) {
+    selectedInvoiceRef.current = id;
     setSelectedInvoiceId(id);
-    const inv = eligible.find((i) => i.id === id);
-    // Revisi 2026-10-21 (owner: "jangan munculkan popupnya"): "Lihat Detail" HANYA membuka tabel warna di bawah baris PO.
-    // Popup Terima Material TIDAK lagi terbuka otomatis untuk warna pertama -- baru muncul saat tombol Terima/Lihat di
-    // baris warna diklik (pickWarna).
-    void inv;
     setSelectedWarna("");
     setDraftCode({});
     setRollPage(0);
     setColorStatusFilter("ALL");
     setColorWarnaQuery("");
+  }
+  function closeInvoice(id: string) {
+    if (selectedInvoiceRef.current !== id) return;
+    selectedInvoiceRef.current = "";
+    setSelectedInvoiceId("");
+    setSelectedWarna("");
+    setDraftCode({});
+    setRollPage(0);
   }
 
   // Revisi 2026-09-20 (owner): TIDAK perlu klik lengan dulu -- begitu warna dipilih, tampilan pertama
@@ -313,6 +322,8 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
   // Produksi"): detail PO + tabel Terima Material ditutup (sama seperti klik "Tutup detail") --
   // dipanggil SEBELUM aksinya (optimistic, PO langsung pindah status) supaya tidak ada jeda tampil.
   function startProduction(maklonPoId: string) {
+    selectedInvoiceRef.current = "";
+    setCollapseSignal((n) => n + 1); // baris PO material yang terbuka ikut ditutup
     setSelectedInvoiceId("");
     setSelectedWarna("");
     setDraftCode({});
@@ -431,6 +442,47 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
     if (i.status === "RECEIVING" && rollArrivalStatus(i) === "PARSIAL") return rollArrivalStatusBadge("PARSIAL");
     return invoiceBadge(i.status);
   }
+
+  const poColumns: ColumnDef<(typeof eligible)[number]>[] = [
+    { key: "noPo", label: "No PO", default: false, render: (i) => i.poId },
+    { key: "supplier", label: "Supplier", default: true, render: (i) => i.supplier },
+    // Satu pill status (DELIVERY / RECEIVING / PARSIAL), lihat invoiceStatusPill.
+    { key: "status", label: "Status", default: true, render: (i) => <StatusPill tone={invoiceStatusPill(i).tone}>{invoiceStatusPill(i).label}</StatusPill> },
+    {
+      key: "roll",
+      label: "Roll diterima",
+      default: true,
+      render: (i) => {
+        const progress = rollArrivalProgress(i);
+        return (
+          <span className={"font-mono " + (progress.arrived < progress.total ? "text-warning-fg" : "text-success-fg")}>
+            {progress.arrived}/{progress.total} roll
+          </span>
+        );
+      },
+    },
+    { key: "tglKirim", label: "Tanggal kirim", default: true, render: (i) => <span className="font-mono text-[11px] text-text-muted">{formatDate(i.deliveredAt)}</span> },
+    { key: "tglTerima", label: "Tanggal terima", default: true, render: (i) => <span className="font-mono text-[11px] text-text-muted">{formatDate(i.receivedAt)}</span> },
+    {
+      key: "target",
+      label: "Target selesai produksi",
+      default: true,
+      render: (i) => (
+        <span className="font-mono text-[11px] text-text-muted">{i.receivedAt ? formatDate(addDays(i.receivedAt, VENDOR_PRODUKSI[vendorId]?.productionLeadDays ?? 7)) : "—"}</span>
+      ),
+    },
+    {
+      key: "aksi",
+      label: "Aksi",
+      default: true,
+      // Klik baris (termasuk tombol ini) membuka/menutup rincian warna.
+      render: (i) => (
+        <Button variant={selectedInvoiceId === i.id ? "muted" : "primary"} size="xs">
+          {selectedInvoiceId === i.id ? "Tutup detail ✕" : "Lihat Detail →"}
+        </Button>
+      ),
+    },
+  ];
 
   // Kartu detail warna PO terpilih -- sekarang ditampilkan TEPAT di bawah baris PO yang diklik (owner 2026-10-21), bukan
   // di bawah seluruh daftar.
@@ -605,127 +657,65 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
       </div>
 
       {selectedMrpId && (
-        <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface-card">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-3">
-            <span className="font-sans text-[13px] font-semibold text-text-primary">PO material — {selectedMrpId}</span>
-            {/* HP: hanya chip Delivery & Parsial; ketuk lagi chip yang aktif = kembali tampil semua (default). */}
-            <div className="vp-chips flex w-full gap-2 md:hidden">
-              {(
-                [
-                  { key: "DELIVERY" as const, label: `Delivery (${deliveryCount})` },
-                  { key: "PARSIAL" as const, label: `Parsial (${parsialCount})` },
-                ]
-              ).map((opt) => (
-                <button
-                  key={opt.key}
-                  onClick={() => setStatusFilter(statusFilter === opt.key ? "ALL" : opt.key)}
-                  className={
-                    "min-h-9 rounded-full border px-3.5 font-sans text-[12.5px] font-semibold " +
-                    (statusFilter === opt.key ? "border-action-primary bg-action-primary text-white" : "border-[#D9E0E8] bg-white text-text-primary")
-                  }
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-wrap gap-1.5 max-md:hidden">
-              {(
-                [
-                  { key: "ALL" as const, label: `Semua (${mrpInvoicesAll.length})` },
-                  { key: "DELIVERY" as const, label: `Delivery (${deliveryCount})` },
-                  { key: "RECEIVING" as const, label: `Receiving (${receivingCount})` },
-                  { key: "PARSIAL" as const, label: `Parsial (${parsialCount})` },
-                ]
-              ).map((opt) => (
-                <button
-                  key={opt.key}
-                  onClick={() => setStatusFilter(opt.key)}
-                  className={
-                    "rounded-md border px-2.5 py-[6px] font-sans text-[11px] font-semibold " +
-                    (statusFilter === opt.key ? "border-action-primary bg-action-primary text-white" : "border-[#CBD5DF] bg-white text-action-primary")
-                  }
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          {/* Item revisi 2026-09-08 (owner: "Hilangkan saja untuk kolom warna" — terlalu padat
-              untuk PO multi-warna, apalagi sekarang detail per-warna sudah ada di ringkasan roll
-              + qty pendek/panjang begitu PO ini dipilih, lihat di bawah). */}
-          <div className="m-hide grid grid-cols-9 gap-x-3 border-b border-border-subtle bg-[#F7F9FB] px-4 py-[9px] font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted">
-            <span>No PO</span>
-            <span>No. Invoice</span>
-            <span>Supplier</span>
-            <span>Status</span>
-            <span className="text-right">Roll diterima</span>
-            <span>Tanggal Kirim</span>
-            <span>Tanggal Terima</span>
-            <span>Target Selesai Produksi</span>
-            <span />
-          </div>
-          {mrpInvoices.length === 0 && (
-            <div className="px-4 py-6 text-center font-sans text-xs text-text-muted">Tidak ada PO dengan status ini.</div>
+        // Owner 2026-12-11: tabel PO material memakai DataTable yang sama dengan PO Material Saya -- filter Status (bukan tombol), menu Kolom
+        // (No PO disembunyikan bawaan), judul satu baris, kolom pertama rata kiri, terakhir rata kanan, di antaranya rata tengah (`tidy`).
+        // Rincian warna tetap terbuka TEPAT di bawah baris (satu baris sekaligus); ExpandSync menyamakan baris yang dibuka dengan selectedInvoiceId.
+        <DataTable
+          key={selectedMrpId}
+          title={`PO material — ${selectedMrpId}`}
+          mobileCards
+          tidy
+          nowrap
+          singleExpand
+          collapseSignal={collapseSignal}
+          columns={poColumns}
+          rows={mrpInvoicesAll}
+          keyOf={(i) => i.id}
+          firstColumnLabel="No. Invoice"
+          firstColumnRender={(i) => (
+            <span>
+              {/* Revisi 2026-09-20 (owner): nomor invoice supplier dari Paying Voucher. Huruf sama dengan nama supplier (owner 2026-12-11). */}
+              {i.noInvoiceVendor || "—"}
+              {uncodedRollCount(i) > 0 && <span className="block font-sans text-[10px] font-semibold text-warning-fg">Wajib isi code roll ({uncodedRollCount(i)} roll)</span>}
+            </span>
           )}
-          {mrpInvoices.map((i) => {
-            const progress = rollArrivalProgress(i);
-            return (
-              <Fragment key={i.id}>
-              <div className="vp-po-row m-stack m-grid2 grid grid-cols-9 items-center gap-x-3 border-b border-[#F1F4F7] px-4 py-[11px] font-sans text-xs text-[#31414F] last:border-b-0">
-                <span className="font-mono font-medium max-md:hidden">{i.poId}</span>
-                {/* Revisi 2026-09-20 (owner): nomor invoice supplier yang diinput Procurement di Paying Voucher
-                    disematkan di daftar PO material ini. */}
-                <span data-label="No. invoice" className="break-all font-mono text-[11px] max-md:col-span-full">
-                  {i.noInvoiceVendor || "—"}
-                  {uncodedRollCount(i) > 0 && <span className="block break-normal font-sans text-[10px] font-semibold text-warning-fg">Wajib isi code roll ({uncodedRollCount(i)} roll)</span>}
-                </span>
-                <span data-label="Supplier">{i.supplier}</span>
-                {/* Item revisi 2026-09-06: sebelumnya 2 pill (status invoice + status kedatangan
-                    roll) tampil berdampingan di baris yang sama — dobel & membingungkan menurut
-                    owner ("tidak perlu ada dua statusnya tampil, buat saja jadi satu"). Cukup 1
-                    pill status invoice (DELIVERY/RECEIVING) yang jadi acuan alur PO; progres
-                    kedatangan roll per-warna sudah cukup terwakili kolom "Roll diterima" di
-                    sebelahnya (angka + warna teks). */}
-                <span data-label="Status">
-                  <StatusPill tone={invoiceStatusPill(i).tone}>{invoiceStatusPill(i).label}</StatusPill>
-                </span>
-                <span data-label="Roll diterima" className={"text-right font-mono " + (progress.arrived < progress.total ? "text-warning-fg" : "text-success-fg")}>
-                  {progress.arrived}/{progress.total} roll
-                </span>
-                <span data-label="Tgl kirim" className="font-mono text-[11px] text-text-muted">{formatDate(i.deliveredAt)}</span>
-                <span data-label="Tgl terima" className="font-mono text-[11px] text-text-muted">{formatDate(i.receivedAt)}</span>
-                <span data-label="Target selesai" className="font-mono text-[11px] text-text-muted">
-                  {i.receivedAt ? formatDate(addDays(i.receivedAt, VENDOR_PRODUKSI[vendorId]?.productionLeadDays ?? 7)) : "—"}
-                </span>
-                <span className="text-right max-md:[&>button]:min-h-11 max-md:[&>button]:w-full max-md:[&>button]:rounded-full max-md:[&>button]:text-[13px]">
-                  <Button onClick={() => pickInvoice(i.id)} variant={selectedInvoiceId === i.id ? "muted" : "primary"} size="xs">
-                    {selectedInvoiceId === i.id ? "Tutup detail ✕" : "Lihat Detail →"}
-                  </Button>
-                </span>
-              </div>
-              {selectedInvoiceId === i.id && colorDetailInner && <div className="border-b border-[#F1F4F7] bg-[#F7F9FB] px-4 py-3.5 max-md:hidden">{colorDetailInner}</div>}
-              {/* HP (owner 2026-11-03): "Lihat Detail" membuka daftar warna sebagai popup; "Lihat" di salah satu warna membuka popup
-                  Terima Material di atasnya (z-50 > z-[45]), ditutup -> kembali ke daftar warna. */}
+          filterDefs={[
+            {
+              label: "Status",
+              options: Array.from(new Set(mrpInvoicesAll.map((i) => invoiceStatusPill(i).label))),
+              test: (i, v) => invoiceStatusPill(i).label === v,
+            },
+          ]}
+          emptyText="Tidak ada PO dengan status ini."
+          renderExpanded={(i) => (
+            <ExpandSync id={i.id} onOpen={openInvoice} onClose={closeInvoice}>
               {selectedInvoiceId === i.id && colorDetailInner && (
-                <div className="fixed inset-0 z-[45] flex items-center justify-center bg-[#0B131B]/45 p-4 md:hidden" onClick={() => pickInvoice(i.id)}>
-                  <div className="flex max-h-[85vh] w-full max-w-[480px] flex-col rounded-2xl bg-white shadow-[0_8px_24px_rgba(11,19,27,.2)]" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-3">
-                      <span className="min-w-0">
-                        <span className="block font-sans text-[11px] text-text-muted">Detail PO material</span>
-                        <span className="block truncate font-mono text-[14px] font-semibold text-text-primary">{i.noInvoiceVendor || i.poId}</span>
-                      </span>
-                      <button onClick={() => pickInvoice(i.id)} className="min-h-9 flex-none rounded-full border border-[#D9E0E8] bg-white px-4 font-sans text-[12.5px] font-semibold text-action-primary">
-                        Tutup
-                      </button>
+                <>
+                  <div className="max-md:hidden">{colorDetailInner}</div>
+                  {/* HP (owner 2026-11-03): daftar warna sebagai popup; "Lihat" di salah satu warna membuka popup Terima Material di atasnya
+                      (z-50 > z-[45]), ditutup -> kembali ke daftar warna. */}
+                  <div className="fixed inset-0 z-[45] flex items-center justify-center bg-[#0B131B]/45 p-4 md:hidden" onClick={() => setCollapseSignal((n) => n + 1)}>
+                    <div className="flex max-h-[85vh] w-full max-w-[480px] flex-col rounded-2xl bg-white shadow-[0_8px_24px_rgba(11,19,27,.2)]" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-3">
+                        <span className="min-w-0">
+                          <span className="block font-sans text-[11px] text-text-muted">Detail PO material</span>
+                          <span className="block truncate font-mono text-[14px] font-semibold text-text-primary">{i.noInvoiceVendor || i.poId}</span>
+                        </span>
+                        <button
+                          onClick={() => setCollapseSignal((n) => n + 1)}
+                          className="min-h-9 flex-none rounded-full border border-[#D9E0E8] bg-white px-4 font-sans text-[12.5px] font-semibold text-action-primary"
+                        >
+                          Tutup
+                        </button>
+                      </div>
+                      <div className="overflow-y-auto px-4 py-3">{colorDetailInner}</div>
                     </div>
-                    <div className="overflow-y-auto px-4 py-3">{colorDetailInner}</div>
                   </div>
-                </div>
+                </>
               )}
-              </Fragment>
-            );
-          })}
-        </div>
+            </ExpandSync>
+          )}
+        />
       )}
 
       {selectedInvoice && (
