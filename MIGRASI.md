@@ -1,5 +1,12 @@
 # Migrasi Project — Status & Riwayat
 
+## Portal vendor: status PO Produksi & PO Material dirapikan (2026-12-11, tanpa migration) [vendor-po-status]
+Owner (screenshot YOGI 02).
+- PO Produksi Saya: filter No PO disembunyikan. Status (`vendorPoStatusBadge`, hanya portal vendor): tahap bahan dengan warna berbeda (Proses PO/Menunggu invoice abu, Menunggu pembayaran/pengiriman ungu-biru, Dalam pengiriman hijau-toska, Sebagian diterima kuning, Siap produksi ungu) -> PRODUCTION (biru; tidak lagi maju ke DELIVERY/INVOICE/PAID/FULLY PAID) -> SELESAI (hijau) begitu PO di-Close di tab Final Produksi.
+- PO Material Saya: filter No PO disembunyikan. Kolom jadi Jumlah roll MRP / Jumlah roll diterima (Good Receive) / Jumlah roll diproduksi (sudah diresting), dihitung per MRP -- dulu "Qty roll produksi" dijumlah per invoice x warna sehingga dobel (mis. 96 dari 86 roll). Status per MRP: ada yang diterima tapi belum semua = SEBAGIAN DITERIMA (kuning), semua = GOOD RECEIPT (hijau), belum ada = tahap invoice paling awal (dulu tahap paling maju, jadi satu invoice diterima membuat seluruh MRP GOOD RECEIPT).
+- Rincian invoice: nama supplier + No. invoice supplier; nomor PO, status, dan remark invoice tidak ditampilkan. Hanya satu No. MRP terbuka sekaligus (`singleExpand`).
+- Diuji: tsc, eslint bersih. BELUM di browser.
+
 ## Vendor Produksi: roll lengkap ditutup otomatis, warna tuntas otomatis Final Produksi (2026-12-11, tanpa migration) [fg-auto-final]
 Owner: DENIM BLUE 24S PJG W40 CECEP masih "Sebagian selesai" padahal reject sudah dirework; "ketika reject sudah dikonfirmasi (dirework sebagian, sisanya reject) otomatis terindikasi selesai produksi, biar tim internal seperti PPIC tahu progres MRP". Status selesai internal (Monitor Ops, ONTIME/DELAY) dibaca dari Final Produksi (done_at), jadi yang diotomatiskan adalah Final. Keputusan owner: Final otomatis, termasuk warna tanpa reject.
 - `ProductionAutoComplete` (baru, dipasang sekali di halaman Produksi vendor, tidak tergantung tab): (1) roll terbuka yang FG-nya lengkap termasuk size tambahan ditutup (`completeOpenRolls`), (2) Selesai Produksi untuk warna 100% (`fgAutoConfirmCandidates`, dipindah dari ProductionResultPanel [fg-auto-selesai]), (3) Final untuk warna yang tuntas (`autoFinalCandidates`). Semua MRP vendor; tidak jalan di Mode Sysadmin; tiap roll/grup dicoba sekali per halaman.

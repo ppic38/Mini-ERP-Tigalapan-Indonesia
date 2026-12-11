@@ -7,7 +7,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
 import { VendorAuthGuard } from "@/components/mrp/vendor-auth-guard";
 import { useMrpStore } from "@/lib/mrp/store";
-import { addDays, compareNewestFirst, formatDate, formatDecimal, invoiceBadge, mrpDetailFor, receivedNotYetProducedRows } from "@/lib/mrp/derive";
+import { addDays, compareNewestFirst, formatDate, formatDecimal, invoiceBadge, mrpDetailFor } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import type { Lengan, RawMaterialInvoice } from "@/lib/mrp/types";
 import { seenPoKey, useMarkPoSeen } from "@/lib/shell/seen-po";
@@ -52,10 +52,7 @@ type InvoiceSub = {
   colorDetail: { warna: string; lengan: Lengan; roll: number }[];
   /** Item tambahan (Rib/Kerah/Manset/dst) invoice ini, dipakai untuk kolom kg per warna. */
   addBuys: { item: string; warna: string; beratKg: number }[];
-  warnaLabel: string;
   roll: number;
-  rollProduksi: number;
-  rollSisa: number;
   status: string;
   deliveredAt?: string;
   receivedAt?: string;
@@ -75,15 +72,35 @@ type Row = {
   poCount: number;
   invoiceCount: number;
   suppliers: string;
+  /** Roll rencana (PO material MRP ini ke vendor ini). */
   totalRoll: number;
   waitingRoll: number;
-  rollProduksi: number;
-  rollSisa: number;
-  status: string;
+  /** Roll yang sudah ditandai diterima di Good Receive. */
+  rollDiterima: number;
+  /** Roll yang sudah diresting (masuk produksi). */
+  rollDiproduksi: number;
+  status: MrpMaterialStatus;
   pos: PoRow[];
 };
 
 const STATUS_RANK = ["WAITING_INVOICE", "INVOICED", "PAID", "DELIVERY", "RECEIVING", "WAITING_PRODUCTION", "PRODUCTION_DONE"];
+
+type MrpMaterialStatus = { label: string; tone: ReturnType<typeof materialStatusBadge>["tone"]; remark: string };
+
+/** Status 1 No. MRP (owner 2026-12-11): dibandingkan jumlah roll MRP vs roll yang sudah diterima. Ada yang diterima tapi belum semua = SEBAGIAN
+ *  DITERIMA (kuning), semua diterima = GOOD RECEIPT (hijau). Belum ada yang diterima: tahap invoice PALING AWAL (yang masih ditunggu), bukan
+ *  yang paling maju -- dulu satu invoice diterima membuat seluruh MRP tampil GOOD RECEIPT walau invoice lain masih INVOICED. */
+function mrpMaterialStatus(totalRoll: number, rollDiterima: number, waitingRoll: number, invoiceStatuses: string[]): MrpMaterialStatus {
+  if (rollDiterima > 0) {
+    return rollDiterima >= totalRoll
+      ? { label: "GOOD RECEIPT", tone: "success", remark: "Semua roll sudah diterima" }
+      : { label: "SEBAGIAN DITERIMA", tone: "warning", remark: `${rollDiterima} dari ${totalRoll} roll sudah diterima` };
+  }
+  const statuses = waitingRoll > 0 || invoiceStatuses.length === 0 ? ["WAITING_INVOICE", ...invoiceStatuses] : invoiceStatuses;
+  const earliest = statuses.reduce((a, b) => (STATUS_RANK.indexOf(b) < STATUS_RANK.indexOf(a) ? b : a), statuses[0]);
+  const badge = earliest === "WAITING_INVOICE" ? { label: "WAITING INVOICE", tone: "warning" as const } : materialStatusBadge(earliest);
+  return { ...badge, remark: REMARK_BY_STATUS[earliest] ?? "—" };
+}
 
 function InvoiceCard({ vendorId, inv }: { vendorId: string; inv: InvoiceSub }) {
   return (
@@ -155,6 +172,7 @@ function InvoiceCard({ vendorId, inv }: { vendorId: string; inv: InvoiceSub }) {
   );
 }
 
+// Rincian per invoice (owner 2026-12-11): tampil nama supplier + No. invoice supplier; nomor PO dan status invoice tidak ditampilkan lagi.
 function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row }) {
   const [openInvoiceId, setOpenInvoiceId] = useState<string | null>(null);
 
@@ -163,8 +181,8 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
       {group.pos.map((po) =>
         po.invoices.length === 0 ? (
           <div key={po.poId} className="rounded-md border border-[#E4E8EE] bg-white px-3 py-2 font-sans text-[11.5px] text-text-muted max-md:rounded-xl max-md:py-3 max-md:text-[13px]">
-            <span className="font-mono font-medium text-text-primary max-md:hidden">{po.poId}</span>
-            <span className="max-md:hidden"> — </span>
+            <span className="font-medium text-text-primary">{po.supplier}</span>
+            <span> — </span>
             {po.waitingRoll} roll masih menunggu diinvoice supplier.
           </div>
         ) : (
@@ -179,21 +197,14 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                 >
                   {/* HP: tanpa drill-down (chevron & rincian disembunyikan). Baris atas: No. invoice + roll; baris bawah: status. */}
                   {isOpen ? <ChevronDown className="h-3.5 w-3.5 flex-none text-text-muted max-md:hidden" /> : <ChevronRight className="h-3.5 w-3.5 flex-none text-text-muted max-md:hidden" />}
-                  {/* Nomor internal sistem (INV-K...) sengaja tidak ditampilkan: tidak dipakai Procurement/Finance maupun vendor.
-                      Yang dikenali semua pihak: nomor PO dan nomor invoice supplier di bawah. */}
-                  <span className={"font-mono " + (inv.noInvoiceVendor ? "max-md:hidden" : "max-md:col-start-1 max-md:row-start-1")}>{po.poId}</span>
+                  {/* Nomor internal sistem (INV-K...) dan nomor PO sengaja tidak ditampilkan; yang dikenali vendor: supplier + No. invoice supplier. */}
+                  <span className={inv.noInvoiceVendor ? "max-md:col-start-1 max-md:row-start-2 max-md:text-text-muted" : "max-md:col-start-1 max-md:row-start-1"}>{po.supplier}</span>
                   {inv.noInvoiceVendor && (
                     <span className="text-text-muted max-md:col-start-1 max-md:row-start-1">
                       <span className="max-md:hidden">No. Invoice: </span>
                       <span className="font-mono font-medium text-text-primary">{inv.noInvoiceVendor}</span>
                     </span>
                   )}
-                  {inv.status === "WAITING_INVOICE" ? (
-                    <StatusPill tone="warning" className="max-md:col-start-1 max-md:row-start-2 max-md:justify-self-start">WAITING INVOICE</StatusPill>
-                  ) : (
-                    <StatusPill tone={materialStatusBadge(inv.status).tone} className="max-md:col-start-1 max-md:row-start-2 max-md:justify-self-start">{materialStatusBadge(inv.status).label}</StatusPill>
-                  )}
-                  <span className="text-text-muted max-md:hidden">{REMARK_BY_STATUS[inv.status] ?? "—"}</span>
                   <span className="ml-auto font-mono text-text-muted max-md:col-start-2 max-md:row-start-1">{inv.roll} roll</span>
                   {/* HP saja: tanggal delivery (di desktop ada di rincian invoice). */}
                   <span className="text-right font-sans text-[12px] text-text-muted md:hidden max-md:col-start-2 max-md:row-start-2">Delivery {formatDate(inv.deliveredAt)}</span>
@@ -222,31 +233,16 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
   // Badge sidebar "PO Material Saya" hilang begitu halaman ini dibuka (lib/shell/seen-po.ts).
   useMarkPoSeen(seenPoKey(vendorId, "po-material"), myPOs.map((p) => p.id));
   const myInvoices = invoices.filter((i) => i.destinationVendor === vendorId);
-  const groupRows = receivedNotYetProducedRows(vendorId, invoices, productionBatches);
-
-  function groupFor(mrpId: string, warna: string, lengan: Lengan) {
-    return groupRows.find((g) => g.mrpId === mrpId && g.warna === warna && g.lengan === lengan);
-  }
 
   const poRows: (PoRow & { mrpId: string })[] = myPOs.map((p) => {
     const poInvoices = myInvoices.filter((i) => i.poId === p.id);
     const invoiceSubs: InvoiceSub[] = poInvoices.map((i) => {
-      // Hanya warna yang benar-benar sudah diterima (roll ditandai diterima di Good Receive) yang dihitung.
-      const receivedColorEntries = i.colorEntries.filter((c) => {
-        const key = c.warna + "|" + c.lengan;
-        return (i.rollArrivals[key] ?? []).some((r) => r != null);
-      });
-      const rollProduksi = receivedColorEntries.reduce((sum, c) => sum + (groupFor(i.mrpId, c.warna, c.lengan)?.used ?? 0), 0);
-      const rollSisa = receivedColorEntries.reduce((sum, c) => sum + (groupFor(i.mrpId, c.warna, c.lengan)?.remaining ?? 0), 0);
       return {
         invoiceId: i.id,
         noInvoiceVendor: i.noInvoiceVendor?.trim() || undefined,
         addBuys: i.addBuys.map((b) => ({ item: b.item, warna: b.warna, beratKg: b.beratKg })),
         colorDetail: i.colorEntries.map((c) => ({ warna: c.warna, lengan: c.lengan, roll: c.rolls.length })),
-        warnaLabel: receivedColorEntries.length > 0 ? receivedColorEntries.map((c) => `${c.warna} · ${c.lengan}`).join(", ") : "Menunggu diterima",
         roll: i.qtyReady,
-        rollProduksi,
-        rollSisa,
         status: i.status,
         deliveredAt: i.deliveredAt,
         receivedAt: i.receivedAt,
@@ -269,20 +265,24 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
   const rows: Row[] = Array.from(new Set(poRows.map((p) => p.mrpId))).map((mrpId): Row => {
     const pos = poRows.filter((p) => p.mrpId === mrpId);
     const allInvoices = pos.flatMap((p) => p.invoices);
-    const status =
-      allInvoices.length > 0
-        ? allInvoices.reduce((best, x) => (STATUS_RANK.indexOf(x.status) > STATUS_RANK.indexOf(best) ? x.status : best), allInvoices[0].status)
-        : "WAITING_INVOICE";
+    const totalRoll = pos.reduce((s, p) => s + p.totalRoll, 0);
+    const waitingRoll = pos.reduce((s, p) => s + p.waitingRoll, 0);
+    // Dihitung langsung per MRP (dulu dijumlah per invoice x warna, sehingga warna yang ada di beberapa invoice terhitung dobel -- mis. 96 roll
+    // diproduksi dari 86 roll PO). Diterima = roll bertanda diterima di Good Receive; diproduksi = roll yang sudah diresting.
+    const rollDiterima = myInvoices
+      .filter((i) => i.mrpId === mrpId)
+      .reduce((s, i) => s + Object.values(i.rollArrivals).reduce((n, list) => n + list.filter((r) => r != null).length, 0), 0);
+    const rollDiproduksi = productionBatches.filter((b) => b.vendorProduksi === vendorId && b.mrpId === mrpId).reduce((s, b) => s + b.qtyRoll, 0);
     return {
       mrpId,
       poCount: pos.length,
       invoiceCount: allInvoices.length,
       suppliers: Array.from(new Set(pos.map((p) => p.supplier))).join(", "),
-      totalRoll: pos.reduce((s, p) => s + p.totalRoll, 0),
-      waitingRoll: pos.reduce((s, p) => s + p.waitingRoll, 0),
-      rollProduksi: allInvoices.reduce((s, x) => s + x.rollProduksi, 0),
-      rollSisa: allInvoices.reduce((s, x) => s + x.rollSisa, 0),
-      status,
+      totalRoll,
+      waitingRoll,
+      rollDiterima,
+      rollDiproduksi,
+      status: mrpMaterialStatus(totalRoll, rollDiterima, waitingRoll, allInvoices.map((x) => x.status)),
       pos,
     };
   });
@@ -294,25 +294,13 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
   // catatan Row/PoRow/InvoiceSub di atas) -- rincian per PO & per invoice dipindah ke expand.
   const columns: ColumnDef<Row>[] = [
     { key: "supplier", label: "Supplier", default: false, render: (r) => r.suppliers },
-    { key: "totalRoll", label: "Total roll PO", default: true, align: "right", render: (r) => r.totalRoll + " roll" },
+    // Owner 2026-12-11: jumlah roll MRP vs diterima vs diproduksi (diresting).
+    { key: "totalRoll", label: "Jumlah roll MRP", default: true, align: "right", render: (r) => r.totalRoll + " roll" },
     { key: "waitingRoll", label: "Belum diinvoice", default: false, align: "right", render: (r) => (r.waitingRoll > 0 ? r.waitingRoll + " roll" : "—") },
-    // Revisi 2026-09-19: "Qty roll receiving" (total roll yang pernah diterima) diganti "Qty roll
-    // stock" = roll yang sudah diterima tapi belum dipakai produksi (rollSisa, dulunya kolom
-    // "Sisa roll material" yang disembunyikan -- digabung ke sini supaya tidak dobel).
-    { key: "rollSisa", label: "Qty roll stock", default: true, align: "right", render: (r) => r.rollSisa },
-    { key: "rollProduksi", label: "Qty roll produksi", default: true, align: "right", render: (r) => r.rollProduksi },
-    {
-      key: "status",
-      label: "Status",
-      default: true,
-      render: (r) =>
-        r.status === "WAITING_INVOICE" ? (
-          <StatusPill tone="warning">WAITING INVOICE</StatusPill>
-        ) : (
-          <StatusPill tone={materialStatusBadge(r.status).tone}>{materialStatusBadge(r.status).label}</StatusPill>
-        ),
-    },
-    { key: "remark", label: "Remark", default: false, render: (r) => REMARK_BY_STATUS[r.status] ?? "—" },
+    { key: "rollDiterima", label: "Jumlah roll diterima", default: true, align: "right", render: (r) => r.rollDiterima },
+    { key: "rollDiproduksi", label: "Jumlah roll diproduksi", default: true, align: "right", render: (r) => r.rollDiproduksi },
+    { key: "status", label: "Status", default: true, render: (r) => <StatusPill tone={r.status.tone}>{r.status.label}</StatusPill> },
+    { key: "remark", label: "Remark", default: false, render: (r) => r.status.remark },
     { key: "poCount", label: "Jumlah PO", default: false, align: "right", render: (r) => r.poCount },
     { key: "invoiceCount", label: "Jumlah Invoice", default: false, align: "right", render: (r) => r.invoiceCount },
   ];
@@ -340,11 +328,11 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
         firstColumnRender={(r) => <span className="font-mono">{r.mrpId}</span>}
         filterDefs={[
           { label: "No MRP", options: Array.from(new Set(rows.map((r) => r.mrpId))), test: (r, v) => r.mrpId === v },
-          { label: "No PO", options: Array.from(new Set(poRows.map((p) => p.poId))), test: (r, v) => r.pos.some((p) => p.poId === v) },
-          // Filter memakai nama yang sama dengan lencana (RECEIVING tampil "GOOD RECEIPT").
-          { label: "Status", options: Array.from(new Set(rows.map((r) => materialStatusBadge(r.status).label))), test: (r, v) => materialStatusBadge(r.status).label === v },
+          { label: "Status", options: Array.from(new Set(rows.map((r) => r.status.label))), test: (r, v) => r.status.label === v },
         ]}
         emptyText="Belum ada PO material yang disetujui Finance untuk vendor Anda."
+        // Hanya satu No. MRP terbuka sekaligus (owner 2026-12-11): membuka MRP lain menutup yang sebelumnya.
+        singleExpand
         renderExpanded={(r) => (
           <>
             {/* HP saja: judul pop-up rincian (lihat .vp-pop di globals.css). */}

@@ -15,7 +15,7 @@ import { VendorAuthGuard } from "@/components/mrp/vendor-auth-guard";
 import { useMrpStore } from "@/lib/mrp/store";
 import { addDays, formatDate, formatPcs, formatRupiah, maklonKategoriBreakdown, maklonMaterialStageBadge, maklonPoBadgeWithApproval, maklonPoDisplayStatus, materialReceivedForMaklon, mrpDetailFor, compareNewestFirst } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
-import type { AduanPolaRow, MaklonPO } from "@/lib/mrp/types";
+import type { AduanPolaRow, MaklonPO, MaterialPO, RawMaterialInvoice, VendorInvoice } from "@/lib/mrp/types";
 import type { MrpDetail } from "@/lib/mrp/store";
 import { seenPoKey, useMarkPoSeen } from "@/lib/shell/seen-po";
 import { KategoriBanner } from "@/components/vendor-maklon/kategori-banner";
@@ -394,6 +394,31 @@ function KategoriTargetPanel({ rows, detail, vendorId, mrpId, jenis }: { rows: A
 /** Baris tabel PO Produksi vendor: satu PO, atau gabungan PO awal + susulan (qty & nilai sudah dijumlah, `parts` = PO aslinya urut kirim). */
 type MergedPO = MaklonPO & { parts: MaklonPO[] };
 
+/** Warna lencana per tahap bahan di portal vendor (owner 2026-12-11: "statusnya berbeda-beda warnanya"). */
+const MATERIAL_STAGE_TONE: Record<string, PillTone> = {
+  "PROSES PO MATERIAL": "neutral",
+  "MENUNGGU INVOICE MATERIAL": "neutral",
+  "MENUNGGU PEMBAYARAN MATERIAL": "locked",
+  "MENUNGGU PENGIRIMAN MATERIAL": "locked",
+  "MATERIAL DALAM PENGIRIMAN": "active",
+  "MATERIAL SEBAGIAN DITERIMA": "warning",
+  "SIAP PRODUKSI": "rework",
+};
+
+/** Status PO Produksi di portal vendor (owner 2026-12-11): tahap bahan selagi menunggu material, lalu PRODUCTION -- tidak lagi maju ke
+ *  DELIVERY/INVOICE/PAID (tagihan dilihat di Invoice & Payment) -- dan SELESAI begitu PO di-Close di tab Final Produksi. Hanya tampilan. */
+function vendorPoStatusBadge(p: MergedPO, vendorInvoices: VendorInvoice[], materialPOs: MaterialPO[], invoices: RawMaterialInvoice[]): { label: string; tone: PillTone } {
+  // Close PO (tab Final Produksi) menutup satu PO per MRP x vendor; PO susulan yang digabung ikut dianggap selesai.
+  if (p.parts.some((x) => x.closedAt)) return { label: "SELESAI", tone: "success" };
+  const stage = maklonMaterialStageBadge(p, vendorInvoices, materialPOs, invoices);
+  if (stage) return { label: stage.label, tone: MATERIAL_STAGE_TONE[stage.label] ?? stage.tone };
+  const base = maklonPoBadgeWithApproval(p, vendorInvoices);
+  if (p.qty === 0 || !p.approved) return base;
+  const status = maklonPoDisplayStatus(p, vendorInvoices);
+  if (status === "FULL_WAITING_MATERIAL" || status === "PARTIAL_WAITING_MATERIAL") return base;
+  return { label: "PRODUCTION", tone: "info" };
+}
+
 function PoProduksiContent({ vendorId }: { vendorId: string }) {
   const maklonPOs = useMrpStore((s) => s.maklonPOs);
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
@@ -521,8 +546,8 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
       label: "Status",
       default: true,
       render: (p) => {
-        // Selagi menunggu bahan: status mengikuti tahap bahan MRP yang sama (lihat maklonMaterialStageBadge); selain itu badge biasa.
-        const badge = maklonMaterialStageBadge(p, vendorInvoices, materialPOs, invoices) ?? maklonPoBadgeWithApproval(p, vendorInvoices);
+        // Tahap bahan -> PRODUCTION -> SELESAI (Close PO), lihat vendorPoStatusBadge.
+        const badge = vendorPoStatusBadge(p, vendorInvoices, materialPOs, invoices);
         return <StatusPill tone={badge.tone}>{badge.label}</StatusPill>;
       },
     },
@@ -712,11 +737,10 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
         )}
         filterDefs={[
           { label: "No MRP", options: Array.from(new Set(myPOs.map((p) => p.mrpId))), test: (p, v) => p.mrpId === v },
-          { label: "No PO", options: Array.from(new Set(myPOs.flatMap((p) => p.parts.map((x) => x.id)))), test: (p, v) => p.parts.some((x) => x.id === v) },
           {
             label: "Status",
-            options: Array.from(new Set(myPOs.map((p) => (maklonMaterialStageBadge(p, vendorInvoices, materialPOs, invoices) ?? maklonPoBadgeWithApproval(p, vendorInvoices)).label))),
-            test: (p, v) => (maklonMaterialStageBadge(p, vendorInvoices, materialPOs, invoices) ?? maklonPoBadgeWithApproval(p, vendorInvoices)).label === v,
+            options: Array.from(new Set(myPOs.map((p) => vendorPoStatusBadge(p, vendorInvoices, materialPOs, invoices).label))),
+            test: (p, v) => vendorPoStatusBadge(p, vendorInvoices, materialPOs, invoices).label === v,
           },
         ]}
         emptyText="Belum ada PO produksi yang disetujui Finance untuk vendor Anda."
