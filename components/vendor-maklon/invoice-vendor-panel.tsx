@@ -36,6 +36,7 @@ import {
   vendorInvoiceFinalAmount,
   vendorInvoicePaymentStatus,
 } from "@/lib/mrp/derive";
+import { compareSize } from "@/lib/mrp/sizeOrder";
 import type { Lengan, Usia } from "@/lib/mrp/types";
 
 /** Satu NOMOR resi = satu kelompok = satu invoice (owner 2026-11-11), walau koli-kolinya tersimpan di beberapa resi_group_id (lihat resiNumberKey). */
@@ -82,6 +83,7 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
   const [expandedInvoiceId, setExpandedInvoiceId] = useState("");
   const [expandedMrpKey, setExpandedMrpKey] = useState("");
   const [expandedWarnaKey, setExpandedWarnaKey] = useState("");
+  const [expandedReconKey, setExpandedReconKey] = useState("");
   // Revisi 2026-09-24 (owner: "apa bisa detail seperti [Riwayat pengiriman]?"): expand/collapse
   // rincian isi koli per item di kartu "Siap diajukan invoice" -- pola & komponen SAMA PERSIS dengan
   // "Riwayat pengiriman" di app/vendor-maklon/pengiriman/page.tsx (ItemsDetailPanel, koli-items-detail.tsx).
@@ -254,15 +256,75 @@ export function InvoiceVendorPanel({ vendorId }: { vendorId: string }) {
                     <span className={"text-right font-semibold " + (diff === 0 ? "text-success-fg" : "text-danger-fg")}>{diff === 0 ? "cocok" : (diff > 0 ? "+" : "") + formatPcs(diff)}</span>
                     <span className="text-right text-text-muted">{formatPcs(r.shippedNotInvoiced)}</span>
                   </div>
-                  {r.mismatches.map((m) => (
-                    <div key={m.label} className="grid grid-cols-5 gap-2 pb-1 pl-3 font-mono text-[10.5px] text-danger-fg">
-                      <span className="col-span-1 truncate" title={m.label}>{m.label}</span>
-                      <span className="text-right">{formatPcs(m.shipped)}</span>
-                      <span className="text-right">{formatPcs(m.invoiced)}</span>
-                      <span className="text-right">{formatPcs(m.invoiced - m.shipped)}</span>
-                      <span />
-                    </div>
-                  ))}
+                  {r.mismatches.map((m) => {
+                    const reconKey = r.mrpId + "|" + m.label;
+                    const open = expandedReconKey === reconKey;
+                    return (
+                      <Fragment key={m.label}>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedReconKey(open ? "" : reconKey)}
+                          className="grid w-full grid-cols-5 gap-2 pb-1 pl-3 text-left font-mono text-[10.5px] text-danger-fg hover:bg-[#FFF5F5]"
+                          title="Lihat resi dan koli yang selisih"
+                        >
+                          <span className="col-span-1 flex min-w-0 items-center gap-1">
+                            {open ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+                            <span className="truncate" title={m.label}>{m.label}</span>
+                          </span>
+                          <span className="text-right">{formatPcs(m.shipped)}</span>
+                          <span className="text-right">{formatPcs(m.invoiced)}</span>
+                          <span className="text-right">{formatPcs(m.invoiced - m.shipped)}</span>
+                          <span className="text-right font-sans text-[10px] text-text-muted">{open ? "Tutup" : "Lacak koli"}</span>
+                        </button>
+                        {open && (
+                          <div className="mb-2 ml-3 space-y-2 rounded-md border border-[#F4D7D7] bg-[#FFFAFA] px-3 py-2 font-sans text-[11px] text-[#31414F]">
+                            {m.traces.length === 0 && <div className="text-text-muted">Resi yang selisih tidak bisa dilacak dari data koli dan invoice.</div>}
+                            {m.traces.map((t, ti) => (
+                              <div key={t.noResi + "|" + (t.invoiceId ?? "") + "|" + ti}>
+                                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                                  <span className="font-semibold">Resi {t.noResi}</span>
+                                  <span className="text-text-muted">{t.invoiceId ? `Invoice ${t.invoiceId}${t.invoiceDate ? " · " + formatDate(t.invoiceDate) : ""}` : "Invoice tidak ditemukan"}</span>
+                                  <span className="font-mono">
+                                    dikirim {formatPcs(t.shipped)} · diinvoice {formatPcs(t.invoiced)} ·{" "}
+                                    <span className="font-semibold text-danger-fg">selisih {(t.invoiced - t.shipped > 0 ? "+" : "") + formatPcs(t.invoiced - t.shipped)}</span>
+                                  </span>
+                                </div>
+                                {t.kolis.length > 0 ? (
+                                  <div className="mt-1 overflow-hidden rounded border border-[#EEF1F4] bg-white">
+                                    <div className="grid grid-cols-[70px_100px_1fr_60px] gap-2 bg-[#F7F9FB] px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-text-muted">
+                                      <span>No. koli</span>
+                                      <span>Tgl kirim</span>
+                                      <span>Isi per size (sekarang)</span>
+                                      <span className="text-right">Qty</span>
+                                    </div>
+                                    {t.kolis.map((k) => (
+                                      <div key={k.koliId} className="grid grid-cols-[70px_100px_1fr_60px] gap-2 border-t border-[#F1F4F7] px-2 py-1 font-mono text-[11px]">
+                                        <span className="font-semibold">{k.noKoli}</span>
+                                        <span>{formatDate(k.deliveredAt)}</span>
+                                        <span>
+                                          {[...k.sizes]
+                                            .sort((a, b) => compareSize(a.size, b.size))
+                                            .map((s) => `${s.size} ${formatPcs(s.qty)}`)
+                                            .join(" · ")}
+                                        </span>
+                                        <span className="text-right">{formatPcs(k.qty)}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div className="mt-0.5 text-text-muted">Tidak ada koli warna ini di resi tersebut, tetapi invoicenya menagih {formatPcs(t.invoiced)} pcs.</div>
+                                )}
+                              </div>
+                            ))}
+                            <div className="text-[10.5px] leading-[1.5] text-text-muted">
+                              Invoice mencatat qty per warna·lengan (tanpa size dan nomor koli). Rincian size di atas adalah isi koli sekarang; bandingkan dengan barang fisik untuk
+                              menemukan koli yang isinya berubah sesudah invoice diajukan.
+                            </div>
+                          </div>
+                        )}
+                      </Fragment>
+                    );
+                  })}
                 </div>
               );
             })}

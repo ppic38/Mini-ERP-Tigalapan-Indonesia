@@ -3625,8 +3625,50 @@ export type ShipmentInvoiceReconRow = {
   /** Qty ditagihkan di koli yang sudah Delivery tapi invoicenya belum diajukan. */
   shippedNotInvoiced: number;
   /** Selisih per warna/lengan/usia antara yang dikirim (sudah diajukan invoice) dan yang diinvoice. */
-  mismatches: { label: string; shipped: number; invoiced: number }[];
+  mismatches: { label: string; shipped: number; invoiced: number; traces: ReconTrace[] }[];
 };
+
+/** Isi satu koli untuk satu warna·lengan yang selisih: qty per size (isi koli SEKARANG). */
+export type ReconTraceKoli = { koliId: string; noKoli: string; deliveredAt?: string; qty: number; sizes: { size: string; qty: number }[] };
+
+/** Pelacakan selisih per resi (owner 2026-12-11): resi mana dan invoice mana yang tidak sama untuk satu warna·lengan, plus koli-kolinya.
+ *  Invoice vendor tidak menyimpan nomor resi maupun size, jadi invoice dipasangkan ke resi lewat isinya (lihat `pairInvoicesToResi`). */
+export type ReconTrace = { noResi: string; resiInvoicedAt?: string; invoiceId?: string; invoiceDate?: string; shipped: number; invoiced: number; kolis: ReconTraceKoli[] };
+
+/** Pasangkan tiap invoice vendor ke grup resi yang sudah diajukan invoice. Satu nomor resi = satu invoice (submitResiGroupInvoiceAction), tetapi invoice tidak
+ *  menyimpan nomor resinya, jadi dipasangkan lewat isi: (1) isi persis sama, lalu (2) irisan qty terbesar, seri dipecah oleh tanggal pengajuan yang sama.
+ *  Pasangan tahap (2) adalah perkiraan terbaik -- cukup untuk melacak resi yang isinya berubah sesudah diajukan. */
+function pairInvoicesToResi(
+  groups: { key: string; date?: string; lines: Map<string, number> }[],
+  invoices: { id: string; date?: string; lines: Map<string, number> }[]
+): Map<string, string> {
+  const same = (a: Map<string, number>, b: Map<string, number>) => a.size === b.size && Array.from(a).every(([k, q]) => b.get(k) === q);
+  const overlap = (a: Map<string, number>, b: Map<string, number>) => Array.from(a).reduce((n, [k, q]) => n + Math.min(q, b.get(k) ?? 0), 0);
+  const pair = new Map<string, string>(); // resi key -> invoice id
+  const freeGroups = new Set(groups.map((g) => g.key));
+  const rest: typeof invoices = [];
+  for (const inv of invoices) {
+    const g = groups.find((x) => freeGroups.has(x.key) && same(x.lines, inv.lines));
+    if (g) {
+      pair.set(g.key, inv.id);
+      freeGroups.delete(g.key);
+    } else rest.push(inv);
+  }
+  for (const inv of rest) {
+    let best: { key: string; score: number; sameDate: boolean } | null = null;
+    for (const g of groups) {
+      if (!freeGroups.has(g.key)) continue;
+      const score = overlap(g.lines, inv.lines);
+      const sameDate = !!g.date && g.date === inv.date;
+      if (score > 0 && (!best || score > best.score || (score === best.score && sameDate && !best.sameDate))) best = { key: g.key, score, sameDate };
+    }
+    if (best) {
+      pair.set(best.key, inv.id);
+      freeGroups.delete(best.key);
+    }
+  }
+  return pair;
+}
 
 /** Validasi qty: yang DIKIRIM (koli Delivery, sudah diajukan invoice) vs yang DIINVOICEKAN, per MRP, plus daftar warna/lengan yang
  *  tidak cocok. Reject tidak ditagihkan sehingga tidak ikut dihitung. Seharusnya selalu cocok (invoice dibuat dari koli yang sama);
@@ -3651,17 +3693,81 @@ export function shipmentInvoiceReconciliation(vendorProduksi: string, kolis: Del
       add(invoiced, invoiceLineKey(l.mrpId, l.warna, l.lengan, l.usia), l.qty);
     }
   }
+  // Pelacakan per resi hanya dihitung kalau ada selisih (jarang), supaya halaman tidak bertambah berat saat semua cocok.
+  let tracesOf: ((key: string) => ReconTrace[]) | null = null;
+  const traceFor = (key: string): ReconTrace[] => {
+    if (!tracesOf) tracesOf = buildReconTraces(vendorProduksi, kolis, vendorInvoices);
+    return tracesOf(key);
+  };
   const rows: ShipmentInvoiceReconRow[] = [];
   for (const mrpId of Array.from(mrpIds).sort()) {
     const prefix = mrpId + "|";
     const sumOf = (m: Map<string, number>) => Array.from(m.entries()).filter(([k]) => k.startsWith(prefix)).reduce((n, [, q]) => n + q, 0);
     const keys = new Set([...shipped.keys(), ...invoiced.keys()].filter((k) => k.startsWith(prefix)));
     const mismatches = Array.from(keys)
-      .map((k) => ({ label: k.slice(prefix.length).split("|").filter(Boolean).join(" · "), shipped: shipped.get(k) ?? 0, invoiced: invoiced.get(k) ?? 0 }))
-      .filter((m) => m.shipped !== m.invoiced);
+      .filter((k) => (shipped.get(k) ?? 0) !== (invoiced.get(k) ?? 0))
+      .map((k) => ({ label: k.slice(prefix.length).split("|").filter(Boolean).join(" · "), shipped: shipped.get(k) ?? 0, invoiced: invoiced.get(k) ?? 0, traces: traceFor(k) }));
     rows.push({ mrpId, shippedInvoiced: sumOf(shipped), invoiced: sumOf(invoiced), shippedNotInvoiced: sumOf(pending), mismatches });
   }
   return rows;
+}
+
+/** Bangun pelacak selisih per resi untuk satu vendor: kunci baris invoice (`invoiceLineKey`) -> resi + invoice yang qty-nya tidak sama, beserta koli
+ *  dan isi per size. Invoice yang tidak punya pasangan resi juga dilaporkan (resi "—"). */
+function buildReconTraces(vendorProduksi: string, kolis: DeliveryKoli[], vendorInvoices: VendorInvoice[]): (key: string) => ReconTrace[] {
+  type Group = { key: string; noResi: string; date?: string; resiInvoicedAt?: string; kolis: DeliveryKoli[]; lines: Map<string, number> };
+  const groups = new Map<string, Group>();
+  for (const k of kolis) {
+    if (k.vendorProduksi !== vendorProduksi || !k.deliveredAt || !k.resiInvoicedAt) continue;
+    const key = resiNumberKey(k);
+    const g: Group = groups.get(key) ?? { key, noResi: k.noResi?.trim() || "—", date: k.resiInvoicedAt.slice(0, 10), resiInvoicedAt: k.resiInvoicedAt, kolis: [], lines: new Map() };
+    g.kolis.push(k);
+    for (const it of k.items.filter(isBillableKoliItem)) {
+      const lk = invoiceLineKey(k.mrpId, it.warna, it.lengan, it.usia);
+      g.lines.set(lk, (g.lines.get(lk) ?? 0) + it.qty);
+    }
+    groups.set(key, g);
+  }
+  const invs = vendorInvoices
+    .filter((inv) => inv.vendorProduksi === vendorProduksi)
+    .map((inv) => {
+      const lines = new Map<string, number>();
+      for (const l of inv.lines) {
+        const lk = invoiceLineKey(l.mrpId, l.warna, l.lengan, l.usia);
+        lines.set(lk, (lines.get(lk) ?? 0) + l.qty);
+      }
+      return { id: inv.id, date: inv.submittedAt?.slice(0, 10), lines };
+    });
+  const groupList = Array.from(groups.values());
+  const pair = pairInvoicesToResi(groupList, invs);
+  const invById = new Map(invs.map((i) => [i.id, i]));
+  const paired = new Set(pair.values());
+  return (key: string) => {
+    const out: ReconTrace[] = [];
+    for (const g of groupList) {
+      const inv = pair.has(g.key) ? invById.get(pair.get(g.key)!) : undefined;
+      const s = g.lines.get(key) ?? 0;
+      const i = inv?.lines.get(key) ?? 0;
+      if (s === i) continue;
+      const kolisOut: ReconTraceKoli[] = [];
+      for (const k of g.kolis) {
+        const sizes = new Map<string, number>();
+        for (const it of k.items.filter(isBillableKoliItem)) {
+          if (invoiceLineKey(k.mrpId, it.warna, it.lengan, it.usia) === key) sizes.set(it.size, (sizes.get(it.size) ?? 0) + it.qty);
+        }
+        const qty = Array.from(sizes.values()).reduce((n, q) => n + q, 0);
+        if (qty > 0) kolisOut.push({ koliId: k.id, noKoli: k.noKoli, deliveredAt: k.deliveredAt, qty, sizes: Array.from(sizes, ([size, q]) => ({ size, qty: q })) });
+      }
+      kolisOut.sort((a, b) => compareTextNumeric(a.noKoli, b.noKoli));
+      out.push({ noResi: g.noResi, resiInvoicedAt: g.resiInvoicedAt, invoiceId: inv?.id, invoiceDate: inv?.date, shipped: s, invoiced: i, kolis: kolisOut });
+    }
+    for (const inv of invs) {
+      if (paired.has(inv.id)) continue;
+      const i = inv.lines.get(key) ?? 0;
+      if (i > 0) out.push({ noResi: "—", invoiceId: inv.id, invoiceDate: inv.date, shipped: 0, invoiced: i, kolis: [] });
+    }
+    return out;
+  };
 }
 
 export type KoliBreakdownRow = { koliId: string; noKoli: string; deliveredAt?: string; qty: number };

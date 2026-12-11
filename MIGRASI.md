@@ -1,5 +1,12 @@
 # Migrasi Project — Status & Riwayat
 
+## Validasi qty dikirim vs diinvoice: lacak resi, invoice, dan koli per selisih (2026-12-11, tanpa migration) [validasi-lacak-koli]
+Owner: "bisa kamu buat untuk tau size apa yang tidak cocok? serta informasi kolinya ... biar saya bisa tracking untuk yang selisih itu" (kasus BAYU W45 NAVY: koli 45 resi 12603 dikoreksi PENDEK M 45 -> PANJANG L 45 sesudah invoice diajukan).
+- Invoice vendor hanya menyimpan qty per warna·lengan (tanpa size, tanpa nomor koli/resi), jadi size yang selisih tidak bisa dihitung langsung. Yang ditampilkan: resi dan invoice yang qty-nya berbeda untuk warna·lengan itu, plus isi per size setiap koli di resi tersebut (isi SEKARANG).
+- `shipmentInvoiceReconciliation` (derive.ts): tiap baris selisih membawa `traces` (`buildReconTraces`). Invoice dipasangkan ke resi lewat isinya (`pairInvoicesToResi`): isi persis sama dulu, lalu irisan qty terbesar dengan tanggal pengajuan sama sebagai pemecah seri. Hanya dihitung saat ada selisih.
+- `invoice-vendor-panel.tsx`: baris selisih bisa diklik ("Lacak koli") -> Resi, Invoice, dikirim/diinvoice/selisih, tabel koli (No. koli, tanggal kirim, isi per size, qty).
+- Diuji: tsc (bersih), eslint (hanya temuan lama), uji logika dengan data contoh kasus NAVY (resi 12603 -> koli 42 L 240 + koli 45 L 45 vs invoice 240). BELUM di browser.
+
 ## Entitas hanya diisi Finance: sistem dan Procurement tidak lagi mengisi entitas; PO Level 1-2 dipilih entitasnya di Payment (2026-12-10, tanpa migration) [entitas-finance]
 Owner: "jangan sampai ada tim procurement atau sistem itu isi entitas ... hanya user finance yang bisa isi entitas". Dulu sistem mengisi entitas pertama secara abjad (CV TIGALAPAN SUKSES INDO) saat MRP diimport dan PO dibuat; PO Level 1-2 (sampai Rp 50 juta) disetujui tanpa lewat Finance sehingga entitas bawaan itu terbawa ke PV.
 - **Tanpa isian otomatis**: import MRP, Buat PO (`sendPoToFinanceAction`), Perubahan MRP (tambah warna), dan import migrasi MRP Sysadmin tidak lagi mengisi entitas. Entitas di baris material tidak dipakai lagi untuk PO baru.
