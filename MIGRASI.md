@@ -2,6 +2,8 @@
 
 ## Finance Riwayat PO Material: tabel rincian warna gaya Procurement (2026-12-12, tanpa migration) [finance-po-detail]
 Owner: tabel detail di panel samping Finance mengikuti Purchase Order Procurement. `renderHistoryDetail` (po-material-panel.tsx) kini tabel sungguhan dengan gaya yang sama dengan `materialPoColorBreakdown` Procurement: header gelap, garis tiap kolom/baris, Warna dan Lengan kolom terpisah, baris Total biru. Kolom khusus Finance (Rib/Kerah/Manset, Harga/Kg, Nilai Material dan Biaya Maklon estimasi, Entitas) tetap ada. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
+## Finance Riwayat PO Material: lurus teks vendor + warna status (2026-12-12, tanpa migration) [finance-po-align]
+Owner: teks vendor (CECEP, YOGI 02) tidak lurus dengan nama kelompok di atasnya; status dua warna (hijau Paid, kuning Unpaid). `spreadAlign` kini juga memakai indent daun yang sama dengan `tidy` (teks baris mulai tepat di bawah nama kelompok induk); warna label Paid hijau, Unpaid kuning (sebelumnya biru/ungu). Diuji: tsc. BELUM di browser.
 
 ## Finance Riwayat PO Material: label status gaya Riwayat PV (2026-12-12, tanpa migration) [finance-po-status-stack]
 Owner: tampilan status seperti Riwayat PV Procurement, tidak ada dua status dalam satu baris. Label selebar sama (110 px), bergaris tipis, satu status per baris (jumlah ditulis kalau kelompok berisi lebih dari satu status), Unpaid ungu dan Paid biru. Hanya tampilan di tabel ini. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.

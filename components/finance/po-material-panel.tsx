@@ -250,10 +250,10 @@ export function PoMaterialPanel() {
   const vendorLabel = (p: MaterialPO) => VENDOR_PRODUKSI[p.vendorProduksi]?.name ?? p.vendorProduksi;
   // Status kolom Riwayat (owner 2026-12-12): hanya sudah dibayar atau belum (materialPoPaymentStatus).
   const statusOf = (p: MaterialPO) =>
-    materialPoPaymentStatus(p, invoices) === "PAID" ? { tone: "info" as const, label: "Paid" } : { tone: "rework" as const, label: "Unpaid" };
+    materialPoPaymentStatus(p, invoices) === "PAID" ? { tone: "success" as const, label: "Paid" } : { tone: "warning" as const, label: "Unpaid" };
   // Gaya label status sama dengan Riwayat PV Procurement (owner 2026-12-12): selebar sama, bergaris tipis, satu status per baris (jumlah ditulis
-  // kalau satu kelompok berisi lebih dari satu status). Unpaid ungu, Paid biru.
-  const statusPill = (label: string, tone: "info" | "rework", text: string = label) => (
+  // kalau satu kelompok berisi lebih dari satu status). Unpaid kuning, Paid hijau (owner 2026-12-12).
+  const statusPill = (label: string, tone: "success" | "warning", text: string = label) => (
     <StatusPill key={label} tone={tone} className="w-[110px] justify-center whitespace-nowrap border border-current/40">
       {text}
     </StatusPill>
@@ -296,11 +296,11 @@ export function PoMaterialPanel() {
         const entries = Array.from(counts).sort((a, b) => STATUS_URUTAN.indexOf(a[0]) - STATUS_URUTAN.indexOf(b[0]));
         return (
           <span className="inline-flex flex-col items-end gap-1 align-middle">
-            {entries.map(([label, n]) => statusPill(label, label === "Paid" ? "info" : "rework", entries.length > 1 ? `${n} ${label}` : label))}
+            {entries.map(([label, n]) => statusPill(label, label === "Paid" ? "success" : "warning", entries.length > 1 ? `${n} ${label}` : label))}
           </span>
         );
       },
-      render: (p) => statusPill(statusOf(p).label, statusOf(p).tone === "info" ? "info" : "rework"),
+      render: (p) => statusPill(statusOf(p).label, statusOf(p).tone),
     },
   ];
   // Rincian warna PO: tabel yang sama gayanya dengan rincian PO Material di Purchase Order Procurement (owner 2026-12-12): header gelap, garis tiap

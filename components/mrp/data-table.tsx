@@ -254,7 +254,8 @@ export function DataTable<T>({
    *  sub-kelompok di dalamnya tetap bebas dibuka bersamaan. Tidak diisi = semua kelompok bebas dibuka seperti biasa. */
   singleOpenTop?: boolean;
   /** Opsional (owner 2026-12-12): hanya perataan "rapi" tanpa efek lain milik `tidy` -- kolom pertama rata kiri, kolom terakhir rata kanan, kolom di antaranya
-   *  rata tengah (judul dan isi; `align` kolom diabaikan). Tidak diisi = `align` per kolom seperti biasa. */
+   *  rata tengah (judul dan isi; `align` kolom diabaikan). Saat dikelompokkan, teks baris di bawah kelompok mulai tepat di bawah nama kelompok
+   *  induknya. Tidak diisi = `align` per kolom seperti biasa. */
   spreadAlign?: boolean;
   /** Opsional: kelompok bawaan saat tabel dibuka (label filter, urut per tingkat), mis. ["No. MRP", "Supplier"]. Favorit
    *  bawaan pengguna tetap didahulukan. Pengguna bisa melepasnya lewat keping Kelompok. */
@@ -611,7 +612,7 @@ export function DataTable<T>({
   const hasAggregate = visibleColumns.some((c) => c.aggregate);
   const alignOf = (c: ColumnDef<T>, i: number) => (!(tidy || spreadAlign) ? c.align : i === visibleColumns.length - 1 ? "right" : "center");
   // Mode rapi: teks baris di bawah kelompok mulai tepat di bawah nama kelompok induknya (20 px tepi + 18 px per tingkat + 22 px ikon panah).
-  const leafIndent = tidy && groupDefs.length > 0 ? 20 + (groupDefs.length - 1) * 18 + 22 : undefined;
+  const leafIndent = (tidy || spreadAlign) && groupDefs.length > 0 ? 20 + (groupDefs.length - 1) * 18 + 22 : undefined;
   // Mode rapi: latar per tingkat (kelompok teratas putih, tiap tingkat di bawahnya sedikit lebih abu).
   const levelBg = (level: number) => ["bg-white", "bg-[#F7F9FB]", "bg-[#F2F4F7]"][Math.min(level, 2)];
   // Mode rapi: membuka satu kelompok menutup kelompok lain; induknya tetap terbuka.
