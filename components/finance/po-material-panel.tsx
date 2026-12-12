@@ -303,51 +303,72 @@ export function PoMaterialPanel() {
       render: (p) => statusPill(statusOf(p).label, statusOf(p).tone === "info" ? "info" : "rework"),
     },
   ];
+  // Rincian warna PO: tabel yang sama gayanya dengan rincian PO Material di Purchase Order Procurement (owner 2026-12-12): header gelap, garis tiap
+  // kolom dan baris, Warna dan Lengan di kolom sendiri, baris Total biru. Kolom khusus Finance (Rib/Kerah/Manset, nilai material dan biaya maklon
+  // estimasi) tetap ada.
   const renderHistoryDetail = (p: MaterialPO) => {
     const showKerahManset = poHasKerahManset(p, mrpDetails);
-    const gridColsClass = showKerahManset ? "grid-cols-9" : "grid-cols-7";
+    const kg = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
+    const sel = "border-b border-r border-[#CBD5DF] px-3 py-2 last:border-r-0";
+    const selTotal = "border-r border-t-2 border-r-[#CBD5DF] border-t-accent-blue px-3 py-2 last:border-r-0";
+    const headers: { label: string; right: boolean }[] = [
+      { label: "Warna", right: false },
+      { label: "Lengan", right: false },
+      { label: "Roll", right: true },
+      { label: "Rib (kg)", right: true },
+      ...(showKerahManset ? [{ label: "Kerah (kg)", right: true }, { label: "Manset (kg)", right: true }] : []),
+      { label: "Harga/Kg", right: true },
+      { label: "Nilai Material (estimasi)", right: true },
+      { label: "Biaya Maklon (estimasi)", right: true },
+      { label: "Entitas", right: false },
+    ];
+    // Kolom penyela baris Total (setelah Roll, sebelum Nilai Material): Rib, [Kerah, Manset], Harga/Kg.
+    const gapCols = 2 + (showKerahManset ? 2 : 0);
     return (
-      <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white">
-        <div className={`grid ${gridColsClass} gap-x-2 bg-[#F2F4F7] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted`}>
-          <span>Warna / lengan</span>
-          <span className="text-right">Roll</span>
-          <span className="text-right">Rib (kg)</span>
-          {showKerahManset && <span className="text-right">Kerah (kg)</span>}
-          {showKerahManset && <span className="text-right">Manset (kg)</span>}
-          <span className="text-right">Harga/Kg</span>
-          <span className="text-right">Nilai material (estimasi)</span>
-          <span className="text-right">Biaya maklon (estimasi)</span>
-          <span>Entitas</span>
-        </div>
-        {p.colorBreakdown.map((c, i) => {
-          const hargaPerKg = hargaPerKgForColor(p.supplier, c, hargaKain, hargaKainPks);
-          return (
-            <div key={i} className={`grid ${gridColsClass} items-center gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F]`}>
-              <span className="font-medium">
-                {c.warna} · {c.lengan}
-              </span>
-              <span className="text-right font-mono">{c.rollCount}</span>
-              <span className="text-right font-mono">{ribKgForColor(p.mrpId, c, mrpDetails).toLocaleString("id-ID", { maximumFractionDigits: 2 })}</span>
-              {showKerahManset && <span className="text-right font-mono">{kerahKgForColor(p.mrpId, c, mrpDetails).toLocaleString("id-ID", { maximumFractionDigits: 2 })}</span>}
-              {showKerahManset && <span className="text-right font-mono">{mansetKgForColor(p.mrpId, c, mrpDetails).toLocaleString("id-ID", { maximumFractionDigits: 2 })}</span>}
-              <span className="text-right font-mono">{hargaPerKg != null ? formatRupiah(hargaPerKg) : "—"}</span>
-              <span className="text-right font-mono">{formatRupiah(materialLineValue(p, c, hargaKain, hargaKainPks))}</span>
-              <span className="text-right font-mono">{formatRupiah(maklonFeeForColorLine(p, c, maklonPOs, mrpDetails))}</span>
-              <span>{c.entitas ?? "—"}</span>
-            </div>
-          );
-        })}
-        <div className={`grid ${gridColsClass} gap-x-2 border-t-2 border-accent-blue bg-info-bg px-3 py-1.5 font-sans text-[11.5px] font-semibold text-info-fg`}>
-          <span>Subtotal PO {poDisplayNo(p.id, p.entity)}</span>
-          <span className="text-right font-mono">{p.rollCount} roll</span>
-          <span />
-          {showKerahManset && <span />}
-          {showKerahManset && <span />}
-          <span />
-          <span className="text-right font-mono">{formatRupiah(p.amount)}</span>
-          <span className="text-right font-mono">{formatRupiah(maklonValueOf(p))}</span>
-          <span />
-        </div>
+      <div className="overflow-hidden rounded-md border border-[#CBD5DF] bg-white">
+        <table className="w-full border-collapse font-sans text-[11.5px] text-[#31414F]">
+          <thead>
+            <tr className="bg-[#0E1525] text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+              {headers.map((h) => (
+                <th key={h.label} className={"border-r border-[#334155] px-3 py-2.5 font-semibold last:border-r-0 " + (h.right ? "text-right" : "text-left")}>
+                  {h.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {p.colorBreakdown.map((c, i) => {
+              const hargaPerKg = hargaPerKgForColor(p.supplier, c, hargaKain, hargaKainPks);
+              return (
+                <tr key={i}>
+                  <td className={sel + " font-medium"}>{c.warna}</td>
+                  <td className={sel}>{c.lengan}</td>
+                  <td className={sel + " text-right font-mono"}>{c.rollCount}</td>
+                  <td className={sel + " text-right font-mono"}>{kg(ribKgForColor(p.mrpId, c, mrpDetails))}</td>
+                  {showKerahManset && <td className={sel + " text-right font-mono"}>{kg(kerahKgForColor(p.mrpId, c, mrpDetails))}</td>}
+                  {showKerahManset && <td className={sel + " text-right font-mono"}>{kg(mansetKgForColor(p.mrpId, c, mrpDetails))}</td>}
+                  <td className={sel + " text-right font-mono"}>{hargaPerKg != null ? formatRupiah(hargaPerKg) : "—"}</td>
+                  <td className={sel + " text-right font-mono"}>{formatRupiah(materialLineValue(p, c, hargaKain, hargaKainPks))}</td>
+                  <td className={sel + " text-right font-mono"}>{formatRupiah(maklonFeeForColorLine(p, c, maklonPOs, mrpDetails))}</td>
+                  <td className={sel}>{c.entitas ?? "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="bg-info-bg font-semibold text-info-fg">
+              <td className={selTotal}>Total</td>
+              <td className={selTotal} />
+              <td className={selTotal + " text-right font-mono"}>{Math.round(p.colorBreakdown.reduce((n, c) => n + c.rollCount, 0) * 100) / 100}</td>
+              {Array.from({ length: gapCols }, (_, i) => (
+                <td key={i} className={selTotal} />
+              ))}
+              <td className={selTotal + " text-right font-mono"}>{formatRupiah(p.amount)}</td>
+              <td className={selTotal + " text-right font-mono"}>{formatRupiah(maklonValueOf(p))}</td>
+              <td className={selTotal} />
+            </tr>
+          </tfoot>
+        </table>
       </div>
     );
   };
