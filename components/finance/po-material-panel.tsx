@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DataTable, aggSum, aggTally, type ColumnDef } from "@/components/mrp/data-table";
+import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
 import Link from "next/link";
 import { StatusPill } from "@/components/ui/status-pill";
 import { poApprovalState } from "@/lib/mrp/poApproval";
@@ -250,7 +250,15 @@ export function PoMaterialPanel() {
   const vendorLabel = (p: MaterialPO) => VENDOR_PRODUKSI[p.vendorProduksi]?.name ?? p.vendorProduksi;
   // Status kolom Riwayat (owner 2026-12-12): hanya sudah dibayar atau belum (materialPoPaymentStatus).
   const statusOf = (p: MaterialPO) =>
-    materialPoPaymentStatus(p, invoices) === "PAID" ? { tone: "success" as const, label: "Paid" } : { tone: "warning" as const, label: "Unpaid" };
+    materialPoPaymentStatus(p, invoices) === "PAID" ? { tone: "info" as const, label: "Paid" } : { tone: "rework" as const, label: "Unpaid" };
+  // Gaya label status sama dengan Riwayat PV Procurement (owner 2026-12-12): selebar sama, bergaris tipis, satu status per baris (jumlah ditulis
+  // kalau satu kelompok berisi lebih dari satu status). Unpaid ungu, Paid biru.
+  const statusPill = (label: string, tone: "info" | "rework", text: string = label) => (
+    <StatusPill key={label} tone={tone} className="w-[110px] justify-center whitespace-nowrap border border-current/40">
+      {text}
+    </StatusPill>
+  );
+  const STATUS_URUTAN = ["Unpaid", "Paid"];
   const mrpOrder = new Map(
     approved
       .map((p) => p.mrpId)
@@ -260,7 +268,6 @@ export function PoMaterialPanel() {
   );
   const historyRows = [...approved].sort((a, b) => (mrpOrder.get(a.mrpId) ?? 0) - (mrpOrder.get(b.mrpId) ?? 0));
   const maklonValueOf = (p: MaterialPO) => p.colorBreakdown.reduce((a, c) => a + maklonFeeForColorLine(p, c, maklonPOs, mrpDetails), 0);
-  const statusToneByLabel = new Map(historyRows.map((p) => [statusOf(p).label, statusOf(p).tone] as const));
   const historyColumns: ColumnDef<MaterialPO>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (p) => <SysadminActionsBar compact actions={materialPoCorrections(p)} /> },
     { key: "mrp", label: "No. MRP", default: false, render: (p) => <span className="font-mono">{p.mrpId}</span> },
@@ -282,16 +289,18 @@ export function PoMaterialPanel() {
       key: "status",
       label: "Status",
       default: true,
-      // Baris kelompok (No. MRP / Supplier): jumlah PO per status, mis. "5 Good Receipt" dan "2 Menunggu Finance" (owner 2026-12-12).
-      aggregate: aggTally(
-        (p) => statusOf(p).label,
-        (label, count) => (
-          <StatusPill tone={statusToneByLabel.get(label) ?? "neutral"}>
-            {count} {label}
-          </StatusPill>
-        )
-      ),
-      render: (p) => <StatusPill tone={statusOf(p).tone}>{statusOf(p).label}</StatusPill>,
+      // Baris kelompok (No. MRP / Supplier): satu label per status di baris sendiri, mis. "12 Unpaid" lalu "5 Paid" (owner 2026-12-12).
+      aggregate: (rows: MaterialPO[]) => {
+        const counts = new Map<string, number>();
+        for (const r of rows) counts.set(statusOf(r).label, (counts.get(statusOf(r).label) ?? 0) + 1);
+        const entries = Array.from(counts).sort((a, b) => STATUS_URUTAN.indexOf(a[0]) - STATUS_URUTAN.indexOf(b[0]));
+        return (
+          <span className="inline-flex flex-col items-end gap-1 align-middle">
+            {entries.map(([label, n]) => statusPill(label, label === "Paid" ? "info" : "rework", entries.length > 1 ? `${n} ${label}` : label))}
+          </span>
+        );
+      },
+      render: (p) => statusPill(statusOf(p).label, statusOf(p).tone === "info" ? "info" : "rework"),
     },
   ];
   const renderHistoryDetail = (p: MaterialPO) => {

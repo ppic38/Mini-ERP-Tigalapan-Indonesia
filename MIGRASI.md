@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Finance Riwayat PO Material: label status gaya Riwayat PV (2026-12-12, tanpa migration) [finance-po-status-stack]
+Owner: tampilan status seperti Riwayat PV Procurement, tidak ada dua status dalam satu baris. Label selebar sama (110 px), bergaris tipis, satu status per baris (jumlah ditulis kalau kelompok berisi lebih dari satu status), Unpaid ungu dan Paid biru. Hanya tampilan di tabel ini. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
+
 ## Finance Riwayat PO Material: perataan kolom + status Paid/Unpaid (2026-12-12, tanpa migration) [finance-po-paid]
 Owner: kolom paling kiri rata kiri, paling kanan rata kanan, di antaranya rata tengah (judul dan isi); status hanya Unpaid / Paid.
 - `DataTable` prop baru `spreadAlign`: hanya perataan kiri-tengah-kanan (tanpa efek lain milik `tidy`, jadi kelompok Supplier tetap bebas dibuka).
