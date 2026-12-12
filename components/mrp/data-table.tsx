@@ -240,6 +240,7 @@ export function DataTable<T>({
   openView,
   tidy,
   singleOpenTop,
+  spreadAlign,
 }: {
   /** Opsional: tampilan saat tabel dibuka dari tautan (mis. klik sel dashboard), MENGALAHKAN favorit bawaan pengguna: filter dan
    *  kelompok. Hanya dibaca saat tabel dibuat. Tidak diisi = perilaku biasa. */
@@ -252,6 +253,9 @@ export function DataTable<T>({
   /** Opsional (owner 2026-12-12): hanya satu kelompok TINGKAT TERATAS yang terbuka sekaligus -- membuka satu menutup yang lain (beserta isinya);
    *  sub-kelompok di dalamnya tetap bebas dibuka bersamaan. Tidak diisi = semua kelompok bebas dibuka seperti biasa. */
   singleOpenTop?: boolean;
+  /** Opsional (owner 2026-12-12): hanya perataan "rapi" tanpa efek lain milik `tidy` -- kolom pertama rata kiri, kolom terakhir rata kanan, kolom di antaranya
+   *  rata tengah (judul dan isi; `align` kolom diabaikan). Tidak diisi = `align` per kolom seperti biasa. */
+  spreadAlign?: boolean;
   /** Opsional: kelompok bawaan saat tabel dibuka (label filter, urut per tingkat), mis. ["No. MRP", "Supplier"]. Favorit
    *  bawaan pengguna tetap didahulukan. Pengguna bisa melepasnya lewat keping Kelompok. */
   defaultGroupBy?: string[];
@@ -605,7 +609,7 @@ export function DataTable<T>({
   const visibleColumns = [...inUserOrder(columns.filter((c) => !c.sysadmin && visible.has(c.key))), ...(sysadminMode ? columns.filter((c) => c.sysadmin) : [])];
   const fullSpan = visibleColumns.length + 1 + (renderExpanded || onRowClick ? 1 : 0);
   const hasAggregate = visibleColumns.some((c) => c.aggregate);
-  const alignOf = (c: ColumnDef<T>, i: number) => (!tidy ? c.align : i === visibleColumns.length - 1 ? "right" : "center");
+  const alignOf = (c: ColumnDef<T>, i: number) => (!(tidy || spreadAlign) ? c.align : i === visibleColumns.length - 1 ? "right" : "center");
   // Mode rapi: teks baris di bawah kelompok mulai tepat di bawah nama kelompok induknya (20 px tepi + 18 px per tingkat + 22 px ikon panah).
   const leafIndent = tidy && groupDefs.length > 0 ? 20 + (groupDefs.length - 1) * 18 + 22 : undefined;
   // Mode rapi: latar per tingkat (kelompok teratas putih, tiap tingkat di bawahnya sedikit lebih abu).

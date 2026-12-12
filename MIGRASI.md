@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## Finance Riwayat PO Material: perataan kolom + status Paid/Unpaid (2026-12-12, tanpa migration) [finance-po-paid]
+Owner: kolom paling kiri rata kiri, paling kanan rata kanan, di antaranya rata tengah (judul dan isi); status hanya Unpaid / Paid.
+- `DataTable` prop baru `spreadAlign`: hanya perataan kiri-tengah-kanan (tanpa efek lain milik `tidy`, jadi kelompok Supplier tetap bebas dibuka).
+- Status = `materialPoPaymentStatus` (derive.ts): PAID kalau semua roll PO sudah diinvoice dan tiap invoice sudah dibayar (bukan WAITING_INVOICE dan bukan `invoiceAwaitingPayment`); selain itu UNPAID (belum diinvoice, sebagian roll diinvoice, atau ada invoice menunggu bayar). Baris kelompok MRP/Supplier menampilkan jumlah PO per status. Rantai persetujuan (L1/L3/L4) tidak lagi ditampilkan di kolom ini.
+- Diuji: tsc, eslint (hanya temuan lama), aturan Paid/Unpaid dengan 7 contoh. BELUM di browser.
+
 ## Finance PO Approval > PO Material: tabel Riwayat dirapikan (2026-12-12, tanpa migration) [finance-po-riwayat]
 Owner: kolom No PO disembunyikan (menu Kolom), hanya satu kelompok No. MRP terbuka sekaligus (sub-kelompok Supplier bebas), "Roll" jadi "Jumlah Roll Material", baris kelompok MRP/Supplier menampilkan beberapa status (jumlah PO per status, `aggTally`), "Nilai" jadi "Nilai Material" + kolom baru "Nilai Maklon Produksi".
 - `DataTable` prop baru `singleOpenTop` (hanya tingkat teratas; tabel lain tidak berubah).

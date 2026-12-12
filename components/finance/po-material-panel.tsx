@@ -4,8 +4,7 @@ import { useEffect, useState } from "react";
 import { DataTable, aggSum, aggTally, type ColumnDef } from "@/components/mrp/data-table";
 import Link from "next/link";
 import { StatusPill } from "@/components/ui/status-pill";
-import { poApprovalState, poApprovalSummary } from "@/lib/mrp/poApproval";
-import { ApprovalChain } from "@/components/mrp/po-approval-queue";
+import { poApprovalState } from "@/lib/mrp/poApproval";
 import { useMrpStore } from "@/lib/mrp/store";
 import {
   compareNewestFirst,
@@ -14,11 +13,10 @@ import {
   hargaKainRate,
   hargaKainRateInfo,
   maklonFeeForColorLine,
-  materialPoFullStatus,
-  materialPoFullStatusBadge,
   mrpDetailFor,
   poDisplayNo,
   isSyntheticSupplier,
+  materialPoPaymentStatus,
 } from "@/lib/mrp/derive";
 import { countPendingMaterialPoForMrp, pendingMarker } from "@/lib/shell/badges";
 import { ROLL_KG_ESTIMATE, VENDOR_PRODUKSI } from "@/lib/mrp/seed";
@@ -96,10 +94,6 @@ export function PoMaterialPanel() {
   // "dilempar" ke Finance tidak pernah berubah. Sekarang pakai fungsi status gabungan yang sama
   // dengan Procurement (material-tracking, po-approval).
   const invoices = useMrpStore((s) => s.invoices);
-  const productionBatches = useMrpStore((s) => s.productionBatches);
-  const productionResults = useMrpStore((s) => s.productionResults);
-  const deliveryKolis = useMrpStore((s) => s.deliveryKolis);
-  const vendorInvoices = useMrpStore((s) => s.vendorInvoices);
   // Dulu ada konstanta ENTITIES lokal terpisah di sini (["PT Garmen Nusantara", "PT Adikarya"])
   // yang TIDAK SINKRON dengan ENTITAS_LIST di lib/mrp/seed.ts (daftar entitas berbeda!) — sekarang
   // keduanya pakai entitasList di store sebagai satu-satunya sumber (lihat Master Data > Finance).
@@ -252,13 +246,11 @@ export function PoMaterialPanel() {
     for (const po of pos) chooseEntityBulk(po.id, entitas);
   }
 
-  function approvedStatusBadge(p: MaterialPO) {
-    return materialPoFullStatusBadge(materialPoFullStatus(p, invoices, productionBatches, productionResults, mrpDetails, deliveryKolis, vendorInvoices, maklonPOs));
-  }
-
   // Riwayat PO Material (pola PPIC): satu tabel bersama, kelompok bawaan No MRP > Supplier, rincian warna di panel samping.
   const vendorLabel = (p: MaterialPO) => VENDOR_PRODUKSI[p.vendorProduksi]?.name ?? p.vendorProduksi;
-  const statusOf = (p: MaterialPO) => (p.approved ? approvedStatusBadge(p) : { tone: "warning" as const, label: poApprovalSummary(poApprovalState(p)) });
+  // Status kolom Riwayat (owner 2026-12-12): hanya sudah dibayar atau belum (materialPoPaymentStatus).
+  const statusOf = (p: MaterialPO) =>
+    materialPoPaymentStatus(p, invoices) === "PAID" ? { tone: "success" as const, label: "Paid" } : { tone: "warning" as const, label: "Unpaid" };
   const mrpOrder = new Map(
     approved
       .map((p) => p.mrpId)
@@ -299,12 +291,7 @@ export function PoMaterialPanel() {
           </StatusPill>
         )
       ),
-      render: (p) => (
-        <div className="flex flex-col gap-1">
-          <StatusPill tone={statusOf(p).tone}>{statusOf(p).label}</StatusPill>
-          <ApprovalChain state={poApprovalState(p)} />
-        </div>
-      ),
+      render: (p) => <StatusPill tone={statusOf(p).tone}>{statusOf(p).label}</StatusPill>,
     },
   ];
   const renderHistoryDetail = (p: MaterialPO) => {
@@ -666,6 +653,7 @@ export function PoMaterialPanel() {
           firstColumnRender={(p) => <span className="font-medium">{vendorLabel(p)}</span>}
           defaultGroupBy={["No. MRP", "Supplier"]}
           singleOpenTop
+          spreadAlign
           filterDefs={[
             { label: "No. MRP", options: Array.from(mrpOrder.keys()), test: (p, v) => p.mrpId === v },
             { label: "Supplier", options: Array.from(new Set(historyRows.map((p) => p.supplier))).sort(), test: (p, v) => p.supplier === v },

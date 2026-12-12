@@ -1610,6 +1610,14 @@ export function invoiceAwaitingPayment(i: Pick<RawMaterialInvoice, "status" | "e
   return i.status === "INVOICED" || (!!i.earlyRelease && !i.paidAt);
 }
 
+/** Status bayar 1 PO material (owner 2026-12-12, Riwayat PO Material Finance): "PAID" kalau SEMUA roll PO sudah diinvoice dan setiap invoice-nya sudah
+ *  dibayar; selain itu "UNPAID" (belum diinvoice, sebagian roll diinvoice, atau ada invoice yang masih menunggu pembayaran). Hanya dua keadaan. */
+export function materialPoPaymentStatus(po: Pick<MaterialPO, "id" | "rollCount" | "invoicedRolls">, invoices: RawMaterialInvoice[]): "PAID" | "UNPAID" {
+  const mine = invoices.filter((i) => i.poId === po.id && i.status !== "WAITING_INVOICE");
+  if (mine.length === 0 || po.invoicedRolls < po.rollCount) return "UNPAID";
+  return mine.every((i) => !invoiceAwaitingPayment(i)) ? "PAID" : "UNPAID";
+}
+
 export function invoiceBadge(status: RawMaterialInvoice["status"]) {
   const map: Record<
     RawMaterialInvoice["status"],
