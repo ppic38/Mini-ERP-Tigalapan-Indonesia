@@ -1,12 +1,12 @@
 "use client";
 
 import { Fragment, useEffect, useState } from "react";
-import { StatusPill } from "@/components/ui/status-pill";
+import { StatusPill, type PillTone } from "@/components/ui/status-pill";
+import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
 import { Button } from "@/components/ui/button";
 import { MaklonPoWarnaLenganTable } from "@/components/mrp/maklon-po-warna-lengan-table";
 import { aduanRowsOfPo } from "@/lib/mrp/exportPoExcel";
 import { poApprovalState } from "@/lib/mrp/poApproval";
-import { ApprovalChain } from "@/components/mrp/po-approval-queue";
 import { useMrpStore } from "@/lib/mrp/store";
 import { compareNewestFirst, formatPcs, formatRupiah, maklonPoBadgeWithApproval } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
@@ -33,13 +33,6 @@ export function PoMaklonPanel() {
   // memang tidak menggunakan entitas sama sekali (lihat catatan kolom "aksi"/comment di kolom
   // entitas versi lama).
   const [selectedMrpId, setSelectedMrpId] = useState<string>("");
-
-  // Item revisi 2026-09-17 (owner: "bungkus/grouping tabel Semua PO Vendor Produksi seperti di PO
-  // Approval Material") -- dulu DataTable flat 1 baris per PO. Sekarang tabel pohon 2 tingkat
-  // (No MRP -> Vendor Produksi, leaf = 1 PO), gaya visual sama dengan tree Purchase Order.
-  const [expandedMrpAll, setExpandedMrpAll] = useState<string | null>(null);
-  const [expandedVendorAll, setExpandedVendorAll] = useState<string | null>(null);
-  const [expandedPoAll, setExpandedPoAll] = useState<string | null>(null);
 
   // Daftar PO pending: vendor produksi (tingkat 1) -> PO (tingkat 2, klik = detail warna/lengan).
   // Set (bukan single string) supaya beberapa vendor bisa dibuka bersamaan buat dibandingkan.
@@ -104,48 +97,125 @@ export function PoMaklonPanel() {
 
   const recentCancellations = maklonPOs.flatMap((p) => p.cancelledLines.map((c) => ({ po: p, c })));
 
-  // Pohon 2 tingkat untuk "Semua PO Vendor Produksi": No MRP -> Vendor Produksi (leaf = 1 PO) --
-  // sama pola dengan tree PO Material Finance (po-material-panel.tsx), tidak ada level Supplier
-  // (Maklon tidak punya supplier terpisah).
-  // Item revisi 2026-09-18 (owner: "tabel ini rencananya buat detect PO Maklon apa yang SUDAH
-  // diapprove Finance, jangan simpan yang belum diapprove") -- dulu ikut PO yang masih menunggu
-  // approval (statusnya tampil "WAITING APPROVAL" di sini juga, duplikat dengan daftar pending di
-  // atas). Sekarang cuma PO yang `approved` yang masuk sini -- PO yang belum di-approve HANYA
-  // muncul di daftar approval di atas, bukan lagi di tree read-only ini.
+  // "Semua PO Vendor Produksi" (owner 2026-12-12): satu DataTable bersama dengan gaya sama seperti Riwayat PO Material -- kelompok No. MRP > Vendor Produksi,
+  // hanya satu MRP terbuka sekaligus, kolom rata kiri/tengah/kanan, status berlabel selebar sama, rincian warna di panel samping.
+  // Cuma PO yang sudah di-approve Finance (PO yang belum di-approve hanya muncul di daftar approval di atas).
   const approvedMaklonPOs = maklonPOs.filter((p) => p.approved);
-  const allMrpSummaries = (() => {
-    const map = new Map<string, MaklonPO[]>();
-    for (const p of approvedMaklonPOs) {
-      if (!map.has(p.mrpId)) map.set(p.mrpId, []);
-      map.get(p.mrpId)!.push(p);
-    }
-    return Array.from(map.entries())
-      .map(([mrpId, pos]) => ({
-        mrpId,
-        pos,
-        vendorCount: new Set(pos.map((p) => p.vendorProduksi)).size,
-        totalQty: pos.reduce((sum, p) => sum + p.qty, 0),
-        totalNilai: pos.reduce((sum, p) => sum + p.amount, 0),
-      }))
-      .sort((a, b) => compareNewestFirst(mrpDetails.find((d) => d.mrp.id === a.mrpId)?.dates?.created, a.mrpId, mrpDetails.find((d) => d.mrp.id === b.mrpId)?.dates?.created, b.mrpId));
-  })();
-
-  function allVendorSummariesForMrp(pos: MaklonPO[]) {
-    const map = new Map<string, MaklonPO[]>();
-    for (const p of pos) {
-      if (!map.has(p.vendorProduksi)) map.set(p.vendorProduksi, []);
-      map.get(p.vendorProduksi)!.push(p);
-    }
-    return Array.from(map.entries())
-      .map(([vendor, ps]) => ({
-        vendor,
-        vendorName: VENDOR_PRODUKSI[vendor]?.name ?? vendor,
-        pos: ps,
-        totalQty: ps.reduce((sum, p) => sum + p.qty, 0),
-        totalNilai: ps.reduce((sum, p) => sum + p.amount, 0),
-      }))
-      .sort((a, b) => a.vendorName.localeCompare(b.vendorName, "id-ID"));
-  }
+  const vendorNameOf = (p: MaklonPO) => VENDOR_PRODUKSI[p.vendorProduksi]?.name ?? p.vendorProduksi;
+  const mrpOrder = new Map(
+    approvedMaklonPOs
+      .map((p) => p.mrpId)
+      .filter((v, i, arr) => arr.indexOf(v) === i)
+      .sort((a, b) => compareNewestFirst(mrpDetails.find((d) => d.mrp.id === a)?.dates?.created, a, mrpDetails.find((d) => d.mrp.id === b)?.dates?.created, b))
+      .map((id, i) => [id, i] as const)
+  );
+  const historyRows = [...approvedMaklonPOs].sort((a, b) => (mrpOrder.get(a.mrpId) ?? 0) - (mrpOrder.get(b.mrpId) ?? 0) || vendorNameOf(a).localeCompare(vendorNameOf(b), "id-ID") || a.id.localeCompare(b.id));
+  const statusOf = (p: MaklonPO) => maklonPoBadgeWithApproval(p, vendorInvoices);
+  // Label status selebar sama, bergaris tipis, satu per baris (jumlah ditulis kalau satu kelompok berisi lebih dari satu status).
+  const statusPill = (label: string, tone: PillTone, text: string = label) => (
+    <StatusPill key={label} tone={tone} className="w-[150px] justify-center whitespace-nowrap border border-current/40">
+      {text}
+    </StatusPill>
+  );
+  const historyColumns: ColumnDef<MaklonPO>[] = [
+    { key: "mrp", label: "No. MRP", default: false, render: (p) => <span className="font-mono">{p.mrpId}</span> },
+    { key: "vendor", label: "Vendor Produksi", default: false, render: (p) => vendorNameOf(p) },
+    {
+      key: "qty",
+      label: "Qty",
+      default: true,
+      align: "right",
+      aggregate: aggSum((p) => p.qty, (n) => <span className="font-semibold">{formatPcs(n)} pcs</span>),
+      render: (p) => <span className="font-mono">{formatPcs(p.qty)} pcs</span>,
+    },
+    {
+      key: "nilai",
+      label: "Nilai",
+      default: true,
+      align: "right",
+      aggregate: aggSum((p) => p.amount, (n) => <span className="font-semibold">{formatRupiah(n)}</span>),
+      render: (p) => <span className="font-mono">{formatRupiah(p.amount)}</span>,
+    },
+    {
+      key: "status",
+      label: "Status",
+      default: true,
+      aggregate: (rows: MaklonPO[]) => {
+        const counts = new Map<string, { n: number; tone: PillTone }>();
+        for (const r of rows) {
+          const b = statusOf(r);
+          const cur = counts.get(b.label);
+          counts.set(b.label, { n: (cur?.n ?? 0) + 1, tone: b.tone });
+        }
+        const entries = Array.from(counts);
+        return (
+          <span className="inline-flex flex-col items-center gap-1 align-middle">
+            {entries.map(([label, c]) => statusPill(label, c.tone, entries.length > 1 ? `${c.n} ${label}` : label))}
+          </span>
+        );
+      },
+      render: (p) => statusPill(statusOf(p).label, statusOf(p).tone),
+    },
+    {
+      key: "aksi",
+      label: "Aksi",
+      default: true,
+      align: "right",
+      // Baris kelompok (No. MRP / Vendor Produksi): batalkan approval semua PO di kelompok itu; baris PO: batalkan satu PO.
+      aggregate: (rows: MaklonPO[]) => {
+        const vendors = new Set(rows.map((r) => r.vendorProduksi));
+        const title = vendors.size > 1 ? `${rows[0].mrpId} · semua vendor (${rows.length} PO)` : `${vendorNameOf(rows[0])} · ${rows[0].mrpId} (${rows.length} PO)`;
+        return (
+          <Button
+            onClick={(e) => {
+              e.stopPropagation();
+              openCancel(title, rows.map((r) => r.id));
+            }}
+            variant="danger"
+            size="xs"
+          >
+            Cancel approval ({rows.length})
+          </Button>
+        );
+      },
+      render: (p) => (
+        <Button
+          onClick={(e) => {
+            e.stopPropagation();
+            openCancel(p.id, [p.id]);
+          }}
+          variant="danger"
+          size="xs"
+        >
+          Cancel approval
+        </Button>
+      ),
+    },
+  ];
+  // Rincian PO (panel samping): catatan cancel line dari Procurement, lalu tabel warna dengan header gelap seperti rincian PO Material.
+  const renderHistoryDetail = (p: MaklonPO) => (
+    <div>
+      {p.cancelledLines.length > 0 && (
+        <div className="mb-2 rounded-md border border-[#EFC9C4] bg-danger-bg px-3 py-2 font-sans text-[11px] leading-[1.5] text-danger-fg">
+          <div className="font-semibold">Cancel Line (dari Procurement)</div>
+          {p.cancelledLines.map((c, i) => (
+            <div key={i}>
+              {c.warna ? `${c.warna} · ${c.lengan} — ` : ""}
+              {c.rolls} roll{c.pcs ? ` (${c.pcs} pcs)` : ""}: {c.note}
+            </div>
+          ))}
+        </div>
+      )}
+      {/* Komponen yang sama dengan Procurement > PO Approval untuk PO Maklon yang sama (qty dan harga Pendek/Panjang dipisah). */}
+      <MaklonPoWarnaLenganTable
+        vendorProduksi={p.vendorProduksi}
+        amount={p.amount}
+        aduanRows={aduanRowsOfPo(mrpDetails.find((d) => d.mrp.id === p.mrpId), p, maklonPOs)}
+        hargaMaklon={hargaMaklon}
+        headerGelap
+      />
+    </div>
+  );
 
   return (
     <>
@@ -306,177 +376,29 @@ export function PoMaklonPanel() {
         </div>
       )}
 
-      <div className="overflow-hidden border border-border-subtle bg-surface-card">
-        <div className="border-b border-border-subtle px-4 py-3">
-          <div className="font-sans text-[13px] font-semibold text-text-primary">Semua PO Vendor Produksi</div>
-          {/* Revisi 2026-09-17 (owner: "yang atas buat approve, yang bawah cuma buat cek status yang
-             sudah diapprove"): dulu tabel ini ikut punya tombol Approve per baris (duplikat dengan
-             alur approve di atas) -- sekarang murni status checker, read-only. Revisi 2026-09-18:
-             sekarang benar-benar HANYA berisi PO yang sudah di-approve (lihat approvedMaklonPOs). */}
-          <div className="font-sans text-[11.5px] text-text-muted">Daftar PO vendor produksi yang sudah di-approve Finance.</div>
-        </div>
-        {allMrpSummaries.length === 0 && <div className="px-5 py-8 text-center font-sans text-xs text-text-muted">Belum ada PO vendor produksi.</div>}
-        {allMrpSummaries.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse">
-              <thead>
-                <tr className="border-b-2 border-accent-blue bg-info-bg font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg">
-                  <th className="px-5 py-[9px] text-left">No MRP / Vendor Produksi / No PO</th>
-                  <th className="px-3 py-[9px] text-right">Qty</th>
-                  <th className="px-3 py-[9px] text-right">Nilai</th>
-                  <th className="px-3 py-[9px] text-left">Status</th>
-                  <th className="px-3 py-[9px] text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {allMrpSummaries.map((m) => {
-                  const mrpActive = expandedMrpAll === m.mrpId;
-                  return (
-                    <Fragment key={m.mrpId}>
-                      <tr
-                        onClick={() => {
-                          const next = mrpActive ? null : m.mrpId;
-                          setExpandedMrpAll(next);
-                          setExpandedVendorAll(null);
-                          setExpandedPoAll(null);
-                        }}
-                        className={"cursor-pointer border-b border-[#F1F4F7] font-sans text-xs text-[#31414F] hover:bg-[#FAFBFC] " + (mrpActive ? "bg-info-bg" : "")}
-                      >
-                        <td className="px-5 py-[11px]">
-                          <span className="mr-1.5 text-text-muted">{mrpActive ? "▾" : "▸"}</span>
-                          <span className="font-mono font-semibold text-text-primary">{m.mrpId}</span>
-                          <span className="ml-1.5 font-sans text-[10.5px] text-text-muted">{m.vendorCount} vendor</span>
-                        </td>
-                        <td className="px-3 py-[11px] text-right font-mono tabular-nums">{formatPcs(m.totalQty)} pcs</td>
-                        <td className="px-3 py-[11px] text-right font-mono tabular-nums font-medium">{formatRupiah(m.totalNilai)}</td>
-                        <td className="px-3 py-[11px]">
-                          <StatusPill tone="neutral">{m.pos.length} PO</StatusPill>
-                        </td>
-                        <td className="px-3 py-[11px] text-right">
-                          <Button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openCancel(`${m.mrpId} · semua vendor (${m.pos.length} PO)`, m.pos.map((p) => p.id));
-                            }}
-                            variant="danger"
-                            size="xs"
-                          >
-                            Cancel approval MRP ini
-                          </Button>
-                        </td>
-                      </tr>
-                      {mrpActive &&
-                        allVendorSummariesForMrp(m.pos).map((v) => {
-                          const vendorKey = `${m.mrpId}::${v.vendor}`;
-                          const vendorActive = expandedVendorAll === vendorKey;
-                          return (
-                            <Fragment key={vendorKey}>
-                              <tr
-                                onClick={() => {
-                                  const next = vendorActive ? null : vendorKey;
-                                  setExpandedVendorAll(next);
-                                  setExpandedPoAll(null);
-                                }}
-                                className={"cursor-pointer border-b border-[#F1F4F7] bg-[#FBFCFD] font-sans text-[11.5px] text-[#31414F] hover:bg-[#F2F5F8] " + (vendorActive ? "bg-info-bg" : "")}
-                              >
-                                <td className="py-[10px] pl-10 pr-3">
-                                  <span className="mr-1.5 text-text-muted">{vendorActive ? "▾" : "▸"}</span>
-                                  <span className="font-medium text-text-primary">{v.vendorName}</span>
-                                </td>
-                                <td className="px-3 py-[10px] text-right font-mono tabular-nums">{formatPcs(v.totalQty)} pcs</td>
-                                <td className="px-3 py-[10px] text-right font-mono tabular-nums font-medium">{formatRupiah(v.totalNilai)}</td>
-                                <td className="px-3 py-[10px]">
-                                  <StatusPill tone="neutral">{v.pos.length} PO</StatusPill>
-                                </td>
-                                <td className="px-3 py-[10px] text-right">
-                                  <Button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openCancel(`${v.vendorName} · ${m.mrpId} (${v.pos.length} PO)`, v.pos.map((p) => p.id));
-                                    }}
-                                    variant="danger"
-                                    size="xs"
-                                  >
-                                    Cancel approval vendor ini
-                                  </Button>
-                                </td>
-                              </tr>
-                              {vendorActive &&
-                                v.pos.map((p) => {
-                                  const poActive = expandedPoAll === p.id;
-                                  const badge = maklonPoBadgeWithApproval(p, vendorInvoices);
-                                  return (
-                                    <Fragment key={p.id}>
-                                      <tr
-                                        onClick={() => setExpandedPoAll(poActive ? null : p.id)}
-                                        className={"cursor-pointer border-b border-[#F1F4F7] font-sans text-[11.5px] text-[#31414F] hover:bg-[#FAFBFC] " + (poActive ? "bg-info-bg" : "")}
-                                      >
-                                        <td className="py-[10px] pl-16 pr-3 font-mono font-medium text-text-primary">{p.id}</td>
-                                        <td className="px-3 py-[10px] text-right font-mono tabular-nums">{formatPcs(p.qty)} pcs</td>
-                                        <td className="px-3 py-[10px] text-right font-mono tabular-nums font-medium">{formatRupiah(p.amount)}</td>
-                                        <td className="px-3 py-[10px]">
-                                          <div className="flex flex-col gap-1">
-                                            <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
-                                            {/* Revisi 2026-09-28 -- lihat catatan sama di po-material-panel.tsx:
-                                               PO Level 1-2 tetap kelihatan di sini, sekarang jelas sampai level
-                                               mana & siapa yang approve. */}
-                                            <ApprovalChain state={poApprovalState(p)} />
-                                          </div>
-                                        </td>
-                                        <td className="px-3 py-[10px] text-right">
-                                          <Button
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              openCancel(p.id, [p.id]);
-                                            }}
-                                            variant="danger"
-                                            size="xs"
-                                          >
-                                            Cancel approval
-                                          </Button>
-                                        </td>
-                                      </tr>
-                                      {poActive && (
-                                        <tr>
-                                          <td colSpan={5}className="border-b border-[#F1F4F7] bg-white px-4 py-3 pl-16">
-                                            {p.cancelledLines.length > 0 && (
-                                              <div className="mb-2 rounded-md border border-[#EFC9C4] bg-danger-bg px-3 py-2 font-sans text-[11px] leading-[1.5] text-danger-fg">
-                                                <div className="font-semibold">Cancel Line (dari Procurement)</div>
-                                                {p.cancelledLines.map((c, i) => (
-                                                  <div key={i}>
-                                                    {c.warna ? `${c.warna} · ${c.lengan} — ` : ""}
-                                                    {c.rolls} roll{c.pcs ? ` (${c.pcs} pcs)` : ""}: {c.note}
-                                                  </div>
-                                                ))}
-                                              </div>
-                                            )}
-                                            {/* Item 4 (feedback batch 2026-09-10, owner: "lebih detail ke tipe lengan juga
-                                               untuk qty-nya (panjang pendek) serta estimasi harga per warna dan tipe
-                                               lengan") -- MaklonPoWarnaLenganTable, komponen yang sama dengan yang dipakai
-                                               Procurement > PO Approval untuk PO Maklon yang sama. */}
-                                            <MaklonPoWarnaLenganTable
-                                              vendorProduksi={p.vendorProduksi}
-                                              amount={p.amount}
-                                              aduanRows={aduanRowsOfPo(mrpDetails.find((d) => d.mrp.id === p.mrpId), p, maklonPOs)}
-                                              hargaMaklon={hargaMaklon}
-                                            />
-                                          </td>
-                                        </tr>
-                                      )}
-                                    </Fragment>
-                                  );
-                                })}
-                            </Fragment>
-                          );
-                        })}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      {historyRows.length === 0 ? (
+        <div className="rounded-lg border border-border-subtle bg-surface-card px-5 py-8 text-center font-sans text-xs text-text-muted">Belum ada PO vendor produksi.</div>
+      ) : (
+        <DataTable<MaklonPO>
+          title="Semua PO Vendor Produksi (sudah di-approve Finance)"
+          columns={historyColumns}
+          rows={historyRows}
+          keyOf={(p) => p.id}
+          firstColumnLabel="No MRP / Vendor Produksi / No PO"
+          firstColumnRender={(p) => <span className="font-mono font-medium">{p.id}</span>}
+          defaultGroupBy={["No. MRP", "Vendor Produksi"]}
+          singleOpenTop
+          spreadAlign
+          filterDefs={[
+            { label: "No. MRP", options: Array.from(mrpOrder.keys()), test: (p, v) => p.mrpId === v },
+            { label: "Vendor Produksi", options: Array.from(new Set(historyRows.map(vendorNameOf))).sort(), test: (p, v) => vendorNameOf(p) === v },
+            { label: "Status", options: Array.from(new Set(historyRows.map((p) => statusOf(p).label))), test: (p, v) => statusOf(p).label === v },
+          ]}
+          search={{ placeholder: "Cari No PO, MRP, vendor…", getText: (p) => `${p.id} ${p.mrpId} ${vendorNameOf(p)} ${statusOf(p).label}` }}
+          renderExpanded={renderHistoryDetail}
+          emptyText="Belum ada PO vendor produksi."
+        />
+      )}
 
       {cancelTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B131B]/45 p-4" onClick={() => !cancelBusy && setCancelTarget(null)}>
