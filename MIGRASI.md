@@ -1,8 +1,5 @@
 # Migrasi Project — Status & Riwayat
 
-## Finance Riwayat PO Material: garis tabel untuk uji (2026-12-12, tanpa migration) [finance-po-garis]
-Owner minta garis tabel di PO Material untuk dicoba. `DataTable` sudah punya prop `bordered` (dipakai Penerimaan Warehouse) tetapi baris kelompok (nama + total) belum bergaris; kini ikut bergaris kalau `bordered` aktif. Riwayat PO Material (po-material-panel.tsx) memakai `bordered`. Mudah dicabut: hapus satu baris `bordered`. Diuji: tsc. BELUM di browser.
-
 ## Finance PO Approval > PO Maklon: tabel "Semua PO Vendor Produksi" bergaya Riwayat PO Material (2026-12-12, tanpa migration) [finance-maklon-style]
 Owner: samakan tampilan tabel PO Maklon dengan PO Material. Pohon tulis-tangan 3 tingkat diganti `DataTable` (po-maklon-panel.tsx): kelompok No. MRP > Vendor Produksi, daun = No PO, hanya satu MRP terbuka (`singleOpenTop`), kolom rata kiri/tengah/kanan (`spreadAlign`), filter No. MRP / Vendor / Status, pencarian, menu Kolom. Status memakai label selebar sama (150 px), bergaris tipis, bertumpuk per status dengan jumlah di baris kelompok; warna tetap dari `maklonPoBadgeWithApproval`. Tombol Cancel approval pindah ke kolom Aksi (baris kelompok = semua PO kelompok, baris PO = satu PO). Rincian PO di panel samping memakai `MaklonPoWarnaLenganTable headerGelap` (header gelap, garis kolom, Total biru). Rantai persetujuan (L1/L3/L4) tidak lagi tampil di kolom status. Daftar PO menunggu approval di atas TIDAK diubah. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
 

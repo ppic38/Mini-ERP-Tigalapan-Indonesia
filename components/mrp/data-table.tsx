@@ -990,7 +990,7 @@ export function DataTable<T>({
                     onClick={() => toggleGroup(item.path)}
                   >
                     {/* Baris kelompok: nama + jumlah baris di kolom pertama, lalu total / nilai yang sama per kolom (aggregate). */}
-                    <td colSpan={hasAggregate ? 1 : fullSpan} className={"whitespace-nowrap py-[9px] pr-3" + (bordered ? " border border-[#DDE3EA]" : "")} style={{ paddingLeft: 20 + item.depth * 18 }}>
+                    <td colSpan={hasAggregate ? 1 : fullSpan} className="whitespace-nowrap py-[9px] pr-3" style={{ paddingLeft: 20 + item.depth * 18 }}>
                       <span className="inline-flex items-center gap-2">
                         {item.open ? <ChevronDown className="h-3.5 w-3.5 flex-none" /> : <ChevronRight className="h-3.5 w-3.5 flex-none" />}
                         {item.name}
@@ -998,11 +998,11 @@ export function DataTable<T>({
                       </span>
                     </td>
                     {hasAggregate && visibleColumns.map((c, ci) => (
-                      <td key={c.key} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (bordered ? "border border-[#DDE3EA] " : "") + (nowrap ? "whitespace-nowrap " : "") + alignClass(alignOf(c, ci)) + (!tidy && (c.align === "right" || c.align === "center") ? " font-mono" : "")}>
+                      <td key={c.key} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + alignClass(alignOf(c, ci)) + (!tidy && (c.align === "right" || c.align === "center") ? " font-mono" : "")}>
                         {c.aggregate ? c.aggregate(item.rows) : null}
                       </td>
                     ))}
-                    {hasAggregate && (renderExpanded || onRowClick) && <td className={bordered ? "border border-[#DDE3EA]" : undefined} />}
+                    {hasAggregate && (renderExpanded || onRowClick) && <td />}
                   </tr>
                 );
               if (item.kind === "more")
