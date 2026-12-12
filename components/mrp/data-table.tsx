@@ -239,6 +239,7 @@ export function DataTable<T>({
   firstColumnSortValue,
   openView,
   tidy,
+  singleOpenTop,
 }: {
   /** Opsional: tampilan saat tabel dibuka dari tautan (mis. klik sel dashboard), MENGALAHKAN favorit bawaan pengguna: filter dan
    *  kelompok. Hanya dibaca saat tabel dibuat. Tidak diisi = perilaku biasa. */
@@ -248,6 +249,9 @@ export function DataTable<T>({
    *  tingkat yang terbuka; teks baris sejajar dengan nama kelompok di atasnya; latar tiap tingkat sedikit berbeda (putih makin ke abu muda).
    *  Tidak diisi = perilaku biasa. */
   tidy?: boolean;
+  /** Opsional (owner 2026-12-12): hanya satu kelompok TINGKAT TERATAS yang terbuka sekaligus -- membuka satu menutup yang lain (beserta isinya);
+   *  sub-kelompok di dalamnya tetap bebas dibuka bersamaan. Tidak diisi = semua kelompok bebas dibuka seperti biasa. */
+  singleOpenTop?: boolean;
   /** Opsional: kelompok bawaan saat tabel dibuka (label filter, urut per tingkat), mis. ["No. MRP", "Supplier"]. Favorit
    *  bawaan pengguna tetap didahulukan. Pengguna bisa melepasnya lewat keping Kelompok. */
   defaultGroupBy?: string[];
@@ -609,7 +613,10 @@ export function DataTable<T>({
   // Mode rapi: membuka satu kelompok menutup kelompok lain; induknya tetap terbuka.
   const toggleGroup = (path: string) =>
     setOpenGroups((prev) => {
-      if (!tidy) return toggleIn(prev, path);
+      if (!tidy) {
+        if (singleOpenTop && !path.includes(" › ") && !prev.has(path)) return new Set([path]);
+        return toggleIn(prev, path);
+      }
       const parents = [...prev].filter((p) => path.startsWith(p + " › "));
       return new Set(prev.has(path) ? parents : [...parents, path]);
     });

@@ -1,5 +1,11 @@
 # Migrasi Project — Status & Riwayat
 
+## Finance PO Approval > PO Material: tabel Riwayat dirapikan (2026-12-12, tanpa migration) [finance-po-riwayat]
+Owner: kolom No PO disembunyikan (menu Kolom), hanya satu kelompok No. MRP terbuka sekaligus (sub-kelompok Supplier bebas), "Roll" jadi "Jumlah Roll Material", baris kelompok MRP/Supplier menampilkan beberapa status (jumlah PO per status, `aggTally`), "Nilai" jadi "Nilai Material" + kolom baru "Nilai Maklon Produksi".
+- `DataTable` prop baru `singleOpenTop` (hanya tingkat teratas; tabel lain tidak berubah).
+- Nilai Maklon Produksi = jumlah estimasi biaya maklon per warna PO itu (`maklonFeeForColorLine`, sama dengan kolom "Biaya maklon (estimasi)" di rincian warna), ada keterangan "i" di header. Baris kelompok menjumlahkannya.
+- Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
+
 ## Portal vendor Good Receive: tabel PO material pakai DataTable (2026-12-11, tanpa migration) [vendor-gr-table]
 Owner: tombol Semua/Delivery/Receiving/Parsial jadi filter; fitur Kolom dengan No PO disembunyikan; header seperti PO Material Saya; No. invoice sehuruf dengan supplier; kolom pertama/terakhir ke pinggir, di antaranya rata tengah; judul kolom satu baris.
 - Tabel PO material (app/vendor-maklon/receiving/page.tsx) diganti `DataTable` (`tidy`, `nowrap`, `singleExpand`, `mobileCards`): filter Status (label pill DELIVERY/RECEIVING/PARSIAL), kolom pertama No. Invoice, No PO di menu Kolom (bawaan tersembunyi). Chip Delivery/Parsial di HP ikut diganti filter.

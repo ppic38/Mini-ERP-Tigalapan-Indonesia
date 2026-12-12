@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
+import { DataTable, aggSum, aggTally, type ColumnDef } from "@/components/mrp/data-table";
 import Link from "next/link";
 import { StatusPill } from "@/components/ui/status-pill";
 import { poApprovalState, poApprovalSummary } from "@/lib/mrp/poApproval";
@@ -267,18 +267,38 @@ export function PoMaterialPanel() {
       .map((id, i) => [id, i] as const)
   );
   const historyRows = [...approved].sort((a, b) => (mrpOrder.get(a.mrpId) ?? 0) - (mrpOrder.get(b.mrpId) ?? 0));
+  const maklonValueOf = (p: MaterialPO) => p.colorBreakdown.reduce((a, c) => a + maklonFeeForColorLine(p, c, maklonPOs, mrpDetails), 0);
+  const statusToneByLabel = new Map(historyRows.map((p) => [statusOf(p).label, statusOf(p).tone] as const));
   const historyColumns: ColumnDef<MaterialPO>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (p) => <SysadminActionsBar compact actions={materialPoCorrections(p)} /> },
     { key: "mrp", label: "No. MRP", default: false, render: (p) => <span className="font-mono">{p.mrpId}</span> },
     { key: "supplier", label: "Supplier", default: false, render: (p) => p.supplier },
-    { key: "po", label: "No PO", default: true, render: (p) => <span className="font-mono" title={p.id}>{poDisplayNo(p.id, p.entity)}</span> },
+    { key: "po", label: "No PO", default: false, render: (p) => <span className="font-mono" title={p.id}>{poDisplayNo(p.id, p.entity)}</span> },
     { key: "entitas", label: "Entitas", default: false, render: (p) => p.entity ?? "—" },
-    { key: "roll", label: "Roll", default: true, align: "right", aggregate: aggSum((p) => p.rollCount, (n) => <span className="font-semibold">{n.toLocaleString("id-ID")}</span>), render: (p) => <span className="font-mono">{p.rollCount}</span> },
-    { key: "nilai", label: "Nilai", default: true, align: "right", aggregate: aggSum((p) => p.amount, (n) => <span className="font-semibold">{formatRupiah(n)}</span>), render: (p) => <span className="font-mono">{formatRupiah(p.amount)}</span> },
+    { key: "roll", label: "Jumlah Roll Material", default: true, align: "right", aggregate: aggSum((p) => p.rollCount, (n) => <span className="font-semibold">{n.toLocaleString("id-ID")}</span>), render: (p) => <span className="font-mono">{p.rollCount}</span> },
+    { key: "nilai", label: "Nilai Material", default: true, align: "right", aggregate: aggSum((p) => p.amount, (n) => <span className="font-semibold">{formatRupiah(n)}</span>), render: (p) => <span className="font-mono">{formatRupiah(p.amount)}</span> },
+    {
+      key: "maklon",
+      label: "Nilai Maklon Produksi",
+      default: true,
+      align: "right",
+      info: { title: "Nilai Maklon Produksi", body: "Estimasi biaya maklon produksi (ongkos jahit) untuk warna-warna di PO material ini, dari PO Maklon vendor produksinya. Sama dengan kolom \"Biaya maklon (estimasi)\" di rincian warna." },
+      aggregate: aggSum(maklonValueOf, (n) => <span className="font-semibold">{formatRupiah(n)}</span>),
+      render: (p) => <span className="font-mono">{formatRupiah(maklonValueOf(p))}</span>,
+    },
     {
       key: "status",
       label: "Status",
       default: true,
+      // Baris kelompok (No. MRP / Supplier): jumlah PO per status, mis. "5 Good Receipt" dan "2 Menunggu Finance" (owner 2026-12-12).
+      aggregate: aggTally(
+        (p) => statusOf(p).label,
+        (label, count) => (
+          <StatusPill tone={statusToneByLabel.get(label) ?? "neutral"}>
+            {count} {label}
+          </StatusPill>
+        )
+      ),
       render: (p) => (
         <div className="flex flex-col gap-1">
           <StatusPill tone={statusOf(p).tone}>{statusOf(p).label}</StatusPill>
@@ -329,7 +349,7 @@ export function PoMaterialPanel() {
           {showKerahManset && <span />}
           <span />
           <span className="text-right font-mono">{formatRupiah(p.amount)}</span>
-          <span className="text-right font-mono">{formatRupiah(p.colorBreakdown.reduce((a, c) => a + maklonFeeForColorLine(p, c, maklonPOs, mrpDetails), 0))}</span>
+          <span className="text-right font-mono">{formatRupiah(maklonValueOf(p))}</span>
           <span />
         </div>
       </div>
@@ -645,6 +665,7 @@ export function PoMaterialPanel() {
           firstColumnLabel="Vendor Produksi"
           firstColumnRender={(p) => <span className="font-medium">{vendorLabel(p)}</span>}
           defaultGroupBy={["No. MRP", "Supplier"]}
+          singleOpenTop
           filterDefs={[
             { label: "No. MRP", options: Array.from(mrpOrder.keys()), test: (p, v) => p.mrpId === v },
             { label: "Supplier", options: Array.from(new Set(historyRows.map((p) => p.supplier))).sort(), test: (p, v) => p.supplier === v },
