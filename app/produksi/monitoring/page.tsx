@@ -58,8 +58,9 @@ type PoProgress = { finishGood: number; cutting: number };
 const sumProgress = (pos: MaklonPO[], progress: Map<string, PoProgress>): PoProgress =>
   pos.reduce((a, p) => ({ finishGood: a.finishGood + (progress.get(p.id)?.finishGood ?? 0), cutting: a.cutting + (progress.get(p.id)?.cutting ?? 0) }), { finishGood: 0, cutting: 0 });
 
-/** Label status PO selebar sama dan bergaris (owner 2026-12-14); lebarnya cukup untuk label terpanjang "PARTIAL WAITING MATERIAL". */
-const STATUS_PILL = "w-[180px] justify-center whitespace-nowrap border border-current/40";
+/** Label status PO selebar sama dan bergaris (owner 2026-12-14), tidak terlalu panjang: label yang lebih panjang (mis. "PARTIAL WAITING MATERIAL") turun ke
+ *  baris kedua. */
+const STATUS_PILL = "w-[125px] justify-center border border-current/40 text-center leading-tight";
 
 function FgBar({ value }: { value: PoProgress }) {
   const pct = value.cutting > 0 ? Math.min(100, (value.finishGood / value.cutting) * 100) : 0;
@@ -717,10 +718,10 @@ function VendorPoRow({
       className={"cursor-pointer " + (selected ? "bg-info-bg" : "hover:bg-[#F6F9FC]")}
     >
       <td className={TB.td + " whitespace-nowrap font-semibold"}>{VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi}</td>
-      <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatPcs(po.qty)} pcs</td>
-      <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatPcs(progress.cutting)} pcs</td>
-      <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatPcs(progress.finishGood)} pcs</td>
-      <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatRupiah(po.amount)}</td>
+      <td className={TB.td + " whitespace-nowrap text-center font-mono"}>{formatPcs(po.qty)} pcs</td>
+      <td className={TB.td + " whitespace-nowrap text-center font-mono"}>{formatPcs(progress.cutting)} pcs</td>
+      <td className={TB.td + " whitespace-nowrap text-center font-mono"}>{formatPcs(progress.finishGood)} pcs</td>
+      <td className={TB.td + " whitespace-nowrap text-center font-mono"}>{formatRupiah(po.amount)}</td>
       <td className={TB.td + " whitespace-nowrap text-center"}>
         <StatusPill tone={badge.tone} className={STATUS_PILL}>
           {badge.label}
@@ -729,7 +730,7 @@ function VendorPoRow({
       <td className={TB.td + " w-[28%]"}>
         <FgBar value={progress} />
       </td>
-      <td className={TB.td + " whitespace-nowrap text-center"}>
+      <td className={TB.td + " whitespace-nowrap text-right"}>
         <button
           type="button"
           onClick={(e) => {
@@ -758,13 +759,13 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
           <thead>
             <tr className={TB.head}>
               <th className={TB.th + " text-left"}>Vendor</th>
-              <th className={TB.th + " text-right"}>Qty MRP</th>
-              <th className={TB.th + " text-right"} title="Hasil cutting aktual">Qty Target (Cutting)</th>
-              <th className={TB.th + " text-right"} title="Finish Good">Qty Produksi</th>
-              <th className={TB.th + " text-right"}>Total Nilai</th>
+              <th className={TB.th + " text-center"}>Qty MRP</th>
+              <th className={TB.th + " text-center"} title="Hasil cutting aktual">Qty Target (Cutting)</th>
+              <th className={TB.th + " text-center"} title="Finish Good">Qty Produksi</th>
+              <th className={TB.th + " text-center"}>Total Nilai</th>
               <th className={TB.th + " text-center"}>Status</th>
-              <th className={TB.th + " text-left"}>Progres Finish Good</th>
-              <th className={TB.th + " text-center"}>Detail</th>
+              <th className={TB.th + " text-center"}>Progres Finish Good</th>
+              <th className={TB.th + " text-right"}>Detail</th>
             </tr>
           </thead>
           <tbody>
@@ -775,10 +776,10 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
           <tfoot>
             <tr className={TB.foot}>
               <td className={TB.tf}>Total</td>
-              <td className={TB.tf + " text-right font-mono"}>{formatPcs(group.vendorPOs.reduce((a, p) => a + p.qty, 0))} pcs</td>
-              <td className={TB.tf + " text-right font-mono"}>{formatPcs(total.cutting)} pcs</td>
-              <td className={TB.tf + " text-right font-mono"}>{formatPcs(total.finishGood)} pcs</td>
-              <td className={TB.tf + " text-right font-mono"}>{formatRupiah(group.vendorPOs.reduce((a, p) => a + p.amount, 0))}</td>
+              <td className={TB.tf + " text-center font-mono"}>{formatPcs(group.vendorPOs.reduce((a, p) => a + p.qty, 0))} pcs</td>
+              <td className={TB.tf + " text-center font-mono"}>{formatPcs(total.cutting)} pcs</td>
+              <td className={TB.tf + " text-center font-mono"}>{formatPcs(total.finishGood)} pcs</td>
+              <td className={TB.tf + " text-center font-mono"}>{formatRupiah(group.vendorPOs.reduce((a, p) => a + p.amount, 0))}</td>
               <td className={TB.tf} />
               <td className={TB.tf}>
                 <FgBar value={total} />

@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Monitoring Produksi: label status dipendekkan, judul tabel vendor rata tengah (2026-12-14, tanpa migration) [produksi-monitor-rapi]
+Owner: status jangan terlalu panjang; judul kolom rata tengah kecuali kolom paling pinggir. `STATUS_PILL` 180 px -> 125 px (label panjang turun ke baris kedua). Tabel vendor: judul dan isi rata tengah, Vendor rata kiri, Detail rata kanan. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
+
 ## Monitoring Produksi: tombol Lihat detail + label status selebar sama (2026-12-14, tanpa migration) [produksi-monitor-detail]
 Owner: tambah "Lihat detail" di daftar vendor, status diberi garis dan lebar yang sama. `app/produksi/monitoring/page.tsx`: tabel vendor dapat kolom **Detail** (tombol "Lihat detail" membuka panel samping yang sama dengan klik baris); label status memakai `STATUS_PILL` (180 px, bergaris) di tabel vendor dan kolom Status daftar MRP ("Campuran" kini label netral "CAMPURAN"). Diuji: tsc, eslint (hanya temuan lama), jumlah kolom header/isi/total tabel vendor sama (8). BELUM di browser.
 
