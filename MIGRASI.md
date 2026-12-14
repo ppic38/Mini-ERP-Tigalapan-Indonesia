@@ -1,5 +1,9 @@
 # Migrasi Project — Status & Riwayat
 
+## Sinkron spreadsheet: kolom Lengan menentukan lengan produksi (2026-12-14, tanpa migration) [sinkron-lengan]
+Kasus BAYU W46: roll dipakai bersilang (kain Pendek dipotong Panjang dan sebaliknya) dan ditulis di kolom Lengan sheet, tetapi sinkron mengabaikan kolom itu sehingga ERP mencatat lengan kain. Sekarang (`lib/mrp/vendorSheet.ts`): tab Resting memakai kolom Lengan untuk memilih baris Aduan Pola (bila kode aduan tidak ada di lengan itu, baris ditahan dengan saran; kolom kosong = perilaku lama); tab Produksi yang lengannya beda dengan ERP ditahan dan dilaporkan; Resting yang sudah masuk ERP dengan lengan beda dilaporkan. Template: Resting roll yang sudah ber-batch memakai lengan batch (bukan lengan kain), Lengan di Produksi mengikuti tab Resting, ada dropdown Pendek/Panjang dan petunjuk. Sheet lama: rumus Lengan di Produksi masih mengikuti Penerimaan, jadi vendor mengganti Lengan di Resting DAN Produksi. Sinkron otomatis tiap 5 menit, jadi Lengan diganti SEBELUM Waktu Resting diisi.
+Diuji: tes logika (7 kasus + template) dan eslint; tsc hanya galat lama `LayoutProps` di app/layout.tsx (tipe Next belum dibuat di worktree). BELUM diuji ke spreadsheet/ERP sungguhan.
+
 ## Monitoring Produksi: judul ringkas, kotak cari sebaris tombol, kolom deadline disembunyikan (2026-12-14, tanpa migration) [produksi-monitor-header]
 Owner: hapus kalimat petunjuk di bawah judul tabel Per MRP, kotak cari sebaris dengan tombol, sembunyikan kolom "Deadline paling mendesak". `titleOwnRow` (judul di baris sendiri; kotak cari + Download Excel + Kolom sebaris), `subtitle` dihapus, kolom deadline `default: false` (masih ada di menu Kolom). Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
 

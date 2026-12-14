@@ -44,12 +44,13 @@ export function normalizeSheetUrl(raw: string): { ok: true; id: string; fetchUrl
 // Pembacaan tab
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-export type SheetProdRow = { row: number; mrpId: string; codeRoll: string; size: string; waktuCutting?: string; cut?: number; fg?: number };
+/** `lengan` = kolom Lengan di sheet (lengan PRODUKSI menurut vendor). Kosong / kolom tidak ada = tidak diperiksa. */
+export type SheetProdRow = { row: number; mrpId: string; codeRoll: string; size: string; lengan?: "PENDEK" | "PANJANG"; waktuCutting?: string; cut?: number; fg?: number };
 export type SheetRejectRow = { row: number; mrpId: string; warna: string; lengan: "PENDEK" | "PANJANG"; material?: number; proses?: number };
 export type SheetReworkRow = { row: number; mrpId: string; warna: string; fromLengan: "PENDEK" | "PANJANG"; fromSize: string; usia: "KIDS" | "DEWASA"; toLengan: "PENDEK" | "PANJANG"; toSize: string; qty: number };
 /** Baris tab Penerimaan: `rollIndex` berbasis 0 (kolom "Roll Ke" - 1); `tglTerima` = yyyy-mm-dd. */
 export type SheetReceiveRow = { row: number; mrpId: string; invoiceId: string; warna: string; lengan: "PENDEK" | "PANJANG"; rollIndex: number; codeRoll?: string; tglTerima?: string };
-export type SheetRestRow = { row: number; mrpId: string; codeRoll: string; netKg?: number; gramasi?: number; setting?: string; waktuResting?: string; kodeAduan?: string };
+export type SheetRestRow = { row: number; mrpId: string; codeRoll: string; lengan?: "PENDEK" | "PANJANG"; netKg?: number; gramasi?: number; setting?: string; waktuResting?: string; kodeAduan?: string };
 export type ParsedSheet = {
   produksi: SheetProdRow[];
   reject: SheetRejectRow[];
@@ -155,12 +156,20 @@ function usiaCell(v: Cell): "KIDS" | "DEWASA" | null {
   return null;
 }
 const sizeCell = (v: Cell) => text(v).toUpperCase().replace(/\s+/g, "");
+/** Kolom Lengan di tab Resting / Produksi: kosong = tidak diisi; isi yang tidak dikenal = galat (dilaporkan, tidak ditebak). */
+function lenganOptional(v: Cell): { value?: "PENDEK" | "PANJANG"; error?: string } {
+  if (text(v) === "") return {};
+  const value = lenganCell(v);
+  return value ? { value } : { error: `"${text(v)}" tidak dikenal (pakai Pendek atau Panjang)` };
+}
+const lenganText = (l: string) => (l === "PENDEK" ? "Pendek" : "Panjang");
 
 const ALIASES: Record<string, Record<string, string[]>> = {
   produksi: {
     mrpId: ["nomrp", "mrp", "nomormrp"],
     codeRoll: ["coderoll", "koderoll", "roll"],
     size: ["size", "ukuran"],
+    lengan: ["lengan"],
     waktuCutting: ["waktucutting", "tglcutting", "tanggalcutting"],
     cut: ["hasilcutting", "cutting", "qtycutting"],
     fg: ["finishgood", "fg", "qtyfg"],
@@ -194,6 +203,7 @@ const ALIASES: Record<string, Record<string, string[]>> = {
   resting: {
     mrpId: ["nomrp", "mrp", "nomormrp"],
     codeRoll: ["coderoll", "koderoll"],
+    lengan: ["lengan"],
     netKg: ["beratbersihkg", "beratbersih", "netkg"],
     gramasi: ["gramasi"],
     setting: ["setting"],
@@ -250,12 +260,13 @@ export function parseSheetTabs(tabs: Record<string, Cell[][]>): ParsedSheet {
         const cut = idx.cut !== undefined ? intCell(cells[idx.cut]) : {};
         const fg = idx.fg !== undefined ? intCell(cells[idx.fg]) : {};
         const tgl = idx.waktuCutting !== undefined ? dateTimeCell(cells[idx.waktuCutting]) : {};
-        const err = [cut.error && `Hasil Cutting ${cut.error}`, fg.error && `Finish Good ${fg.error}`, tgl.error && `Waktu Cutting ${tgl.error}`].filter(Boolean).join("; ");
+        const lengan = idx.lengan !== undefined ? lenganOptional(cells[idx.lengan]) : {};
+        const err = [lengan.error && `Lengan ${lengan.error}`, cut.error && `Hasil Cutting ${cut.error}`, fg.error && `Finish Good ${fg.error}`, tgl.error && `Waktu Cutting ${tgl.error}`].filter(Boolean).join("; ");
         if (err) {
           out.issues.push({ tab: SHEET_TAB_PRODUKSI, row, message: err });
           continue;
         }
-        out.produksi.push({ row, mrpId, codeRoll, size, waktuCutting: tgl.value, cut: cut.value, fg: fg.value });
+        out.produksi.push({ row, mrpId, codeRoll, size, lengan: lengan.value, waktuCutting: tgl.value, cut: cut.value, fg: fg.value });
       }
     }
   }
@@ -358,14 +369,15 @@ export function parseSheetTabs(tabs: Record<string, Cell[][]>): ParsedSheet {
         const net = idx.netKg !== undefined ? decimalCell(cells[idx.netKg]) : {};
         const gram = idx.gramasi !== undefined ? decimalCell(cells[idx.gramasi]) : {};
         const wkt = idx.waktuResting !== undefined ? dateTimeCell(cells[idx.waktuResting]) : {};
-        const err = [net.error && `Berat Bersih ${net.error}`, gram.error && `Gramasi ${gram.error}`, wkt.error && `Waktu Resting ${wkt.error}`].filter(Boolean).join("; ");
+        const lengan = idx.lengan !== undefined ? lenganOptional(cells[idx.lengan]) : {};
+        const err = [lengan.error && `Lengan ${lengan.error}`, net.error && `Berat Bersih ${net.error}`, gram.error && `Gramasi ${gram.error}`, wkt.error && `Waktu Resting ${wkt.error}`].filter(Boolean).join("; ");
         if (err) {
           out.issues.push({ tab: SHEET_TAB_RESTING, row, message: err });
           continue;
         }
         const setting = idx.setting !== undefined ? text(cells[idx.setting]) : "";
         const kode = idx.kodeAduan !== undefined ? text(cells[idx.kodeAduan]) : "";
-        out.resting.push({ row, mrpId, codeRoll, netKg: net.value, gramasi: gram.value, setting: setting || undefined, waktuResting: wkt.value, kodeAduan: kode || undefined });
+        out.resting.push({ row, mrpId, codeRoll, lengan: lengan.value, netKg: net.value, gramasi: gram.value, setting: setting || undefined, waktuResting: wkt.value, kodeAduan: kode || undefined });
       }
     }
   }
@@ -536,9 +548,17 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
   for (const row of sheet.resting) {
     const code = row.codeRoll.toUpperCase();
     const key = `${row.mrpId}|${code}`;
-    if (batchByKey.has(key)) continue; // sudah di-Resting di ERP (tidak bisa diubah setelah Resting)
-    if (row.netKg === undefined && row.gramasi === undefined && !row.setting && !row.waktuResting) continue; // baris belum diisi
+    const belumDiisi = row.netKg === undefined && row.gramasi === undefined && !row.setting && !row.waktuResting;
     const label = `Resting roll ${row.codeRoll} (${row.mrpId})`;
+    const sudah = batchByKey.get(key);
+    if (sudah) {
+      // Sudah di-Resting di ERP (tidak bisa diubah setelah Resting); yang dilaporkan hanya lengan yang tidak sama, supaya tidak diam-diam berbeda.
+      if (!belumDiisi && row.lengan && row.lengan !== sudah.lengan) {
+        issues.push({ tab: SHEET_TAB_RESTING, row: row.row, message: `${label}: di spreadsheet lengan ${lenganText(row.lengan)}, di ERP sudah di-Resting sebagai ${lenganText(sudah.lengan)}. Resting tidak bisa diubah lewat sheet: samakan kolom Lengan, atau hubungi admin kalau yang salah ERP.` });
+      }
+      continue;
+    }
+    if (belumDiisi) continue; // baris belum diisi
     const roll = receivedByCode.get(code);
     if (!roll) {
       issues.push({ tab: SHEET_TAB_RESTING, row: row.row, message: `${label}: roll belum di-Good Receive di ERP (atau code roll tidak sama persis). Baris ditahan.` });
@@ -550,13 +570,17 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
       continue;
     }
     // Baris Aduan Pola: warna·lengan yang sama, dipakai berurutan (baris yang masih punya jatah roll lebih dulu) -- sama dengan layar Resting di portal.
-    // Utamakan lengan roll-nya; kode aduan yang hanya ada di lengan lain boleh memakai roll ini (owner 2026-12-05).
+    // Kolom Lengan di tab Resting = lengan PRODUKSI dan menentukan baris aduan (bawaannya lengan kain; vendor menggantinya kalau roll dipakai ke lengan lain).
+    // Hanya bila kolomnya kosong: utamakan lengan kain, dan kode aduan yang cuma ada di lengan lain boleh memakai roll ini (owner 2026-12-05).
+    const lenganProduksi = row.lengan ?? roll.lengan;
     const cocok = erp.aduanRows.filter((a) => a.warna === roll.warna && (!row.kodeAduan || a.kode.toUpperCase() === row.kodeAduan.toUpperCase()));
-    const seLengan = cocok.filter((a) => a.lengan === roll.lengan);
-    const cands = seLengan.length > 0 || !row.kodeAduan ? seLengan : cocok;
+    const seLengan = cocok.filter((a) => a.lengan === lenganProduksi);
+    const cands = seLengan.length > 0 || row.lengan || !row.kodeAduan ? seLengan : cocok;
     const pick = cands.find((a) => (aduanUsed.get(a.id) ?? 0) < a.qtyRoll) ?? cands[0];
     if (!pick) {
-      issues.push({ tab: SHEET_TAB_RESTING, row: row.row, message: `${label}: tidak ada baris Aduan Pola untuk ${roll.warna} ${roll.lengan}${row.kodeAduan ? ` dengan kode ${row.kodeAduan}` : ""} di MRP ini.` });
+      const lain = cocok.find((a) => a.lengan !== lenganProduksi);
+      const saran = row.kodeAduan && lain ? ` Kode itu ada di lengan ${lenganText(lain.lengan)}: ganti kolom Lengan kalau roll ini dipakai untuk ${lenganText(lain.lengan)}.` : "";
+      issues.push({ tab: SHEET_TAB_RESTING, row: row.row, message: `${label}: tidak ada baris Aduan Pola untuk ${roll.warna} ${lenganText(lenganProduksi)}${row.kodeAduan ? ` dengan kode ${row.kodeAduan}` : ""} di MRP ini.${saran}` });
       continue;
     }
     aduanUsed.set(pick.id, (aduanUsed.get(pick.id) ?? 0) + 1);
@@ -604,6 +628,12 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
           ? `${label}: roll sudah di-Good Receive tetapi belum di-Resting. Isi tab Resting untuk roll ini (Berat Bersih, Gramasi, Setting, Waktu Resting).`
           : `${label}: roll belum di-Good Receive di ERP (atau code roll tidak sama persis). Data roll ini baru diterima setelah Good Receive.`,
       });
+      continue;
+    }
+    // Lengan di sheet harus sama dengan lengan roll itu di ERP; kalau beda, TIDAK ada yang disimpan (bisa jadi roll atau angkanya tertukar).
+    const beda = rows.find((r) => r.lengan && r.lengan !== batch.lengan);
+    if (beda) {
+      issues.push({ tab: SHEET_TAB_PRODUKSI, row: beda.row, message: `${label}: di spreadsheet lengan ${lenganText(beda.lengan!)}, di ERP ${lenganText(batch.lengan)}. Baris ditahan: samakan kolom Lengan dengan yang benar, atau hubungi admin kalau yang salah ERP.` });
       continue;
     }
     const sizeSeen = new Set<string>();

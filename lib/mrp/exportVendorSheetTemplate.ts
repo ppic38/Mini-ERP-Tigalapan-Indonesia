@@ -191,7 +191,7 @@ export async function buildVendorSheetTemplate(input: VendorSheetTemplateInput):
     const n = i + 2;
     const b = x.code ? batchByCode.get(x.code.toUpperCase()) : undefined;
     if (b) {
-      put(rest, n, [mrp, x.code, x.warna, lenganLabel(x.lengan), x.grossKg, x.netKg ?? null, b.gramasi ?? null, b.setting ?? null, b.restingAt ? wibWall(b.restingAt) : null, b.kode ?? null]);
+      put(rest, n, [mrp, x.code, x.warna, lenganLabel(b.lengan), x.grossKg, x.netKg ?? null, b.gramasi ?? null, b.setting ?? null, b.restingAt ? wibWall(b.restingAt) : null, b.kode ?? null]);
     } else {
       const ok = !!x.code && !!x.arrivedAt;
       linkRoll(rest, n, n, x, ok);
@@ -205,17 +205,19 @@ export async function buildVendorSheetTemplate(input: VendorSheetTemplateInput):
   if (rolls.length > 0) rest.autoFilter = { from: { row: 1, column: 1 }, to: { row: restLast, column: RESTING_HEADERS.length } };
   greyUnreceived(rest, `F2:I${restLast}`);
   noteHeader(rest, 2, "Terisi otomatis dari tab Penerimaan begitu roll itu punya Code Roll DAN Tgl Terima. Jangan diketik di sini.");
+  noteHeader(rest, 4, "Lengan PRODUKSI roll ini. Terisi otomatis dari lengan kain; kalau roll dipakai untuk lengan lain, ganti jadi Pendek / Panjang SEBELUM mengisi Waktu Resting (tidak bisa diubah setelah Resting masuk ERP).");
   noteHeader(rest, 6, "Berat bersih hasil timbang, kg. Contoh: 25,50 (titik atau koma). Harus lebih dari 0.");
   noteHeader(rest, 7, "Gramasi kain (gsm). Contoh: 180. Harus lebih dari 0.");
   noteHeader(rest, 8, "Isian bebas (teks) seperti kolom Setting di ERP. Wajib diisi bila roll di-Resting.");
   noteHeader(rest, 9, "Tanggal + jam WIB. Contoh: 2026-11-10 14:30. Hanya tanggal tanpa jam akan ditolak.");
   noteHeader(rest, 10, "Boleh dikosongkan. Isi hanya bila satu warna·lengan ada di beberapa kode aduan.");
+  validate(rest, `D2:D${restLast}`, { type: "list", formulae: ['"Pendek,Panjang"'], title: "Lengan", prompt: "Ganti hanya kalau roll dipakai untuk lengan lain.", error: "Isi Pendek atau Panjang." });
   validate(rest, `F2:F${restLast}`, { type: "decimal", operator: "greaterThan", formulae: [0], title: "Berat Bersih (kg)", prompt: "Contoh: 25,50", error: "Isi angka lebih dari 0, mis. 25,50." });
   validate(rest, `G2:G${restLast}`, { type: "decimal", operator: "greaterThan", formulae: [0], title: "Gramasi (gsm)", prompt: "Contoh: 180", error: "Isi angka lebih dari 0, mis. 180." });
   exampleCell(
     rest,
     12,
-    "CONTOH PENGISIAN (bukan data) — Berat Bersih: 25,50 | Gramasi: 180 | Setting: teks bebas | Waktu Resting: 2026-11-10 14:30 (tanggal + jam WIB) | Kode Aduan: boleh kosong. Kolom A–E terisi otomatis; baris abu-abu = roll belum diterima, jangan diisi.",
+    "CONTOH PENGISIAN (bukan data) — Berat Bersih: 25,50 | Gramasi: 180 | Setting: teks bebas | Waktu Resting: 2026-11-10 14:30 (tanggal + jam WIB) | Kode Aduan: boleh kosong. Kolom A–E terisi otomatis (kolom Lengan boleh diganti bila roll dipakai untuk lengan lain); baris abu-abu = roll belum diterima, jangan diisi.",
   );
 
   // ---------- Produksi (roll x size; sejajar dengan Penerimaan lewat rumus; roll yang belum di-Resting memakai target dari baris Aduan Pola) ----------
@@ -257,6 +259,8 @@ export async function buildVendorSheetTemplate(input: VendorSheetTemplateInput):
         put(prod, r, [mrp, it.code, it.warna, lenganLabel(it.lengan), size, it.target[size] ?? null, it.cuttingAt ? wibWall(it.cuttingAt) : null, cut && cut > 0 ? cut : null, fg && fg > 0 ? fg : null]);
       } else {
         linkRoll(prod, r, it.n, it.roll, it.ok);
+        // Lengan di Produksi mengikuti tab Resting (baris sejajar), supaya pergantian lengan cukup diisi di satu tempat.
+        prod.getRow(r).getCell(4).value = fx(`IF($B${r}="","",${SHEET_TAB_RESTING}!$D${it.n})`, it.ok ? lenganLabel(it.lengan) : "");
         prod.getRow(r).getCell(5).value = fx(`IF($B${r}="","","${size.replace(/"/g, "")}")`, it.ok ? size : "");
         const tg = it.target[size];
         if (tg !== undefined) prod.getRow(r).getCell(6).value = fx(`IF($B${r}="","",${tg})`, it.ok ? tg : "");
@@ -353,9 +357,10 @@ export async function buildVendorSheetTemplate(input: VendorSheetTemplateInput):
     "Urutan tahap (satu putaran baca mengerjakan semuanya berurutan): Penerimaan -> Resting -> Cutting -> Finish Good -> Reject -> Rework. Pengiriman (koli, resi), pengajuan invoice, Tutup Roll, dan Selesai Produksi tetap di ERP.",
     "",
     "Tab Penerimaan (pengganti Good Receive): isi Code Roll dan Tgl Terima per roll. Hanya untuk invoice yang sudah berstatus Delivery (sudah dibayar dan diset Delivery oleh Procurement); roll dari invoice lain ditahan sampai statusnya Delivery. Item tambahan (add buy) dan klaim cutting tetap di ERP.",
-    "Tab Resting dan Produksi TERISI OTOMATIS dari Penerimaan: satu baris per roll, sejajar dengan baris yang sama di Penerimaan. Begitu sebuah roll punya Code Roll DAN Tgl Terima di Penerimaan, Code Roll, Warna, Lengan (dan Size, Target di Produksi) muncul sendiri; jangan diketik di kolom itu. Baris berlatar abu-abu = roll belum diterima, jangan diisi. Jangan mengurutkan (sort), menyisipkan, atau menghapus baris di tab Penerimaan / Resting / Produksi karena barisnya terhubung lewat rumus; pakai filter saja.",
+    "Tab Resting dan Produksi TERISI OTOMATIS dari Penerimaan: satu baris per roll, sejajar dengan baris yang sama di Penerimaan. Begitu sebuah roll punya Code Roll DAN Tgl Terima di Penerimaan, Code Roll, Warna, Lengan (dan Size, Target di Produksi) muncul sendiri; jangan diketik di kolom itu, KECUALI kolom Lengan di tab Resting bila roll dipakai untuk lengan lain. Baris berlatar abu-abu = roll belum diterima, jangan diisi. Jangan mengurutkan (sort), menyisipkan, atau menghapus baris di tab Penerimaan / Resting / Produksi karena barisnya terhubung lewat rumus; pakai filter saja.",
     "Setiap tab punya CONTOH PENGISIAN di sel paling kanan baris 1 (di kanan kolom data) dan catatan format di judul kolom kuning (arahkan kursor); sel kuning juga menampilkan petunjuk format saat dipilih.",
     "Tab Resting: isi Berat Bersih, Gramasi, Setting, dan Waktu Resting (tanggal + jam) per roll yang sudah diterima. Selisih berat bersih yang lebih ringan dari toleransi SCM harus diajukan sebagai klaim di ERP lebih dulu (baris ditahan). Kode Aduan boleh dikosongkan; ERP memilih baris Aduan Pola otomatis seperti layar Resting.",
+    "Kolom Lengan = lengan PRODUKSI. Bawaannya lengan kain; kalau roll dipakai untuk lengan lain, ganti di tab Resting SEBELUM mengisi Waktu Resting. Kalau Lengan di sheet berbeda dengan ERP, hasil roll itu ditahan dan dilaporkan.",
     "Tab Produksi: satu baris per roll x size. Isi Waktu Cutting (tanggal + jam, wajib untuk hasil cutting baru), Hasil Cutting, dan Finish Good. Finish Good tidak boleh melebihi Hasil Cutting. Data sebuah roll baru diterima setelah rollnya diterima dan di-Resting.",
     "Tab Reject: isi Reject Material DAN Reject Produksi; jumlahnya harus sama dengan total reject warna·lengan itu di ERP (reject dihitung setelah Selesai Produksi di tab Finish Good ERP).",
     "Tab Rework: tulis total rework per kombinasi (asal -> tujuan). ERP hanya menambah selisihnya; mengurangi rework tidak dilakukan otomatis.",
