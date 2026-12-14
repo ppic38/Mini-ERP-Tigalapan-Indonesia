@@ -62,9 +62,34 @@ type PoProgress = { finishGood: number; cutting: number };
 const sumProgress = (pos: MaklonPO[], progress: Map<string, PoProgress>): PoProgress =>
   pos.reduce((a, p) => ({ finishGood: a.finishGood + (progress.get(p.id)?.finishGood ?? 0), cutting: a.cutting + (progress.get(p.id)?.cutting ?? 0) }), { finishGood: 0, cutting: 0 });
 
-/** Label status PO selebar sama dan bergaris (owner 2026-12-14), tidak terlalu panjang: label yang lebih panjang (mis. "PARTIAL WAITING MATERIAL") turun ke
- *  baris kedua. */
-const STATUS_PILL = "w-[125px] justify-center border border-current/40 text-center leading-tight";
+type BadgeStatus = { label: string; tone: React.ComponentProps<typeof StatusPill>["tone"] };
+
+/** Label status bertitik dengan latar lembut (owner 2026-12-14, mengikuti contoh "Completed / In Progress"): "SELESAI" -> "Selesai". */
+function StatusTitik({ badge, jumlah }: { badge: BadgeStatus; jumlah?: number }) {
+  const teks = badge.label.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+  return (
+    <StatusPill tone={badge.tone} className="gap-1.5 whitespace-nowrap px-2.5 py-1 font-sans text-[11px]">
+      <span className="h-1.5 w-1.5 flex-none rounded-full bg-current" />
+      {jumlah == null ? teks : `${jumlah} ${teks}`}
+    </StatusPill>
+  );
+}
+
+/** Status 1 MRP: semua vendor sama = satu label; berbeda-beda = satu label per status dengan jumlah vendornya (mis. "1 Production", "2 Selesai"),
+ *  Selesai paling bawah. */
+function StatusMrp({ badges }: { badges: BadgeStatus[] }) {
+  const perLabel = new Map<string, { badge: BadgeStatus; jumlah: number }>();
+  for (const badge of badges) perLabel.set(badge.label, { badge, jumlah: (perLabel.get(badge.label)?.jumlah ?? 0) + 1 });
+  const list = Array.from(perLabel.values()).sort((a, b) => Number(a.badge.label === "SELESAI") - Number(b.badge.label === "SELESAI") || b.jumlah - a.jumlah);
+  return (
+    <span className="inline-flex flex-col items-center gap-1 align-middle">
+      {list.map((x) => (
+        <StatusTitik key={x.badge.label} badge={x.badge} jumlah={list.length > 1 ? x.jumlah : undefined} />
+      ))}
+    </span>
+  );
+}
+
 
 /** Persen Finish Good terhadap hasil cutting, satu angka di belakang koma, dibulatkan ke BAWAH supaya "100,0%" hanya muncul kalau benar-benar tercapai.
  *  Tanpa cutting tapi ada FG (hasil rework) = "—". */
@@ -902,9 +927,7 @@ function VendorPoRow({
       </td>
       <td className={TB.td + " whitespace-nowrap text-center font-mono"}>{formatRupiah(po.amount)}</td>
       <td className={TB.td + " whitespace-nowrap text-center"}>
-        <StatusPill tone={badge.tone} className={STATUS_PILL}>
-          {badge.label}
-        </StatusPill>
+        <StatusTitik badge={badge} />
       </td>
       <td className={TB.td + " w-[28%]"}>
         <FgBar value={progress} />
@@ -1143,13 +1166,7 @@ export default function ProduksiMonitoringPage() {
       align: "center",
       width: "16%",
       render: (g) => {
-        const badges = g.vendorPOs.map((p) => poStatusBadge(p, maklonPOs, vendorInvoices).label);
-        const allSame = badges.every((b) => b === badges[0]);
-        return (
-          <StatusPill tone={allSame ? poStatusBadge(g.vendorPOs[0], maklonPOs, vendorInvoices).tone : "neutral"} className={STATUS_PILL}>
-            {allSame ? badges[0] : "CAMPURAN"}
-          </StatusPill>
-        );
+        return <StatusMrp badges={g.vendorPOs.map((p) => poStatusBadge(p, maklonPOs, vendorInvoices))} />;
       },
     },
     {
