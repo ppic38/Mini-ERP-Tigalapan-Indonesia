@@ -20,7 +20,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import type { ActionResult } from "./action-result";
-import { SHEET_SYNC_VENDORS, filterSheetToMrp, isSheetSyncVendor, normalizeSheetUrl, parseSheetTabs, pendingBatchRef, planSheetSync, reworkKey, type ErpInvoiceRoll, type ErpState, type RestLine, type SheetIssue, type SheetOp, type SheetSyncSummary, type VendorMrpSheetLink } from "./vendorSheet";
+import { SHEET_SYNC_VENDORS, filterSheetToMrp, isSheetSyncVendor, normalizeSheetUrl, parseSheetTabs, pendingBatchRef, planSheetSync, reworkKey, type ErpInvoiceRoll, type ErpState, type MoveLine, type RestLine, type SheetIssue, type SheetOp, type SheetSyncSummary, type VendorMrpSheetLink } from "./vendorSheet";
 
 /** Bungkus aksi supaya alasan gagalnya sampai ke user di production (lihat action-result.ts). */
 async function toActionResult<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
@@ -9541,10 +9541,10 @@ async function loadErpStateForSheet(db: SupabaseClient, vendorId: string, mrpId:
   const [batchRes, metaRes, reworkRes, invoiceRolls, aduanRes] = await Promise.all([
     db
       .from("production_batches")
-      .select("id,mrp_id,code_roll,warna,lengan,aduan_row_id,resting_at,cutting_at,closed_at,size_shifts,extra_results,production_batch_sizes(size,qty),production_batch_fg_sizes(size,qty)")
+      .select("id,mrp_id,code_roll,warna,lengan,kode,aduan_row_id,resting_at,cutting_at,closed_at,size_shifts,extra_results,production_batch_sizes(size,qty),production_batch_fg_sizes(size,qty)")
       .eq("vendor_produksi", vendorId)
       .eq("mrp_id", mrpId),
-    db.from("production_group_meta").select("group_key,reject_material_qty,reject_proses_qty").eq("vendor_produksi", vendorId).eq("mrp_id", mrpId),
+    db.from("production_group_meta").select("group_key,reject_material_qty,reject_proses_qty,fg_confirmed_at,done_at").eq("vendor_produksi", vendorId).eq("mrp_id", mrpId),
     db.from("production_results").select("mrp_id,warna,lengan,note,production_result_sizes(size,qty)").eq("vendor_produksi", vendorId).eq("mrp_id", mrpId).eq("kind", "REJECT").like("note", "Rework %"),
     loadInvoiceRolls(db, vendorId, mrpId),
     db.from("aduan_pola_rows").select("id,kode,warna,lengan,qty_roll").eq("vendor", vendorId).eq("mrp_id", mrpId),
@@ -9554,6 +9554,11 @@ async function loadErpStateForSheet(db: SupabaseClient, vendorId: string, mrpId:
   if (reworkRes.error) throw new Error(reworkRes.error.message);
   if (aduanRes.error) throw new Error(aduanRes.error.message);
   const qtyMap = (rows: { size: string; qty: number }[] | null) => Object.fromEntries((rows ?? []).filter((r) => Number(r.qty) > 0).map((r) => [r.size as string, Number(r.qty)]));
+  // Roll yang sudah masuk koli tidak boleh dipindah lewat sheet.
+  const batchIds = (batchRes.data ?? []).map((b) => b.id as string);
+  const koliRes = batchIds.length > 0 ? await db.from("delivery_koli_items").select("source_batch_id").in("source_batch_id", batchIds) : { data: [], error: null };
+  if (koliRes.error) throw new Error(koliRes.error.message);
+  const inKoli = new Set((koliRes.data ?? []).map((k) => k.source_batch_id as string));
   const batches: ErpState["batches"] = (batchRes.data ?? [])
     .filter((b) => !!b.code_roll)
     .map((b) => ({
@@ -9562,6 +9567,15 @@ async function loadErpStateForSheet(db: SupabaseClient, vendorId: string, mrpId:
       codeRoll: String(b.code_roll).toUpperCase(),
       warna: b.warna as string,
       lengan: b.lengan as string,
+      aduanRowId: (b.aduan_row_id as string | null) ?? "",
+      kode: String(b.kode ?? ""),
+      moveBlock: b.closed_at
+        ? "roll sudah ditutup (Tutup Roll)"
+        : inKoli.has(b.id as string)
+          ? "roll sudah masuk koli pengiriman"
+          : (Array.isArray(b.size_shifts) && b.size_shifts.length > 0) || (Array.isArray(b.extra_results) && b.extra_results.length > 0)
+            ? "roll punya alih size / hasil tambahan sisa kain"
+            : undefined,
       restingAt: (b.resting_at as string | null) ?? null,
       cuttingAt: (b.cutting_at as string | null) ?? null,
       closed: !!b.closed_at,
@@ -9576,6 +9590,7 @@ async function loadErpStateForSheet(db: SupabaseClient, vendorId: string, mrpId:
     groupKey: m.group_key as string,
     rejectMaterial: m.reject_material_qty === null || m.reject_material_qty === undefined ? null : Number(m.reject_material_qty),
     rejectProses: m.reject_proses_qty === null || m.reject_proses_qty === undefined ? null : Number(m.reject_proses_qty),
+    locked: !!(m.fg_confirmed_at || m.done_at),
   }));
   const rework: Record<string, number> = {};
   for (const r of reworkRes.data ?? []) {
@@ -9587,6 +9602,57 @@ async function loadErpStateForSheet(db: SupabaseClient, vendorId: string, mrpId:
     rework[key] = (rework[key] ?? 0) + Number(m[1]);
   }
   return { batches, metas, rework, invoiceRolls, aduanRows };
+}
+
+/** Pindahkan roll yang sudah di-Resting ke baris Aduan Pola lain (lengan / kode aduan mengikuti spreadsheet, owner 2026-12-14). Finish Good yang sudah
+ *  tercatat ikut pindah di riwayat (dikoreksi turun di lengan lama, dicatat lagi di lengan baru). Semua baris diperiksa dulu sebelum ada yang diubah. */
+async function moveRestedBatchesImpl(mrpId: string, lines: MoveLine[]): Promise<void> {
+  const actor = await requireVendorSessionWithActor();
+  const db = supabaseServer();
+  const ids = lines.map((l) => l.batchId);
+  const targetIds = Array.from(new Set(lines.map((l) => l.aduanRowId)));
+  const [batchRes, rowRes, koliRes, usedRes] = await Promise.all([
+    db.from("production_batches").select("id,mrp_id,vendor_produksi,warna,lengan,code_roll,aduan_row_id,closed_at,fg_logged_snapshot").in("id", ids),
+    db.from("aduan_pola_rows").select("id,vendor,mrp_id,kode,warna,lengan,qty_roll").in("id", targetIds),
+    db.from("delivery_koli_items").select("source_batch_id").in("source_batch_id", ids),
+    db.from("production_batches").select("id,aduan_row_id,qty_roll").in("aduan_row_id", targetIds),
+  ]);
+  for (const res of [batchRes, rowRes, koliRes, usedRes]) if (res.error) throw new Error(res.error.message);
+  const batches = new Map((batchRes.data ?? []).map((b) => [b.id as string, b]));
+  const targets = new Map((rowRes.data ?? []).map((r) => [r.id as string, r]));
+  if ((koliRes.data ?? []).length > 0) throw new Error("Ada roll yang sudah masuk koli pengiriman -- tidak bisa dipindah.");
+  for (const line of lines) {
+    const b = batches.get(line.batchId);
+    const t = targets.get(line.aduanRowId);
+    if (!b || !t) throw new Error("Roll atau baris Aduan Pola tidak ditemukan -- muat ulang lalu sinkron lagi.");
+    if (b.vendor_produksi !== actor.vendorId || t.vendor !== actor.vendorId || t.mrp_id !== b.mrp_id || t.warna !== b.warna) throw new Error("Baris Aduan Pola tujuan tidak cocok dengan roll ini.");
+    if (b.closed_at) throw new Error(`Roll ${b.code_roll} sudah ditutup (Tutup Roll) -- tidak bisa dipindah.`);
+    const groupKeys = [`${b.mrp_id}|${b.warna}|${b.lengan}`, `${b.mrp_id}|${b.warna}|${t.lengan}`];
+    const { data: metas, error: metaErr } = await db.from("production_group_meta").select("fg_confirmed_at,done_at").eq("vendor_produksi", actor.vendorId).in("group_key", groupKeys);
+    if (metaErr) throw new Error(metaErr.message);
+    if ((metas ?? []).some((m) => m.fg_confirmed_at || m.done_at)) throw new Error(`${b.warna} sudah Selesai / Final Produksi -- roll ${b.code_roll} tidak bisa dipindah.`);
+  }
+  // Jatah roll tujuan dihitung setelah semua perpindahan (dua roll boleh bertukar lengan).
+  for (const t of targets.values()) {
+    const staying = (usedRes.data ?? []).filter((u) => u.aduan_row_id === t.id && !ids.includes(u.id as string)).reduce((a, u) => a + (Number(u.qty_roll) || 0), 0);
+    const entering = lines.filter((l) => l.aduanRowId === t.id).length;
+    if (staying + entering > Math.ceil(Number(t.qty_roll) || 0)) throw new Error(`Jatah roll aduan ${t.kode} (${t.warna}) sudah penuh.`);
+  }
+  for (const line of lines) {
+    const b = batches.get(line.batchId)!;
+    const t = targets.get(line.aduanRowId)!;
+    const logged = (b.fg_logged_snapshot ?? {}) as Record<string, number>;
+    const hasFg = Object.values(logged).some((q) => Number(q) !== 0);
+    const asal = b as Parameters<typeof logFgProgressDelta>[1];
+    if (hasFg) await logFgProgressDelta(db, asal, {});
+    const { error } = await db.from("production_batches").update({ aduan_row_id: t.id, kode: t.kode, lengan: t.lengan }).eq("id", line.batchId).is("closed_at", null);
+    if (error) {
+      if (hasFg) await logFgProgressDelta(db, { ...asal, fg_logged_snapshot: {} }, logged);
+      throw new Error(error.message);
+    }
+    if (hasFg) await logFgProgressDelta(db, { ...asal, lengan: t.lengan as string, fg_logged_snapshot: {} }, logged);
+  }
+  await logVendorAction(actor, `Pindah roll mengikuti spreadsheet (${mrpId}): ${lines.map((l) => l.label).join("; ")}`, "production_batches", ids.join(","));
 }
 
 async function saveSheetSyncResult(db: SupabaseClient, vendorId: string, mrpId: string, patch: { status: string; summary: SheetSyncSummary; hash?: string | null }) {
@@ -9626,20 +9692,24 @@ async function runVendorSheetSync(vendorId: string, mrpId: string, maxOps: numbe
     await vendorActorOverride.run({ vendorId, actorName: "Sinkron spreadsheet", actorLabel: `Sinkron spreadsheet (${vendorName})` }, async () => {
       // Roll yang gagal diterima/di-Resting menahan operasi lanjutannya; batch yang baru dibuat Resting dicatat supaya Cutting/FG di putaran yang sama bisa memakainya.
       const failedRolls = new Set<string>();
+      // Roll yang gagal dipindah lengan: hasil cutting / FG-nya ikut ditahan supaya tidak masuk ke lengan yang salah.
+      const failedMoves = new Set<string>();
       const pendingIds = new Map<string, string>();
       const resolveRef = (ref: string): string | undefined => (ref.startsWith("pending:") ? pendingIds.get(ref) : ref);
       const registerBatches = (mrp: string, created: { id: string; codeRoll?: string }[]) => {
         for (const c of created) if (c.codeRoll) pendingIds.set(pendingBatchRef(mrp, c.codeRoll), c.id);
       };
       for (const op of toRun) {
-        const tabOf = op.kind === "RECEIVE" ? "Penerimaan" : op.kind === "REST" ? "Resting" : op.kind === "REJECT_SPLIT" ? "Reject" : op.kind === "REWORK" ? "Rework" : "Produksi";
-        const kindLabel = { RECEIVE: "Penerimaan", REST: "Resting", CUTTING: "Cutting", FG: "Finish Good", REJECT_SPLIT: "Klasifikasi reject", REWORK: "Rework" }[op.kind];
+        const tabOf = op.kind === "RECEIVE" ? "Penerimaan" : op.kind === "REST" || op.kind === "MOVE" ? "Resting" : op.kind === "REJECT_SPLIT" ? "Reject" : op.kind === "REWORK" ? "Rework" : "Produksi";
+        const kindLabel = { RECEIVE: "Penerimaan", MOVE: "Resting", REST: "Resting", CUTTING: "Cutting", FG: "Finish Good", REJECT_SPLIT: "Klasifikasi reject", REWORK: "Rework" }[op.kind];
         try {
           if (op.kind === "RECEIVE") {
             await receiveMaterialBatchImpl(op.invoiceId, op.warna, op.lengan as Lengan, op.rolls, []);
             // Impl mencatat tanggal terima = hari ini; tanggal yang benar adalah tanggal di sheet.
             const { error: dErr } = await db.from("raw_material_invoice_rolls").update({ received_at: op.date }).eq("invoice_color_id", `${op.invoiceId}-${op.warna}-${op.lengan}`).in("roll_index", op.rolls.map((r) => r.rollIndex));
             if (dErr) throw new Error(dErr.message);
+          } else if (op.kind === "MOVE") {
+            await moveRestedBatchesImpl(op.mrpId, op.lines);
           } else if (op.kind === "REST") {
             const okLines: RestLine[] = [];
             for (const line of op.lines) {
@@ -9683,6 +9753,7 @@ async function runVendorSheetSync(vendorId: string, mrpId: string, maxOps: numbe
           } else if (op.kind === "CUTTING" || op.kind === "FG") {
             const id = resolveRef(op.batchRef);
             if (!id) throw new Error("roll ini belum di-Resting (Resting-nya gagal atau belum terjadi), jadi belum bisa diisi hasilnya");
+            if (failedMoves.has(id)) throw new Error("ditahan karena roll ini gagal dipindah mengikuti lengan di spreadsheet");
             if (op.kind === "CUTTING") await updateBatchesToCuttingImpl([id], op.cuttingAt, { [id]: op.sizeQty });
             else await saveFgProgressImpl(id, op.sizeQty);
           } else if (op.kind === "REJECT_SPLIT") {
@@ -9693,6 +9764,7 @@ async function runVendorSheetSync(vendorId: string, mrpId: string, maxOps: numbe
           appliedLabels.push(`${kindLabel}: ${op.label}`);
         } catch (e) {
           if (op.kind === "RECEIVE") for (const r of op.rolls) failedRolls.add(r.codeRoll.toUpperCase());
+          if (op.kind === "MOVE") for (const l of op.lines) failedMoves.add(l.batchId);
           issues.push({ tab: tabOf, message: `${op.label}: ${e instanceof Error ? e.message : String(e)}` });
         }
       }

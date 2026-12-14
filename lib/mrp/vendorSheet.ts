@@ -394,6 +394,11 @@ export type ErpBatchState = {
   codeRoll: string;
   warna: string;
   lengan: string;
+  /** Baris Aduan Pola dan kode aduan tempat roll ini di-Resting. */
+  aduanRowId: string;
+  kode: string;
+  /** Alasan roll ini TIDAK boleh dipindah lengan / kode aduan lewat sheet (sudah ditutup, sudah masuk koli, ada alih size / sisa kain). Kosong = boleh. */
+  moveBlock?: string;
   /** Waktu resting yang tercatat (ISO), null kalau tidak diketahui. */
   restingAt: string | null;
   /** Waktu cutting yang sudah tercatat (ISO/tanggal), null = belum dicutting. */
@@ -404,7 +409,9 @@ export type ErpBatchState = {
   /** Roll punya alih size atau hasil tambahan sisa kain: hasil cutting-nya TIDAK diubah lewat sheet (menyimpan ulang akan menghapus penanda itu). */
   hasShiftsOrExtras: boolean;
 };
-export type ErpGroupMetaState = { groupKey: string; rejectMaterial: number | null; rejectProses: number | null };
+export type ErpGroupMetaState = { groupKey: string; rejectMaterial: number | null; rejectProses: number | null; /** Sudah Selesai / Final Produksi. */ locked?: boolean };
+/** Satu roll yang sudah di-Resting dan dipindah ke baris Aduan Pola lain supaya sama dengan sheet. `label` = keterangan perpindahannya. */
+export type MoveLine = { batchId: string; codeRoll: string; aduanRowId: string; label: string };
 /** Satu roll di invoice material MRP itu (tujuan vendor ini): dasar tab Penerimaan dan Resting. */
 export type ErpInvoiceRoll = {
   invoiceId: string;
@@ -463,6 +470,7 @@ export type RestLine = { codeRoll: string; aduanRowId: string; gramasi: number; 
 
 export type SheetOp =
   | { kind: "RECEIVE"; label: string; invoiceId: string; warna: string; lengan: string; date: string; rolls: { rollIndex: number; codeRoll: string }[] }
+  | { kind: "MOVE"; label: string; mrpId: string; lines: MoveLine[] }
   | { kind: "REST"; label: string; mrpId: string; restingAt: string; lines: RestLine[] }
   | { kind: "CUTTING"; label: string; batchRef: string; cuttingAt: string; sizeQty: Record<string, number> }
   | { kind: "FG"; label: string; batchRef: string; sizeQty: Record<string, number> }
@@ -545,19 +553,61 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
   const batchByKey = new Map(erp.batches.map((b) => [`${b.mrpId}|${b.codeRoll.toUpperCase()}`, b]));
   const aduanUsed = new Map(erp.aduanRows.map((a) => [a.id, a.used]));
   const restGroups = new Map<string, { mrpId: string; lines: RestLine[]; labels: string[] }>();
+
+  // Roll yang SUDAH di-Resting tetapi Lengan / Kode Aduan di sheet berbeda: ERP mengikuti sheet (owner 2026-12-14, "sinkron betul-betul mengikuti spreadsheet").
+  // Dikerjakan lebih dulu supaya jatah roll yang dilepas bisa dipakai roll baru di putaran yang sama.
+  const metaLocked = new Set(erp.metas.filter((m) => m.locked).map((m) => m.groupKey));
+  const moveLines: MoveLine[] = [];
+  const movers: { row: SheetRestRow; key: string; batch: ErpBatchState; label: string }[] = [];
+  const moverKeys = new Set<string>();
+  for (const row of sheet.resting) {
+    const key = `${row.mrpId}|${row.codeRoll.toUpperCase()}`;
+    const batch = batchByKey.get(key);
+    if (!batch || moverKeys.has(key)) continue;
+    const bedaLengan = !!row.lengan && row.lengan !== batch.lengan;
+    const bedaKode = !!row.kodeAduan && row.kodeAduan.toUpperCase() !== batch.kode.toUpperCase();
+    if (!bedaLengan && !bedaKode) continue;
+    // Baris yang belum diisi vendor (hanya isian bawaan template) tidak mengubah apa pun.
+    if (row.gramasi === undefined && !row.setting && !row.waktuResting) continue;
+    const label = `Resting roll ${row.codeRoll} (${row.mrpId})`;
+    const lenganBaru = row.lengan ?? batch.lengan;
+    const beda = `di spreadsheet ${lenganText(lenganBaru)}${row.kodeAduan ? ` kode ${row.kodeAduan}` : ""}, di ERP ${lenganText(batch.lengan)} kode ${batch.kode}`;
+    const missing = [!(row.netKg! > 0) && "Berat Bersih", !(row.gramasi! > 0) && "Gramasi", !row.setting && "Setting", !row.waktuResting && "Waktu Resting (tanggal + jam)"].filter(Boolean);
+    const terkunci = [batch.lengan, lenganBaru].find((l) => metaLocked.has(`${row.mrpId}|${batch.warna}|${l}`));
+    const alasan = missing.length > 0 ? `${missing.join(", ")} wajib diisi` : batch.moveBlock ?? (terkunci ? `${batch.warna} ${lenganText(terkunci)} sudah Selesai / Final Produksi` : undefined);
+    if (alasan) {
+      issues.push({ tab: SHEET_TAB_RESTING, row: row.row, message: `${label}: ${beda}. ERP belum diubah karena ${alasan}.` });
+      continue;
+    }
+    moverKeys.add(key);
+    movers.push({ row, key, batch, label });
+  }
+  // Lepas dulu jatah semua roll yang pindah (supaya dua roll yang bertukar lengan tidak saling menghalangi), baru cari tempat barunya.
+  for (const m of movers) aduanUsed.set(m.batch.aduanRowId, (aduanUsed.get(m.batch.aduanRowId) ?? 0) - 1);
+  for (const { row, key, batch, label } of movers) {
+    const lenganBaru = row.lengan ?? batch.lengan;
+    const cocok = erp.aduanRows.filter((a) => a.warna === batch.warna && a.lengan === lenganBaru && (!row.kodeAduan || a.kode.toUpperCase() === row.kodeAduan.toUpperCase()));
+    const muat = cocok.filter((a) => (aduanUsed.get(a.id) ?? 0) < a.qtyRoll);
+    const pick = muat.find((a) => a.kode === batch.kode) ?? muat[0];
+    if (!pick) {
+      aduanUsed.set(batch.aduanRowId, (aduanUsed.get(batch.aduanRowId) ?? 0) + 1);
+      const tujuan = `${batch.warna} ${lenganText(lenganBaru)}${row.kodeAduan ? ` kode ${row.kodeAduan}` : ""}`;
+      issues.push({ tab: SHEET_TAB_RESTING, row: row.row, message: `${label}: ERP belum diubah karena ${cocok.length === 0 ? `tidak ada baris Aduan Pola untuk ${tujuan}` : `jatah roll ${tujuan} di Aduan Pola sudah penuh`}.` });
+      continue;
+    }
+    aduanUsed.set(pick.id, (aduanUsed.get(pick.id) ?? 0) + 1);
+    moveLines.push({ batchId: batch.id, codeRoll: batch.codeRoll, aduanRowId: pick.id, label: `${row.codeRoll}: ${lenganText(batch.lengan)} ${batch.kode} → ${lenganText(pick.lengan)} ${pick.kode}` });
+    batchByKey.set(key, { ...batch, lengan: pick.lengan, kode: pick.kode, aduanRowId: pick.id });
+  }
+  const moveOps: SheetOp[] = moveLines.length > 0 ? [{ kind: "MOVE", label: `Pindah ${moveLines.length} roll (${moveLines.map((l) => l.label).join("; ")})`, mrpId: movers[0].row.mrpId, lines: moveLines }] : [];
+
   for (const row of sheet.resting) {
     const code = row.codeRoll.toUpperCase();
     const key = `${row.mrpId}|${code}`;
     const belumDiisi = row.netKg === undefined && row.gramasi === undefined && !row.setting && !row.waktuResting;
     const label = `Resting roll ${row.codeRoll} (${row.mrpId})`;
-    const sudah = batchByKey.get(key);
-    if (sudah) {
-      // Sudah di-Resting di ERP (tidak bisa diubah setelah Resting); yang dilaporkan hanya lengan yang tidak sama, supaya tidak diam-diam berbeda.
-      if (!belumDiisi && row.lengan && row.lengan !== sudah.lengan) {
-        issues.push({ tab: SHEET_TAB_RESTING, row: row.row, message: `${label}: di spreadsheet lengan ${lenganText(row.lengan)}, di ERP sudah di-Resting sebagai ${lenganText(sudah.lengan)}. Resting tidak bisa diubah lewat sheet: samakan kolom Lengan, atau hubungi admin kalau yang salah ERP.` });
-      }
-      continue;
-    }
+    // Sudah di-Resting di ERP: perbedaan Lengan / Kode Aduan sudah ditangani di atas.
+    if (batchByKey.has(key)) continue;
     if (belumDiisi) continue; // baris belum diisi
     const roll = receivedByCode.get(code);
     if (!roll) {
@@ -601,7 +651,7 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
     g.labels.push(row.codeRoll);
     restGroups.set(row.waktuResting!, g);
     // Roll "virtual" untuk tahap Produksi di putaran yang sama.
-    batchByKey.set(key, { id: pendingBatchRef(row.mrpId, code), mrpId: row.mrpId, codeRoll: code, warna: roll.warna, lengan: pick.lengan, restingAt: row.waktuResting!, cuttingAt: null, closed: false, cut: {}, fg: {}, hasShiftsOrExtras: false });
+    batchByKey.set(key, { id: pendingBatchRef(row.mrpId, code), mrpId: row.mrpId, codeRoll: code, warna: roll.warna, lengan: pick.lengan, aduanRowId: pick.id, kode: pick.kode, restingAt: row.waktuResting!, cuttingAt: null, closed: false, cut: {}, fg: {}, hasShiftsOrExtras: false });
   }
   for (const [restingAt, g] of restGroups) {
     restOps.push({ kind: "REST", label: `Resting ${g.lines.length} roll (${g.labels.join(", ")})`, mrpId: g.mrpId, restingAt, lines: g.lines });
@@ -738,7 +788,7 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
       reworkOps.push({ kind: "REWORK", label: `${label} +${qty - have} pcs`, input: { mrpId: r.mrpId, warna: r.warna, lengan: r.fromLengan, fromSize: r.fromSize, qty: qty - have, toLengan: r.toLengan, toSize: r.toSize, usia: r.usia } });
     }
   }
-  return { ops: [...receiveOps, ...restOps, ...cuttingOps, ...fgOps, ...rejectOps, ...reworkOps], unchanged, issues };
+  return { ops: [...receiveOps, ...moveOps, ...restOps, ...cuttingOps, ...fgOps, ...rejectOps, ...reworkOps], unchanged, issues };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------

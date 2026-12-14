@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Sinkron spreadsheet: roll yang sudah di-Resting ikut pindah lengan / kode aduan sesuai sheet (2026-12-14, tanpa migration) [sinkron-ikut-sheet]
+Owner: spreadsheet yang benar, sinkron harus betul-betul mengikutinya (kasus BAYU W46 roll R2611146042: sheet Pendek, ERP Panjang, sehingga jatah Panjang penuh dan R2611146037 tertahan). Sebelumnya (`[sinkron-lengan]`) perbedaan hanya dilaporkan. Sekarang operasi `MOVE` (`lib/mrp/vendorSheet.ts`, `moveRestedBatchesImpl` di `lib/mrp/actions.ts`) memindahkan `aduan_row_id` / `kode` / `lengan` batch mengikuti tab Resting, dijalankan sebelum Resting baru (jatah yang dilepas langsung bisa dipakai); Finish Good yang sudah tercatat ikut pindah di riwayat (`logFgProgressDelta`: koreksi turun di lengan lama, dicatat lagi di lengan baru). Hanya baris yang lengkap (Berat Bersih, Gramasi, Setting, Waktu Resting). TIDAK dipindah dan dilaporkan: roll ditutup, sudah masuk koli, punya alih size / sisa kain, warna·lengan asal atau tujuan sudah Selesai/Final Produksi, jatah tujuan penuh. Gramasi, Setting, Waktu Resting, dan Berat Bersih roll yang sudah di-Resting TIDAK ditimpa. Perhatian: sheet lama (sebelum `[sinkron-lengan]`) menampilkan lengan kain untuk roll yang di-Resting lewat portal; kalau isinya berubah, roll itu dipindah mengikuti sheet. Diuji: tes logika perencanaan, tsc, eslint. BELUM diuji ke spreadsheet/ERP sungguhan.
+
 ## Vendor > Final Produksi: tanda Close PO di pilihan MRP (2026-12-14, tanpa migration) [vendor-final-status-close]
 Owner: di daftar "Pilih MRP" tab Final Produksi tandai MRP yang sudah Close PO. Opsi yang PO-nya sudah ditutup diberi " — ✓ Sudah Close PO" (aturan sama dengan label "PO DITUTUP"). Diuji: tsc, eslint. BELUM di browser.
 
