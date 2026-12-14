@@ -1,8 +1,5 @@
 # Migrasi Project — Status & Riwayat
 
-## Monitoring Produksi: status per MRP multi-label bertitik (2026-12-14, tanpa migration) [produksi-monitor-status-multi]
-Owner: ganti "CAMPURAN" dengan beberapa label status seperti contoh "Completed / In Progress". `StatusMrp`: status vendor sama = satu label; berbeda = satu label per status + jumlah vendor ("1 Production", "2 Selesai"), bertumpuk, Selesai paling bawah. `StatusTitik` (titik + latar lembut, tanpa garis, huruf judul) juga dipakai di tabel vendor (menggantikan pill bergaris selebar sama). Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
-
 ## Monitoring Produksi: status berhenti di SELESAI (2026-12-14, tanpa migration) [produksi-monitor-status-akhir]
 Owner: status di Monitoring Produksi cukup sampai SELESAI. `poSelesai` = PO berstatus DELIVERY/INVOICE/PAID/FULLY_PAID (produksi sudah tuntas) atau sudah Close PO; keduanya tampil SELESAI (`poStatusBadge`, `statusFor`). Beda dengan portal vendor: di sana PO yang belum di-Close tetap PRODUCTION. Halaman lain (Finance, Procurement) tetap menampilkan INVOICE/FULLY PAID. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
 
