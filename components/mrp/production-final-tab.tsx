@@ -141,6 +141,8 @@ export function ProductionFinalTab({ vendorId }: { vendorId: string }) {
               {mrpIds.map((id) => (
                 <option key={id} value={id}>
                   {id}
+                  {/* Sama dengan label "PO DITUTUP" di sebelah kanan pilihan (owner 2026-12-14). */}
+                  {maklonPOs.find((p) => p.mrpId === id && p.vendorProduksi === vendorId)?.closedAt ? " — ✓ Sudah Close PO" : ""}
                   {pendingMarker(countProductionFinalReadyForMrp(id, vendorId, productionBatches, productionResults, productionGroupMeta, mrpDetails), "warna/lengan belum final")}
                 </option>
               ))}

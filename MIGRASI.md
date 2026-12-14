@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Vendor > Final Produksi: tanda Close PO di pilihan MRP (2026-12-14, tanpa migration) [vendor-final-status-close]
+Owner: di daftar "Pilih MRP" tab Final Produksi tandai MRP yang sudah Close PO. Opsi yang PO-nya sudah ditutup diberi " — ✓ Sudah Close PO" (aturan sama dengan label "PO DITUTUP"). Diuji: tsc, eslint. BELUM di browser.
+
 ## Monitoring Produksi: beberapa status per MRP, gaya label tetap (2026-12-14, tanpa migration) [produksi-monitor-status-per-mrp]
 Owner: ganti "CAMPURAN" di daftar MRP dengan rincian status. `StatusMrp`: status vendor sama = satu label; berbeda = satu label per status + jumlah vendor ("1 PRODUCTION", "2 SELESAI"), bertumpuk, SELESAI paling bawah. Gaya label bergaris selebar sama (tidak berubah); tabel vendor tidak diubah. Gaya bertitik dari [produksi-monitor-status-multi] dibatalkan. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
 
