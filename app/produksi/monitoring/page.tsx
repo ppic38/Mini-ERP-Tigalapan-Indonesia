@@ -62,6 +62,29 @@ const sumProgress = (pos: MaklonPO[], progress: Map<string, PoProgress>): PoProg
  *  baris kedua. */
 const STATUS_PILL = "w-[125px] justify-center border border-current/40 text-center leading-tight";
 
+/** Persen Finish Good terhadap hasil cutting, satu angka di belakang koma, dibulatkan ke BAWAH supaya "100,0%" hanya muncul kalau benar-benar tercapai.
+ *  Tanpa cutting tapi ada FG (hasil rework) = "—". */
+function persenFg(finishGood: number, cutting: number): string {
+  if (cutting <= 0) return finishGood > 0 ? "—" : "0,0%";
+  return (Math.floor((finishGood * 1000) / cutting) / 10).toLocaleString("id-ID", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%";
+}
+
+/** Selisih Qty Produksi − Qty Target (Cutting): merah kalau kurang, kuning kalau lebih. */
+function Selisih({ finishGood, cutting }: PoProgress) {
+  const d = finishGood - cutting;
+  return <span className={d < 0 ? "text-danger-fg" : d > 0 ? "text-warning-fg" : "text-text-muted"}>{(d > 0 ? "+" : d < 0 ? "−" : "") + formatPcs(Math.abs(d))}</span>;
+}
+
+/** Baris milik 1 PO. PO tunggal = semua baris vendor. PO awal + susulan: warna·lengan miliknya, ditambah hasil di luar rencana (sisa kain / rework) untuk
+ *  warna yang ia kerjakan. */
+function barisMilikPo<T extends { warna: string; lengan: string }>(rows: T[], po: MaklonPO, mrpDetails: ReturnType<typeof useMrpStore.getState>["mrpDetails"], maklonPOs: MaklonPO[]): T[] {
+  const own = poOwnGroupKeys(po, mrpDetails, maklonPOs);
+  if (!own) return rows;
+  const rencana = new Set((mrpDetailFor(po.mrpId, mrpDetails)?.aduanRows ?? []).filter((a) => a.vendor === po.vendorProduksi).map((a) => a.warna + "|" + a.lengan));
+  const warnaSaya = new Set(Array.from(own).map((k) => k.split("|")[0]));
+  return rows.filter((r) => own.has(r.warna + "|" + r.lengan) || (!rencana.has(r.warna + "|" + r.lengan) && warnaSaya.has(r.warna)));
+}
+
 function FgBar({ value }: { value: PoProgress }) {
   const pct = value.cutting > 0 ? Math.min(100, (value.finishGood / value.cutting) * 100) : 0;
   return (
@@ -69,12 +92,14 @@ function FgBar({ value }: { value: PoProgress }) {
       <span className="relative block h-1.5 w-full min-w-[120px] overflow-hidden rounded-full bg-[#EEF0F3]">
         <span className="absolute inset-y-0 left-0 rounded-full bg-success" style={{ width: `${pct}%` }} />
       </span>
-      <span className="w-[34px] flex-none text-right font-mono text-[10.5px]">{pct.toFixed(0)}%</span>
+      <span className="w-[46px] flex-none text-right font-mono text-[10.5px]">{persenFg(value.finishGood, value.cutting)}</span>
     </span>
   );
 }
 
 function statusFor(finishGood: number, cuttingOrTarget: number, hasStarted: boolean, info: DeadlineInfo): { label: string; tone: "neutral" | "info" | "warning" | "success" | "danger" } {
+  // Grup tanpa cutting dan tanpa target tapi sudah ada Finish Good = hasil rework dari lengan lain; tidak ada yang ditunggu.
+  if (cuttingOrTarget === 0 && finishGood > 0) return { label: "SELESAI", tone: "success" };
   if (!info.deadline) return { label: "MENUNGGU BAHAN", tone: "neutral" };
   const done = hasStarted && cuttingOrTarget > 0 && finishGood >= cuttingOrTarget;
   if (done) return { label: "SELESAI", tone: "success" };
@@ -99,8 +124,9 @@ function buildExportGroups(
   invoices: RawMaterialInvoice[]
 ): MonitoringExportGroup[] {
   const out: MonitoringExportGroup[] = [];
+  const maklonPOs = useMrpStore.getState().maklonPOs;
   for (const po of pos) {
-    const rows = vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, batches, results);
+    const rows = barisMilikPo(vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, batches, results, { semuaHasil: true }), po, mrpDetails, maklonPOs);
     const byGroup = new Map<string, typeof rows>();
     for (const r of rows) {
       const key = r.warna + "|" + r.lengan;
@@ -266,8 +292,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
 
   const maklonPOs = useMrpStore((s) => s.maklonPOs);
   // PO awal + susulan satu vendor: tiap PO hanya menampilkan warna·lengan miliknya (bukan semua warna vendor di MRP itu).
-  const ownKeys = poOwnGroupKeys(po, mrpDetails, maklonPOs);
-  const rows = vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults).filter((r) => !ownKeys || ownKeys.has(r.warna + "|" + r.lengan));
+  const rows = barisMilikPo(vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults, { semuaHasil: true }), po, mrpDetails, maklonPOs);
 
   const groups = new Map<string, { warna: string; lengan: string; rows: typeof rows }>();
   for (const r of rows) {
@@ -329,6 +354,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               <th className={TB.th + " text-right"}>Qty MRP</th>
               <th className={TB.th + " text-right"} title="Hasil cutting aktual">Qty Target (Cutting)</th>
               <th className={TB.th + " text-right"} title="Finish Good">Qty Produksi</th>
+              <th className={TB.th + " text-right"} title="Qty Produksi − Qty Target">Selisih</th>
               <th className={TB.th + " text-right"}>Material (Roll)</th>
               <th className={TB.th + " text-right"}>Yield Cutting</th>
               <th className={TB.th + " text-left"}>Reject / Rework</th>
@@ -378,6 +404,9 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                     <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>{formatPcs(s.target)}</td>
                     <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>{formatPcs(s.cutting)}</td>
                     <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>{formatPcs(s.finishGood)}</td>
+                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px] font-semibold"}>
+                      <Selisih finishGood={s.finishGood} cutting={s.cutting} />
+                    </td>
                     <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>
                       {rollTotal > 0 ? `${rollReceived}/${rollTotal}` : "—"}
                     </td>
@@ -392,7 +421,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                       {s.reject > 0 && s.rework > 0 && " · "}
                       {s.rework > 0 && <span className="text-warning-fg">{formatPcs(s.rework)} rework</span>}
                     </td>
-                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px] font-semibold"}>{fgPct.toFixed(0)}%</td>
+                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px] font-semibold"}>{persenFg(s.finishGood, s.cutting)}</td>
                     <td className={TB.td + " whitespace-nowrap"}>
                       <StatusPill tone={status.tone} className="flex-none">
                         {status.label}
@@ -414,7 +443,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                   </tr>
                   {open && (
                     <tr className="bg-[#FAFBFC]">
-                      <td colSpan={15} className={TB.td + " pl-9"}>
+                      <td colSpan={16} className={TB.td + " pl-9"}>
                         {shifts.length > 0 && (
                           <div className="mb-2 flex flex-col gap-0.5 font-sans text-[11px] text-[#31414F]">
                             <span className="text-[10px] font-medium uppercase tracking-wider text-text-muted">Alih size (sisa kain)</span>
@@ -461,6 +490,9 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               <td className={TB.tf + " text-right font-mono"}>{formatPcs(totals.target)}</td>
               <td className={TB.tf + " text-right font-mono"}>{formatPcs(totals.cutting)}</td>
               <td className={TB.tf + " text-right font-mono"}>{formatPcs(totals.finishGood)}</td>
+              <td className={TB.tf + " text-right font-mono"}>
+                <Selisih finishGood={totals.finishGood} cutting={totals.cutting} />
+              </td>
               <td className={TB.tf + " text-right font-mono"}>{totals.rollTotal > 0 ? `${totals.rollReceived}/${totals.rollTotal}` : "—"}</td>
               <td className={TB.tf} />
               <td className={TB.tf + " text-[10px]"}>
@@ -468,7 +500,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                 {totals.reject > 0 && totals.rework > 0 && " · "}
                 {totals.rework > 0 && <span className="text-warning-fg">{formatPcs(totals.rework)} rework</span>}
               </td>
-              <td className={TB.tf + " text-right font-mono"}>{(totals.cutting > 0 ? Math.min(100, (totals.finishGood / totals.cutting) * 100) : 0).toFixed(0)}%</td>
+              <td className={TB.tf + " text-right font-mono"}>{persenFg(totals.finishGood, totals.cutting)}</td>
               <td className={TB.tf} />
               <td className={TB.tf} />
             </tr>
@@ -538,12 +570,10 @@ function ItemListView({ pos }: { pos: MaklonPO[] }) {
     }
     for (const po of pos) {
       const ck = po.mrpId + "|" + po.vendorProduksi;
-      if (!sizesCache.has(ck)) sizesCache.set(ck, vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults));
-      const own = poOwnGroupKeys(po, mrpDetails, maklonPOs);
+      if (!sizesCache.has(ck)) sizesCache.set(ck, vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults, { semuaHasil: true }));
       const byGroup = new Map<string, ReturnType<typeof vendorItemSizeProgress>>();
-      for (const r of sizesCache.get(ck)!) {
+      for (const r of barisMilikPo(sizesCache.get(ck)!, po, mrpDetails, maklonPOs)) {
         const gk = r.warna + "|" + r.lengan;
-        if (own && !own.has(gk)) continue;
         if (!byGroup.has(gk)) byGroup.set(gk, []);
         byGroup.get(gk)!.push(r);
       }
@@ -601,7 +631,7 @@ function ItemListView({ pos }: { pos: MaklonPO[] }) {
     { key: "target", label: "Qty PO", default: true, align: "right", sortValue: (r) => r.target, render: (r) => <span className="font-mono">{formatPcs(r.target)}</span> },
     { key: "cutting", label: "Hasil Cutting", default: true, align: "right", sortValue: (r) => r.cutting, render: (r) => <span className="font-mono">{formatPcs(r.cutting)}</span> },
     { key: "fg", label: "Finish Good", default: true, align: "right", sortValue: (r) => r.finishGood, render: (r) => <span className="font-mono">{formatPcs(r.finishGood)}</span> },
-    { key: "fgPct", label: "% FG", default: true, align: "right", sortValue: fgPct, render: (r) => <span className="font-mono font-semibold">{fgPct(r).toFixed(0)}%</span> },
+    { key: "fgPct", label: "% FG", default: true, align: "right", sortValue: fgPct, render: (r) => <span className="font-mono font-semibold">{persenFg(r.finishGood, r.cutting)}</span> },
     {
       key: "yield",
       label: "Yield Cutting",
@@ -721,6 +751,9 @@ function VendorPoRow({
       <td className={TB.td + " whitespace-nowrap text-center font-mono"}>{formatPcs(po.qty)} pcs</td>
       <td className={TB.td + " whitespace-nowrap text-center font-mono"}>{formatPcs(progress.cutting)} pcs</td>
       <td className={TB.td + " whitespace-nowrap text-center font-mono"}>{formatPcs(progress.finishGood)} pcs</td>
+      <td className={TB.td + " whitespace-nowrap text-center font-mono font-semibold"}>
+        <Selisih {...progress} />
+      </td>
       <td className={TB.td + " whitespace-nowrap text-center font-mono"}>{formatRupiah(po.amount)}</td>
       <td className={TB.td + " whitespace-nowrap text-center"}>
         <StatusPill tone={badge.tone} className={STATUS_PILL}>
@@ -762,6 +795,7 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
               <th className={TB.th + " text-center"}>Qty MRP</th>
               <th className={TB.th + " text-center"} title="Hasil cutting aktual">Qty Target (Cutting)</th>
               <th className={TB.th + " text-center"} title="Finish Good">Qty Produksi</th>
+              <th className={TB.th + " text-center"} title="Qty Produksi − Qty Target">Selisih</th>
               <th className={TB.th + " text-center"}>Total Nilai</th>
               <th className={TB.th + " text-center"}>Status</th>
               <th className={TB.th + " text-center"}>Progres Finish Good</th>
@@ -779,6 +813,9 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
               <td className={TB.tf + " text-center font-mono"}>{formatPcs(group.vendorPOs.reduce((a, p) => a + p.qty, 0))} pcs</td>
               <td className={TB.tf + " text-center font-mono"}>{formatPcs(total.cutting)} pcs</td>
               <td className={TB.tf + " text-center font-mono"}>{formatPcs(total.finishGood)} pcs</td>
+              <td className={TB.tf + " text-center font-mono"}>
+                <Selisih {...total} />
+              </td>
               <td className={TB.tf + " text-center font-mono"}>{formatRupiah(group.vendorPOs.reduce((a, p) => a + p.amount, 0))}</td>
               <td className={TB.tf} />
               <td className={TB.tf}>
@@ -858,15 +895,11 @@ export default function ProduksiMonitoringPage() {
     for (const po of maklonPOs) {
       if (!po.approved) continue;
       const ck = po.mrpId + "|" + po.vendorProduksi;
-      if (!sizesCache.has(ck)) sizesCache.set(ck, vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults));
+      if (!sizesCache.has(ck)) sizesCache.set(ck, vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults, { semuaHasil: true }));
       // PO awal + susulan satu vendor: tiap PO hanya menghitung warna·lengan miliknya.
-      const own = poOwnGroupKeys(po, mrpDetails, maklonPOs);
       out.set(
         po.id,
-        sizesCache
-          .get(ck)!
-          .filter((r) => !own || own.has(r.warna + "|" + r.lengan))
-          .reduce((a, r) => ({ finishGood: a.finishGood + r.finishGood, cutting: a.cutting + r.cutting }), { finishGood: 0, cutting: 0 })
+        barisMilikPo(sizesCache.get(ck)!, po, mrpDetails, maklonPOs).reduce((a, r) => ({ finishGood: a.finishGood + r.finishGood, cutting: a.cutting + r.cutting }), { finishGood: 0, cutting: 0 })
       );
     }
     return out;
@@ -895,7 +928,7 @@ export default function ProduksiMonitoringPage() {
   function worstStatusFor(group: MrpGroup) {
     const worst = group.vendorPOs
       .flatMap((po) => {
-        const items = vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults);
+        const items = vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults, { semuaHasil: true });
         const warnaSet = Array.from(new Set(items.map((it) => it.warna)));
         return warnaSet.map((warna) => {
           const s = items.filter((it) => it.warna === warna).reduce((a, r) => ({ cutting: a.cutting + r.cutting, finishGood: a.finishGood + r.finishGood, target: a.target + r.target }), { cutting: 0, finishGood: 0, target: 0 });
@@ -943,6 +976,16 @@ export default function ProduksiMonitoringPage() {
       sortValue: (g) => sumProgress(g.vendorPOs, poProgress).finishGood,
       aggregate: aggSum((g) => sumProgress(g.vendorPOs, poProgress).finishGood, (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>),
       render: (g) => formatPcs(sumProgress(g.vendorPOs, poProgress).finishGood) + " pcs",
+    },
+    {
+      key: "selisih",
+      label: "Selisih",
+      default: true,
+      align: "center",
+      width: "10%",
+      info: { title: "Selisih", body: "Qty Produksi dikurangi Qty Target (Cutting). Merah = masih kurang, kuning = lebih." },
+      sortValue: (g) => sumProgress(g.vendorPOs, poProgress).finishGood - sumProgress(g.vendorPOs, poProgress).cutting,
+      render: (g) => <Selisih {...sumProgress(g.vendorPOs, poProgress)} />,
     },
     { key: "nilai", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.amount, 0), (n) => <span className="font-semibold">{formatRupiah(n)}</span>), label: "Total Nilai", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.amount, 0), render: (g) => formatRupiah(g.vendorPOs.reduce((a, p) => a + p.amount, 0)) },
     {

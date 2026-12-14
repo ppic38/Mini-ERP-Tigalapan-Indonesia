@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Monitoring Produksi: sisa kain masuk Qty Target, hasil rework di luar rencana tampil, kolom Selisih (2026-12-14, tanpa migration) [produksi-monitor-selisih]
+Owner cek W40 (100% tapi Produksi ≠ Cutting). Temuan dari SQL owner: (1) hasil cutting dari sisa kain (`extra_results`, W40: CECEP 24, KOKO 17) tidak masuk Qty Target padahal FG-nya masuk; (2) FG hasil rework ke warna·lengan di luar rencana (YOGI 01 17 pcs, YOGI 02 31 pcs) tidak tampil; (3) persen dibulatkan dan dipotong di 100. Perbaikan: `vendorItemSizeProgress(..., { semuaHasil: true })` (hanya Monitoring Produksi; Monitoring Reject tetap), `barisMilikPo` untuk PO susulan, status grup rework-saja = SELESAI, persen satu desimal dibulatkan ke bawah, kolom **Selisih** di daftar MRP, tabel vendor, dan tabel warna; Excel memakai hitungan yang sama. Perkiraan W40: Qty Target 58.629, Qty Produksi 58.298, selisih −331. Diuji: tsc, eslint (hanya temuan lama), contoh sisa kain + rework, jumlah kolom. BELUM di browser.
+
 ## Monitoring Produksi: label status dipendekkan, judul tabel vendor rata tengah (2026-12-14, tanpa migration) [produksi-monitor-rapi]
 Owner: status jangan terlalu panjang; judul kolom rata tengah kecuali kolom paling pinggir. `STATUS_PILL` 180 px -> 125 px (label panjang turun ke baris kedua). Tabel vendor: judul dan isi rata tengah, Vendor rata kiri, Detail rata kanan. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
 

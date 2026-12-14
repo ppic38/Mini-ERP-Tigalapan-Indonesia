@@ -4338,7 +4338,10 @@ export type VendorItemSizeProgress = {
   rework: number;
 };
 
-export function vendorItemSizeProgress(mrpId: string, vendorProduksi: string, mrpDetails: MrpDetail[], batches: ProductionBatch[], results: ProductionResult[]): VendorItemSizeProgress[] {
+/** `opts.semuaHasil` (owner 2026-12-14, Monitoring Produksi): (1) cutting ikut menghitung hasil tambahan dari sisa kain (`extraResults`) di grup warna·lengan
+ *  tujuannya; (2) warna·lengan di luar rencana yang punya cutting / FG / reject (hasil sisa kain atau rework ke lengan lain) ikut ditampilkan. Tidak diisi =
+ *  perilaku lama (halaman Monitoring Reject). */
+export function vendorItemSizeProgress(mrpId: string, vendorProduksi: string, mrpDetails: MrpDetail[], batches: ProductionBatch[], results: ProductionResult[], opts?: { semuaHasil?: boolean }): VendorItemSizeProgress[] {
   batches = onlyVendor(batches, vendorProduksi);
   results = onlyVendor(results, vendorProduksi);
   const detail = mrpDetailFor(mrpId, mrpDetails);
@@ -4358,13 +4361,35 @@ export function vendorItemSizeProgress(mrpId: string, vendorProduksi: string, mr
     }
   }
 
-  const groupKeys = Array.from(new Set(Array.from(targetMap.values()).map((v) => v.warna + "|" + v.lengan)));
+  // Hasil cutting dari sisa kain per grup tujuan ("warna|lengan" -> size -> qty).
+  const sisaKain = new Map<string, Record<string, number>>();
+  const keys = new Set(Array.from(targetMap.values()).map((v) => v.warna + "|" + v.lengan));
+  if (opts?.semuaHasil) {
+    for (const b of batches) {
+      if (b.mrpId !== mrpId || !b.cuttingAt) continue;
+      if (b.sizeQty && Object.values(b.sizeQty).some((q) => q > 0)) keys.add(b.warna + "|" + b.lengan);
+      for (const x of b.extraResults ?? []) {
+        if (!(x.qty > 0)) continue;
+        const key = b.warna + "|" + x.lengan;
+        const bySize = sisaKain.get(key) ?? {};
+        bySize[x.size] = (bySize[x.size] ?? 0) + x.qty;
+        sisaKain.set(key, bySize);
+        keys.add(key);
+      }
+    }
+    for (const r of results) {
+      const [mrp, warna, lengan] = r.groupKey.split("|");
+      if (mrp === mrpId) keys.add(warna + "|" + lengan);
+    }
+  }
+  const groupKeys = Array.from(keys);
   const rows: VendorItemSizeProgress[] = [];
   for (const gk of groupKeys) {
     const sepIdx = gk.indexOf("|");
     const warna = gk.slice(0, sepIdx);
     const lengan = gk.slice(sepIdx + 1) as Lengan;
     const cuttingBySize = cuttingSizesForGroup(mrpId, warna, lengan, mrpDetails, batches);
+    for (const [size, qty] of Object.entries(sisaKain.get(gk) ?? {})) cuttingBySize[size] = (cuttingBySize[size] ?? 0) + qty;
     const groupKey = mrpId + "|" + warna + "|" + lengan;
     const fgBySize = cumulativeSizeQtyForGroup(groupKey, "FG", results);
     const rejectBySize = cumulativeSizeQtyForGroup(groupKey, "REJECT", results);
