@@ -823,6 +823,7 @@ function ItemListView({ pos }: { pos: MaklonPO[] }) {
   return (
     <>
       <DataTable
+        gridScroll
         title="Item per PO vendor"
         subtitle="Satu baris per warna · lengan di satu No. Order. Klik judul kolom untuk mengurutkan, klik baris untuk rincian size."
         columns={columns}
@@ -1236,6 +1237,7 @@ export default function ProduksiMonitoringPage() {
         </>
       ) : (
         <DataTable
+          gridScroll
           title="MRP dengan PO vendor produksi"
           titleOwnRow
           columns={columns}

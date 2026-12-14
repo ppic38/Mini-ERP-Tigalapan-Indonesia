@@ -222,6 +222,7 @@ export default function ProduksiMaterialStatusPage() {
       subtitle="Detail roll material per PO -- berapa masih menunggu, sudah Good Receive, dan sudah masuk tahap produksi"
     >
       <DataTable
+        gridScroll
         title="MRP dengan PO material"
         subtitle="Klik baris untuk pilih vendor, lalu lihat PO material & rincian warna/lengan"
         columns={columns}

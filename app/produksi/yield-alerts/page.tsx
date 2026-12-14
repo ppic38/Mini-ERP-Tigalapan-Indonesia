@@ -270,6 +270,7 @@ export default function ProduksiYieldAlertsPage() {
       subtitle={`${rows.length} roll dengan yield di bawah baseline 99% — ${unresolvedCount} belum ditindak`}
     >
       <DataTable
+        gridScroll
         title="Yield alert per roll"
         subtitle="Klik baris untuk melihat aduan pola dan rincian size (target vs hasil cutting)"
         columns={columns}

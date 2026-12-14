@@ -178,6 +178,7 @@ export default function ProduksiRejectPage() {
       subtitle="PO dengan reject di vendor produksi, dan berapa yang sudah berhasil di-rework jadi baju"
     >
       <DataTable
+        gridScroll
         title="MRP dengan PO vendor produksi"
         subtitle="Diurutkan dari sisa reject terbanyak — klik baris untuk pilih vendor, lalu lihat rincian per warna/lengan/size"
         columns={columns}

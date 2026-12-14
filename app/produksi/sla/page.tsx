@@ -28,10 +28,11 @@ export default function ProduksiSlaPage() {
         active={tab}
         onChange={(k) => setTab(k as Tab)}
       />
-      {tab === "kendala" && <OpsIssuesTable areas={["Produksi", "Pengiriman"]} />}
-      {tab === "yield" && <RollYieldTable />}
+      {tab === "kendala" && <OpsIssuesTable areas={["Produksi", "Pengiriman"]} gridScroll />}
+      {tab === "yield" && <RollYieldTable gridScroll />}
       {tab === "aturan" && (
         <DataTable<SlaRule>
+          gridScroll
           title="Aturan SLA (lead time antar gate)"
           subtitle="Angka bawaan sementara di kode (lib/mrp/opsMonitor.ts). Usulan tabel database supaya bisa diatur dari Master Data: docs/usulan-sla-leadtime.md"
           columns={[

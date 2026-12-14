@@ -236,6 +236,7 @@ export function DataTable<T>({
   titleOwnRow,
   fitExpanded,
   bordered,
+  gridScroll,
   firstColumnSortValue,
   openView,
   tidy,
@@ -275,6 +276,9 @@ export function DataTable<T>({
   firstColumnSortValue?: (row: T) => string | number | null | undefined;
   /** Opsional: garis tabel penuh (garis tipis antar kolom dan antar baris) pada judul dan sel. Tidak diisi = hanya garis antar baris seperti biasa. */
   bordered?: boolean;
+  /** Opsional (owner 2026-12-14, modul Produksi): garis tabel penuh, dan tabelnya menggulir SENDIRI setinggi sisa layar dengan judul kolom tetap di atas.
+   *  Selama kursor di atas tabel yang bisa digulir, halaman tidak ikut tergulir. Tidak diisi = perilaku biasa. */
+  gridScroll?: boolean;
   /** Opsional: rincian baris yang dibuka (renderExpanded) dibatasi selebar area tabel yang terlihat dan menempel di kiri saat tabel digeser ke samping, jadi tombol/kolom di
    *  kanan rincian tidak ikut terpotong ketika tabelnya sendiri lebih lebar dari layar. Tidak diisi = rincian selebar tabel seperti biasa. */
   fitExpanded?: boolean;
@@ -606,6 +610,32 @@ export function DataTable<T>({
     if (pinned) pageRows = [pinned, ...pageRows];
   }
   const showPager = pageSize !== false && !groups && (effectivePageSize > 0 || pageSizeChoice === 0) && filtered.length > 25;
+  // gridScroll: tinggi tabel diukur dari posisinya di halaman (judul, tab, dan kartu di atasnya berbeda tiap halaman), supaya tepi bawah tabel pas di layar.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!gridScroll || !el || typeof ResizeObserver === "undefined") return;
+    const fit = () => {
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      el.style.maxHeight = Math.max(360, window.innerHeight - top - (showPager ? 68 : 24)) + "px";
+      // Gulir halaman hanya ditahan kalau tabelnya memang bisa digulir; tabel pendek tetap meneruskan gulir ke halaman.
+      el.style.overscrollBehavior = el.scrollHeight > el.clientHeight ? "contain" : "auto";
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(document.body);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    window.addEventListener("resize", fit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [gridScroll, showPager]);
+  // Warna garis gridScroll (#CBD5DF) sudah punya padanan mode gelap di globals.css; `bordered` memakai warnanya sendiri seperti sebelumnya.
+  const headBorder = gridScroll ? "border border-[#CBD5DF] " : bordered ? "border border-[#CBD5E1] " : "";
+  const cellBorder = gridScroll ? "border border-[#CBD5DF] " : bordered ? "border border-[#DDE3EA] " : "";
+  const stickyHead = !!bodyMaxHeight || gridScroll;
+  // Garis judul kolom digambar sebagai bayangan: pada tabel `border-collapse`, garis biasa tertinggal saat judul menempel di atas.
+  const headLine = gridScroll ? "shadow-[inset_-1px_0_0_var(--border-subtle),inset_0_-2px_0_var(--accent-blue)] " : "";
   const sysadminMode = useSysadminMode();
   const visibleColumns = [...inUserOrder(columns.filter((c) => !c.sysadmin && visible.has(c.key))), ...(sysadminMode ? columns.filter((c) => c.sysadmin) : [])];
   const fullSpan = visibleColumns.length + 1 + (renderExpanded || onRowClick ? 1 : 0);
@@ -948,14 +978,14 @@ export function DataTable<T>({
         body
       ) : (
         <>
-      <div ref={scrollRef} className={"overflow-x-auto rounded-b-lg" + (bodyMaxHeight ? " overflow-y-auto" : "")} style={bodyMaxHeight ? { maxHeight: bodyMaxHeight } : undefined}>
+      <div ref={scrollRef} className={"overflow-x-auto rounded-b-lg" + (stickyHead ? " overflow-y-auto" : "")} style={bodyMaxHeight ? { maxHeight: bodyMaxHeight } : undefined}>
         <table className="w-full border-collapse">
-          <thead className={bodyMaxHeight ? "sticky top-0 z-10" : undefined}>
+          <thead className={stickyHead ? "sticky top-0 z-10" : undefined}>
             <tr className="border-b-2 border-accent-blue bg-info-bg font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg">
               <th
                 onClick={firstSortable ? () => toggleSort("__first") : undefined}
                 title={firstSortable ? "Klik untuk mengurutkan" : undefined}
-                className={"select-none px-5 py-[9px] " + (bordered ? "border border-[#CBD5E1] " : "") + (firstSortable ? "cursor-pointer hover:text-text-primary " : "") + (nowrap ? "whitespace-nowrap " : "") + (firstColumnAlign === "right" ? "text-right" : "text-left")}
+                className={"select-none px-5 py-[9px] " + headLine + headBorder + (firstSortable ? "cursor-pointer hover:text-text-primary " : "") + (nowrap ? "whitespace-nowrap " : "") + (firstColumnAlign === "right" ? "text-right" : "text-left")}
               >
                 {firstColumnLabel}
                 {sortMark("__first")}
@@ -965,7 +995,7 @@ export function DataTable<T>({
                   key={c.key}
                   onClick={colSortable(c) ? () => toggleSort(c.key) : undefined}
                   title={colSortable(c) ? "Klik untuk mengurutkan" : undefined}
-                  className={"select-none " + (bordered ? "border border-[#CBD5E1] " : "") + (colSortable(c) ? "cursor-pointer hover:text-text-primary " : "") + (nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + alignClass(alignOf(c, ci)) + " " + (c.sysadmin ? "border-l-2 border-accent-purple bg-accent-purple-bg text-accent-purple" : "")}
+                  className={"select-none " + headLine + headBorder + (colSortable(c) ? "cursor-pointer hover:text-text-primary " : "") + (nowrap ? "px-2.5 " : "px-3 ") + "py-[9px] " + (nowrap ? "whitespace-nowrap " : "") + alignClass(alignOf(c, ci)) + " " + (c.sysadmin ? "border-l-2 border-accent-purple bg-accent-purple-bg text-accent-purple" : "")}
                   style={c.width ? { width: c.width } : undefined}
                 >
                   {c.label}
@@ -977,7 +1007,7 @@ export function DataTable<T>({
                   )}
                 </th>
               ))}
-              {(renderExpanded || onRowClick) && <th className={"w-8 px-3 py-[9px]" + (bordered ? " border border-[#CBD5E1]" : "")} />}
+              {(renderExpanded || onRowClick) && <th className={"w-8 px-3 py-[9px] " + headLine + headBorder} />}
             </tr>
           </thead>
           <tbody>
@@ -1030,9 +1060,9 @@ export function DataTable<T>({
                     }
                     onClick={renderExpanded ? () => toggleExpanded(key) : onRowClick ? () => onRowClick(r) : undefined}
                   >
-                    <td className={"px-5 py-[11px] " + (bordered ? "border border-[#DDE3EA] " : "") + (nowrap ? "whitespace-nowrap " : "") + (firstColumnAlign === "right" ? "text-right" : "text-left")} style={leafIndent ? { paddingLeft: leafIndent } : undefined}>{firstColumnRender(r)}</td>
+                    <td className={"px-5 py-[11px] " + cellBorder + (nowrap ? "whitespace-nowrap " : "") + (firstColumnAlign === "right" ? "text-right" : "text-left")} style={leafIndent ? { paddingLeft: leafIndent } : undefined}>{firstColumnRender(r)}</td>
                     {visibleColumns.map((c, ci) => (
-                      <td key={c.key} data-label={c.label} onClick={c.sysadmin ? (e) => e.stopPropagation() : undefined} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[11px] " + (bordered ? "border border-[#DDE3EA] " : "") + (nowrap ? "whitespace-nowrap " : "") + alignClass(alignOf(c, ci)) + " " + (c.sysadmin ? "border-l-2 border-accent-purple/40 bg-accent-purple-bg" : "")}>
+                      <td key={c.key} data-label={c.label} onClick={c.sysadmin ? (e) => e.stopPropagation() : undefined} className={(nowrap ? "px-2.5 " : "px-3 ") + "py-[11px] " + cellBorder + (nowrap ? "whitespace-nowrap " : "") + alignClass(alignOf(c, ci)) + " " + (c.sysadmin ? "border-l-2 border-accent-purple/40 bg-accent-purple-bg" : "")}>
                         {c.render(r)}
                       </td>
                     ))}
@@ -1042,7 +1072,7 @@ export function DataTable<T>({
                       </td>
                     )}
                     {renderExpanded && (
-                      <td data-chevron className={"px-3 py-[11px]" + (bordered ? " border border-[#DDE3EA]" : "")}>
+                      <td data-chevron className={"px-3 py-[11px]" + " " + cellBorder}>
                         {isExpanded && !panelMode ? (
                           <ChevronDown className="h-3.5 w-3.5 flex-none text-text-muted" />
                         ) : (

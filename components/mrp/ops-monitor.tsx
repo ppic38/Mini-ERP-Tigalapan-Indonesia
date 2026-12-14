@@ -19,7 +19,7 @@ type Preset = { nonce: number; filters: Record<string, string[]>; card: string }
 // ------------------------------------------------------------------------------------------------ Kendala SLA
 /** Daftar kendala operasional yang melewati SLA antar gate (lib/mrp/opsMonitor.ts). `areas` membatasi jenisnya (Produksi hanya Produksi +
  *  Pengiriman). Kartu = jumlah per jenis kendala, diklik = filter. */
-export function OpsIssuesTable({ areas }: { areas: OpsIssue["area"][] }) {
+export function OpsIssuesTable({ areas, gridScroll }: { areas: OpsIssue["area"][]; gridScroll?: boolean }) {
   const materialPOs = useMrpStore((s) => s.materialPOs);
   const invoices = useMrpStore((s) => s.invoices);
   const batches = useMrpStore((s) => s.productionBatches);
@@ -85,6 +85,7 @@ export function OpsIssuesTable({ areas }: { areas: OpsIssue["area"][] }) {
         ))}
       </div>
       <DataTable<OpsIssue>
+        gridScroll={gridScroll}
         title="Kendala operasional (lewat SLA)"
         subtitle={"SLA: " + rules.map((r) => `${r.label} ${r.days} hari`).join(" · ")}
         columns={columns}
@@ -106,7 +107,7 @@ export function OpsIssuesTable({ areas }: { areas: OpsIssue["area"][] }) {
 // ------------------------------------------------------------------------------------------------ Yield
 /** Yield per roll, dikelompokkan per MRP dan vendor (baris kelompok = yield tertimbang). Yield cutting = hasil cutting / target roll;
  *  yield FG = Finish Good / hasil cutting (roll yang sudah ditutup). */
-export function RollYieldTable() {
+export function RollYieldTable({ gridScroll }: { gridScroll?: boolean } = {}) {
   const batches = useMrpStore((s) => s.productionBatches);
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const rows = useMemo(() => buildRollYields(batches, mrpDetails), [batches, mrpDetails]);
@@ -172,6 +173,7 @@ export function RollYieldTable() {
         <KpiCard label="Roll dicutting" value={visible.length} sub="roll yang tampil" accent="purple" />
       </div>
       <DataTable<RollYieldRow>
+        gridScroll={gridScroll}
         title="Yield per roll"
         subtitle="Kelompokkan per MRP atau vendor untuk yield per MRP / per vendor (baris kelompok = yield tertimbang)"
         columns={columns}
