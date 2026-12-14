@@ -40,6 +40,35 @@ import type { Lengan, MaklonPO, RawMaterialInvoice } from "@/lib/mrp/types";
  *  persentase, bukan kelihatan seperti data hilang. */
 type DeadlineInfo = { deadline: string | undefined; daysLeft: number | null };
 
+/** Gaya tabel daftar vendor dan daftar warna (owner 2026-12-14): sama dengan rincian PO Material (header gelap, judul putih, garis tiap kolom dan baris,
+ *  baris Total biru). */
+const TB = {
+  wrap: "overflow-x-auto rounded-md border border-[#CBD5DF] bg-white",
+  table: "w-full border-collapse font-sans text-[11.5px] text-[#31414F]",
+  head: "bg-[#0E1525] text-[10px] font-semibold uppercase tracking-wider text-white",
+  th: "whitespace-nowrap border-r border-[#334155] px-3 py-2.5 font-semibold last:border-r-0",
+  td: "border-b border-r border-[#CBD5DF] px-3 py-2 last:border-r-0",
+  foot: "bg-info-bg font-semibold text-info-fg",
+  tf: "whitespace-nowrap border-r border-t-2 border-r-[#CBD5DF] border-t-accent-blue px-3 py-2 last:border-r-0",
+};
+
+/** Progres 1 PO vendor: Qty Produksi = jumlah Finish Good item milik PO itu; cutting = hasil cutting aktualnya (pembagi persen progres). */
+type PoProgress = { finishGood: number; cutting: number };
+const sumProgress = (pos: MaklonPO[], progress: Map<string, PoProgress>): PoProgress =>
+  pos.reduce((a, p) => ({ finishGood: a.finishGood + (progress.get(p.id)?.finishGood ?? 0), cutting: a.cutting + (progress.get(p.id)?.cutting ?? 0) }), { finishGood: 0, cutting: 0 });
+
+function FgBar({ value }: { value: PoProgress }) {
+  const pct = value.cutting > 0 ? Math.min(100, (value.finishGood / value.cutting) * 100) : 0;
+  return (
+    <span className="flex items-center justify-end gap-2" title={`Finish Good ${formatPcs(value.finishGood)} dari hasil cutting ${formatPcs(value.cutting)} pcs`}>
+      <span className="relative block h-1.5 w-full min-w-[120px] overflow-hidden rounded-full bg-[#EEF0F3]">
+        <span className="absolute inset-y-0 left-0 rounded-full bg-success" style={{ width: `${pct}%` }} />
+      </span>
+      <span className="w-[34px] flex-none text-right font-mono text-[10.5px]">{pct.toFixed(0)}%</span>
+    </span>
+  );
+}
+
 function statusFor(finishGood: number, cuttingOrTarget: number, hasStarted: boolean, info: DeadlineInfo): { label: string; tone: "neutral" | "info" | "warning" | "success" | "danger" } {
   if (!info.deadline) return { label: "MENUNGGU BAHAN", tone: "neutral" };
   const done = hasStarted && cuttingOrTarget > 0 && finishGood >= cuttingOrTarget;
@@ -242,6 +271,27 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
     groups.get(key)!.rows.push(r);
   }
 
+  // Baris Total tabel: jumlah semua warna · lengan yang tampil (pembagi "Qty" per baris = hasil cutting, atau target kalau belum dicutting).
+  const totals = Array.from(groups.values()).reduce(
+    (a, g) => {
+      const x = g.rows.reduce(
+        (n, r) => ({ target: n.target + r.target, cutting: n.cutting + r.cutting, finishGood: n.finishGood + r.finishGood, reject: n.reject + r.reject, rework: n.rework + r.rework }),
+        { target: 0, cutting: 0, finishGood: 0, reject: 0, rework: 0 }
+      );
+      return {
+        target: a.target + x.target,
+        cutting: a.cutting + x.cutting,
+        finishGood: a.finishGood + x.finishGood,
+        reject: a.reject + x.reject,
+        rework: a.rework + x.rework,
+        denom: a.denom + (x.cutting > 0 ? x.cutting : x.target),
+        rollReceived: a.rollReceived + completedRollCountForColor(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, productionBatches),
+        rollTotal: a.rollTotal + totalRollCountForColor(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, invoices, productionBatches),
+      };
+    },
+    { target: 0, cutting: 0, finishGood: 0, reject: 0, rework: 0, denom: 0, rollReceived: 0, rollTotal: 0 }
+  );
+
   function toggle(key: string) {
     setOpenGroups((prev) => {
       const next = new Set(prev);
@@ -252,7 +302,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
   }
 
   return (
-    <div className="overflow-x-auto rounded-md border border-[#E4E9EE] bg-white">
+    <div className={TB.wrap}>
       {rows.length === 0 ? (
         <div className="px-3 py-2 font-sans text-[11.5px] text-text-muted">Belum ada rencana Aduan Pola untuk vendor ini di MRP tsb.</div>
       ) : (
@@ -263,23 +313,23 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
         // trik CSS, dan nama item (kolom "Warna/Lengan") tidak pernah terpotong karena kolomnya
         // ikut melebar ke konten terpanjang. Header kolom yang sebelumnya teks deskripsi biasa
         // sekarang jadi <thead> beneran.
-        <table className="w-full border-collapse">
+        <table className={TB.table}>
           <thead>
-            <tr className="bg-[#F2F4F7] font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted">
-              <th className="w-6 py-1.5 pl-3"></th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-left">Warna / Lengan</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-left">Kategori</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-left">Deadline</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-left">Sisa Waktu</th>
-              <th className="w-full px-2 py-1.5 text-left">Progres FG (dari hasil cutting aktual)</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-right">Qty</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-right">Material (Roll)</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-right">Hasil Cutting</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-right">Yield Cutting</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-left">Reject / Rework</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-right">Yield FG</th>
-              <th className="whitespace-nowrap px-2 py-1.5 text-left">Status</th>
-              <th className="whitespace-nowrap px-2 py-1.5 pr-3"></th>
+            <tr className={TB.head}>
+              <th className={TB.th + " w-6"}></th>
+              <th className={TB.th + " text-left"}>Warna / Lengan</th>
+              <th className={TB.th + " text-left"}>Kategori</th>
+              <th className={TB.th + " text-left"}>Deadline</th>
+              <th className={TB.th + " text-left"}>Sisa Waktu</th>
+              <th className={TB.th + " w-full text-left"}>Progres FG (dari hasil cutting aktual)</th>
+              <th className={TB.th + " text-right"}>Qty</th>
+              <th className={TB.th + " text-right"}>Material (Roll)</th>
+              <th className={TB.th + " text-right"}>Hasil Cutting</th>
+              <th className={TB.th + " text-right"}>Yield Cutting</th>
+              <th className={TB.th + " text-left"}>Reject / Rework</th>
+              <th className={TB.th + " text-right"}>Yield FG</th>
+              <th className={TB.th + " text-left"}>Status</th>
+              <th className={TB.th}></th>
             </tr>
           </thead>
           <tbody>
@@ -300,9 +350,9 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               const status = statusFor(s.finishGood, denom, s.cutting > 0, info);
               return (
                 <Fragment key={key}>
-                  <tr onClick={() => toggle(key)} className="cursor-pointer border-t border-[#F1F4F7] hover:bg-[#FAFBFC]">
-                    <td className="py-2 pl-3 text-text-muted">{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</td>
-                    <td className="whitespace-nowrap px-2 py-2 font-sans text-[11.5px] font-medium text-[#31414F]">
+                  <tr onClick={() => toggle(key)} className="cursor-pointer hover:bg-[#F6F9FC]">
+                    <td className={TB.td + " text-text-muted"}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</td>
+                    <td className={TB.td + " whitespace-nowrap font-medium"}>
                       {g.warna} · {g.lengan}
                       {shifts.length > 0 && (
                         <span title="Ada sisa kain yang dialihkan ke size lain -- buka baris untuk detail" className="ml-1.5 rounded bg-info-bg px-1.5 py-0.5 font-sans text-[9.5px] font-semibold text-info-fg">
@@ -310,43 +360,43 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                         </span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 font-sans text-[10.5px] text-text-muted">{itemKategoriLabel(po.mrpId, g.warna, g.lengan as Lengan, mrpDetails)}</td>
-                    <td className="whitespace-nowrap px-2 py-2 font-mono text-[10.5px] text-text-muted">{info.deadline ? formatDate(info.deadline) : "—"}</td>
-                    <td className="whitespace-nowrap px-2 py-2 font-mono text-[10.5px] text-text-muted">
+                    <td className={TB.td + " whitespace-nowrap text-[10.5px]"}>{itemKategoriLabel(po.mrpId, g.warna, g.lengan as Lengan, mrpDetails)}</td>
+                    <td className={TB.td + " whitespace-nowrap font-mono text-[10.5px]"}>{info.deadline ? formatDate(info.deadline) : "—"}</td>
+                    <td className={TB.td + " whitespace-nowrap font-mono text-[10.5px]"}>
                       {info.daysLeft != null ? (info.daysLeft < 0 ? `${-info.daysLeft} hari lewat` : `${info.daysLeft} hari lagi`) : "—"}
                     </td>
-                    <td className="w-full px-2 py-2">
+                    <td className={TB.td + " w-full"}>
                       <span className="relative block h-1.5 w-full min-w-[140px] overflow-hidden rounded-full bg-[#EEF0F3]">
                         <span className="absolute inset-y-0 left-0 rounded-full bg-success" style={{ width: `${fgPct}%` }} />
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[11px] text-text-muted">
+                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>
                       {formatPcs(s.finishGood)}/{formatPcs(denom)}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[11px] text-text-muted">
+                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>
                       {rollTotal > 0 ? `${rollReceived}/${rollTotal}` : "—"}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[11px] text-text-muted" title="Hasil cutting aktual / target rencana (qty PO)">
+                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"} title="Hasil cutting aktual / target rencana (qty PO)">
                       {formatPcs(s.cutting)}/{formatPcs(s.target)}
                     </td>
                     <td
-                      className={"whitespace-nowrap px-2 py-2 text-right font-mono text-[11px] font-semibold " + (cut.yieldPct == null ? "text-text-muted" : cut.yieldPct < YIELD_ALERT_THRESHOLD_PCT ? "text-warning-fg" : "text-success-fg")}
+                      className={TB.td + " whitespace-nowrap text-right font-mono text-[11px] font-semibold " + (cut.yieldPct == null ? "text-text-muted" : cut.yieldPct < YIELD_ALERT_THRESHOLD_PCT ? "text-warning-fg" : "text-success-fg")}
                       title="Yield cutting = hasil aktual / target rencana, hanya dari roll yang sudah dicutting & diisi hasilnya (sama dengan Yield Alert)"
                     >
                       {cut.yieldPct == null ? "—" : `${cut.yieldPct.toFixed(1)}%`}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 font-sans text-[10px]">
+                    <td className={TB.td + " whitespace-nowrap text-[10px]"}>
                       {s.reject > 0 && <span className="text-danger-fg">−{formatPcs(s.reject)} reject</span>}
                       {s.reject > 0 && s.rework > 0 && " · "}
                       {s.rework > 0 && <span className="text-warning-fg">{formatPcs(s.rework)} rework</span>}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[11px] font-semibold text-[#31414F]">{fgPct.toFixed(0)}%</td>
-                    <td className="whitespace-nowrap px-2 py-2 pr-3">
+                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px] font-semibold"}>{fgPct.toFixed(0)}%</td>
+                    <td className={TB.td + " whitespace-nowrap"}>
                       <StatusPill tone={status.tone} className="flex-none">
                         {status.label}
                       </StatusPill>
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 pr-3 text-right">
+                    <td className={TB.td + " whitespace-nowrap text-right"}>
                       <button
                         type="button"
                         onClick={(e) => {
@@ -361,8 +411,8 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                     </td>
                   </tr>
                   {open && (
-                    <tr className="border-t border-[#F1F4F7] bg-[#FAFBFC]">
-                      <td colSpan={14} className="px-3 py-2 pl-9">
+                    <tr className="bg-[#FAFBFC]">
+                      <td colSpan={14} className={TB.td + " pl-9"}>
                         {shifts.length > 0 && (
                           <div className="mb-2 flex flex-col gap-0.5 font-sans text-[11px] text-[#31414F]">
                             <span className="text-[10px] font-medium uppercase tracking-wider text-text-muted">Alih size (sisa kain)</span>
@@ -396,6 +446,34 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               );
             })}
           </tbody>
+          <tfoot>
+            <tr className={TB.foot}>
+              <td className={TB.tf} />
+              <td className={TB.tf}>Total</td>
+              <td className={TB.tf} />
+              <td className={TB.tf} />
+              <td className={TB.tf} />
+              <td className={TB.tf}>
+                <FgBar value={totals} />
+              </td>
+              <td className={TB.tf + " text-right font-mono"}>
+                {formatPcs(totals.finishGood)}/{formatPcs(totals.denom)}
+              </td>
+              <td className={TB.tf + " text-right font-mono"}>{totals.rollTotal > 0 ? `${totals.rollReceived}/${totals.rollTotal}` : "—"}</td>
+              <td className={TB.tf + " text-right font-mono"}>
+                {formatPcs(totals.cutting)}/{formatPcs(totals.target)}
+              </td>
+              <td className={TB.tf} />
+              <td className={TB.tf + " text-[10px]"}>
+                {totals.reject > 0 && <span className="text-danger-fg">−{formatPcs(totals.reject)} reject</span>}
+                {totals.reject > 0 && totals.rework > 0 && " · "}
+                {totals.rework > 0 && <span className="text-warning-fg">{formatPcs(totals.rework)} rework</span>}
+              </td>
+              <td className={TB.tf + " text-right font-mono"}>{(totals.cutting > 0 ? Math.min(100, (totals.finishGood / totals.cutting) * 100) : 0).toFixed(0)}%</td>
+              <td className={TB.tf} />
+              <td className={TB.tf} />
+            </tr>
+          </tfoot>
         </table>
       )}
       {rollDetailKey && (
@@ -613,29 +691,21 @@ function ItemListView({ pos }: { pos: MaklonPO[] }) {
   );
 }
 
-/** Baris 1 vendor di tabel dropdown MRP: qty, nilai, status PO, dan progres Finish Good. Klik baris membuka panel samping rincian warna. */
+/** Baris 1 vendor di tabel dropdown MRP: target qty, qty produksi, nilai, status PO, dan progres Finish Good. Klik baris membuka panel samping rincian warna. */
 function VendorPoRow({
   po,
+  progress,
   selected,
   onSelect,
   vendorInvoices,
 }: {
   po: MaklonPO;
+  progress: PoProgress;
   selected: boolean;
   onSelect: () => void;
   vendorInvoices: ReturnType<typeof useMrpStore.getState>["vendorInvoices"];
 }) {
   const badge = maklonPoBadgeWithApproval(po, vendorInvoices);
-  // Progres Finish Good (owner 2026-11-29, menggantikan progres kirim): FG / hasil cutting aktual seluruh item PO ini, sama dengan "Progres FG" per item di panel.
-  const mrpDetails = useMrpStore((st) => st.mrpDetails);
-  const productionBatches = useMrpStore((st) => st.productionBatches);
-  const productionResults = useMrpStore((st) => st.productionResults);
-  const maklonPOs = useMrpStore((st) => st.maklonPOs);
-  const ownKeys = poOwnGroupKeys(po, mrpDetails, maklonPOs);
-  const fg = vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults)
-    .filter((r) => !ownKeys || ownKeys.has(r.warna + "|" + r.lengan))
-    .reduce((a, r) => ({ finishGood: a.finishGood + r.finishGood, cutting: a.cutting + r.cutting }), { finishGood: 0, cutting: 0 });
-  const fgPct = fg.cutting > 0 ? Math.min(100, (fg.finishGood / fg.cutting) * 100) : 0;
   return (
     <tr
       onClick={onSelect}
@@ -646,20 +716,20 @@ function VendorPoRow({
           onSelect();
         }
       }}
-      className={"cursor-pointer border-t border-[#EEF1F4] font-sans text-[11.5px] text-[#31414F] " + (selected ? "bg-info-bg" : "hover:bg-[#F6F9FC]")}
+      className={"cursor-pointer " + (selected ? "bg-info-bg" : "hover:bg-[#F6F9FC]")}
     >
-      <td className="px-4 py-2.5 font-semibold">{VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi}</td>
-      <td className="px-3 py-2.5 text-center font-mono">{formatPcs(po.qty)} pcs</td>
-      <td className="px-3 py-2.5 text-center font-mono">{formatRupiah(po.amount)}</td>
-      <td className="px-3 py-2.5 text-center">
+      <td className={TB.td + " whitespace-nowrap font-semibold"}>{VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi}</td>
+      <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatPcs(po.qty)} pcs</td>
+      <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatPcs(progress.finishGood)} pcs</td>
+      <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatRupiah(po.amount)}</td>
+      <td className={TB.td + " whitespace-nowrap text-center"}>
         <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
       </td>
-      <td className="w-[36%] px-4 py-2.5" title={`Finish Good ${formatPcs(fg.finishGood)} dari hasil cutting ${formatPcs(fg.cutting)} pcs`}>
-        <span className="flex items-center justify-end gap-2">
-          <span className="relative block h-1.5 w-full min-w-[120px] overflow-hidden rounded-full bg-[#EEF0F3]">
-            <span className="absolute inset-y-0 left-0 rounded-full bg-success" style={{ width: `${fgPct}%` }} />
+      <td className={TB.td + " w-[34%]"}>
+        <span className="flex items-center gap-2">
+          <span className="flex-1">
+            <FgBar value={progress} />
           </span>
-          <span className="w-[34px] flex-none text-right font-mono text-[10.5px] text-text-muted">{fgPct.toFixed(0)}%</span>
           <ChevronRight size={14} className="flex-none text-text-muted" />
         </span>
       </td>
@@ -668,32 +738,85 @@ function VendorPoRow({
 }
 
 /** Isi dropdown satu baris MRP (owner 2026-12-14): tabel vendor yang mengerjakan MRP itu. Rincian per warna · lengan · size baru muncul di panel samping
- *  setelah vendor diklik (dulu seluruh langkah ada di panel samping). Panelnya milik halaman, di luar tabel, supaya tidak terjepit baris yang melebar. */
-function MrpVendorDrilldown({ group, selectedPoId, onSelectPo }: { group: MrpGroup; selectedPoId: string | null; onSelectPo: (poId: string) => void }) {
+ *  setelah vendor diklik. Panelnya milik halaman, di luar tabel, supaya tidak terjepit baris yang melebar. */
+function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { group: MrpGroup; progress: Map<string, PoProgress>; selectedPoId: string | null; onSelectPo: (poId: string) => void }) {
   const vendorInvoices = useMrpStore((s) => s.vendorInvoices);
+  const total = sumProgress(group.vendorPOs, progress);
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-sans text-[11px] text-text-muted">Klik vendor untuk melihat progres per warna · lengan · size</span>
-        <ExportExcelButton pos={group.vendorPOs} fileName={`Monitoring-Produksi-${group.mrpId}.xlsx`} label="⤓ Excel MRP ini" />
-      </div>
-      <div className="overflow-x-auto rounded-md border border-[#E4E9EE] bg-white">
-        <table className="w-full border-collapse">
+      <span className="font-sans text-[11px] text-text-muted">Klik vendor untuk melihat progres per warna · lengan · size</span>
+      <div className={TB.wrap}>
+        <table className={TB.table}>
           <thead>
-            <tr className="bg-[#F2F4F7] font-sans text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-              <th className="px-4 py-2 text-left">Vendor</th>
-              <th className="whitespace-nowrap px-3 py-2 text-center">Total Qty</th>
-              <th className="whitespace-nowrap px-3 py-2 text-center">Total Nilai</th>
-              <th className="px-3 py-2 text-center">Status</th>
-              <th className="whitespace-nowrap px-4 py-2 text-right">Progres Finish Good</th>
+            <tr className={TB.head}>
+              <th className={TB.th + " text-left"}>Vendor</th>
+              <th className={TB.th + " text-right"}>Target Qty</th>
+              <th className={TB.th + " text-right"}>Qty Produksi</th>
+              <th className={TB.th + " text-right"}>Total Nilai</th>
+              <th className={TB.th + " text-center"}>Status</th>
+              <th className={TB.th + " text-left"}>Progres Finish Good</th>
             </tr>
           </thead>
           <tbody>
             {group.vendorPOs.map((po) => (
-              <VendorPoRow key={po.id} po={po} selected={po.id === selectedPoId} onSelect={() => onSelectPo(po.id)} vendorInvoices={vendorInvoices} />
+              <VendorPoRow key={po.id} po={po} progress={progress.get(po.id) ?? { finishGood: 0, cutting: 0 }} selected={po.id === selectedPoId} onSelect={() => onSelectPo(po.id)} vendorInvoices={vendorInvoices} />
             ))}
           </tbody>
+          <tfoot>
+            <tr className={TB.foot}>
+              <td className={TB.tf}>Total</td>
+              <td className={TB.tf + " text-right font-mono"}>{formatPcs(group.vendorPOs.reduce((a, p) => a + p.qty, 0))} pcs</td>
+              <td className={TB.tf + " text-right font-mono"}>{formatPcs(total.finishGood)} pcs</td>
+              <td className={TB.tf + " text-right font-mono"}>{formatRupiah(group.vendorPOs.reduce((a, p) => a + p.amount, 0))}</td>
+              <td className={TB.tf} />
+              <td className={TB.tf}>
+                <FgBar value={total} />
+              </td>
+            </tr>
+          </tfoot>
         </table>
+      </div>
+    </div>
+  );
+}
+
+/** Popup Download Excel satu MRP (owner 2026-12-14): pilih semua vendor sekaligus atau satu vendor. */
+function ExportMrpModal({ group, onClose }: { group: MrpGroup; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const vendorName = (po: MaklonPO) => VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B131B]/45 p-4" onClick={onClose}>
+      <div className="flex max-h-[80vh] w-full max-w-[440px] flex-col overflow-hidden rounded-lg bg-white shadow-[0_8px_24px_rgba(11,19,27,.25)]" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3 border-b border-border-subtle px-5 py-3.5">
+          <div>
+            <div className="font-sans text-[14px] font-semibold text-text-primary">Download Excel · {group.mrpId}</div>
+            <div className="mt-0.5 font-sans text-[11.5px] text-text-muted">Pilih semua vendor sekaligus atau satu vendor.</div>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-md border border-[#CBD5DF] bg-white px-3 py-[6px] font-sans text-xs font-semibold text-action-primary">
+            Tutup
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+          <div className="flex items-center justify-between gap-3 rounded-md bg-info-bg px-3 py-2.5">
+            <span className="font-sans text-[12px] font-semibold text-info-fg">Semua vendor ({group.vendorPOs.length} PO)</span>
+            <ExportExcelButton pos={group.vendorPOs} fileName={`Monitoring-Produksi-${group.mrpId}.xlsx`} label="⤓ Download" />
+          </div>
+          {group.vendorPOs.map((po) => (
+            <div key={po.id} className="flex items-center justify-between gap-3 border-b border-[#EEF1F4] px-3 py-2.5 last:border-b-0">
+              <div className="min-w-0">
+                <div className="font-sans text-[12px] font-medium text-text-primary">{vendorName(po)}</div>
+                <div className="truncate font-mono text-[10.5px] text-text-muted">{po.id}</div>
+              </div>
+              <ExportExcelButton pos={[po]} fileName={`Monitoring-Produksi-${group.mrpId}-${vendorName(po).replace(/\s+/g, "-")}.xlsx`} label="⤓ Download" />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -713,11 +836,34 @@ export default function ProduksiMonitoringPage() {
   const [view, setView] = useState<"mrp" | "item">("mrp");
   // Vendor yang rinciannya sedang dibuka di panel samping (id PO produksi).
   const [openPoId, setOpenPoId] = useState<string | null>(null);
+  // MRP yang popup Download Excel-nya sedang terbuka.
+  const [exportMrpId, setExportMrpId] = useState<string | null>(null);
+  // Qty produksi (Finish Good) dan hasil cutting per PO, dihitung sekali untuk tabel MRP, tabel vendor, dan baris Total.
+  const poProgress = useMemo(() => {
+    const out = new Map<string, PoProgress>();
+    const sizesCache = new Map<string, ReturnType<typeof vendorItemSizeProgress>>();
+    for (const po of maklonPOs) {
+      if (!po.approved) continue;
+      const ck = po.mrpId + "|" + po.vendorProduksi;
+      if (!sizesCache.has(ck)) sizesCache.set(ck, vendorItemSizeProgress(po.mrpId, po.vendorProduksi, mrpDetails, productionBatches, productionResults));
+      // PO awal + susulan satu vendor: tiap PO hanya menghitung warna·lengan miliknya.
+      const own = poOwnGroupKeys(po, mrpDetails, maklonPOs);
+      out.set(
+        po.id,
+        sizesCache
+          .get(ck)!
+          .filter((r) => !own || own.has(r.warna + "|" + r.lengan))
+          .reduce((a, r) => ({ finishGood: a.finishGood + r.finishGood, cutting: a.cutting + r.cutting }), { finishGood: 0, cutting: 0 })
+      );
+    }
+    return out;
+  }, [maklonPOs, mrpDetails, productionBatches, productionResults]);
 
   if (!mounted) return null;
 
   const approved = maklonPOs.filter((p) => p.approved);
   const openPo = approved.find((p) => p.id === openPoId) ?? null;
+  const exportGroup = exportMrpId ? { mrpId: exportMrpId, vendorPOs: approved.filter((p) => p.mrpId === exportMrpId) } : null;
   const openVendorName = openPo ? (VENDOR_PRODUKSI[openPo.vendorProduksi]?.name ?? openPo.vendorProduksi) : "";
   const mrpMap = new Map<string, MrpGroup>();
   for (const p of approved) {
@@ -762,7 +908,18 @@ export default function ProduksiMonitoringPage() {
       render: (g) => <span className="font-mono text-[11px]">{g.vendorPOs.length <= 2 ? g.vendorPOs.map((p) => p.id).join(", ") : `${g.vendorPOs.length} PO`}</span>,
     },
     { key: "vendorCount", label: "Vendor", default: true, align: "center", width: "14%", sortValue: vendorLabel, render: vendorLabel },
-    { key: "qty", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>), label: "Total Qty", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), render: (g) => formatPcs(g.vendorPOs.reduce((a, p) => a + p.qty, 0)) + " pcs" },
+    { key: "qty", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>), label: "Target Qty", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), render: (g) => formatPcs(g.vendorPOs.reduce((a, p) => a + p.qty, 0)) + " pcs" },
+    {
+      key: "qtyProduksi",
+      label: "Qty Produksi",
+      default: true,
+      align: "center",
+      width: "16%",
+      info: { title: "Qty Produksi", body: "Jumlah Finish Good yang sudah diisi vendor, untuk semua vendor di MRP ini." },
+      sortValue: (g) => sumProgress(g.vendorPOs, poProgress).finishGood,
+      aggregate: aggSum((g) => sumProgress(g.vendorPOs, poProgress).finishGood, (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>),
+      render: (g) => formatPcs(sumProgress(g.vendorPOs, poProgress).finishGood) + " pcs",
+    },
     { key: "nilai", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.amount, 0), (n) => <span className="font-semibold">{formatRupiah(n)}</span>), label: "Total Nilai", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.amount, 0), render: (g) => formatRupiah(g.vendorPOs.reduce((a, p) => a + p.amount, 0)) },
     {
       key: "status",
@@ -794,6 +951,25 @@ export default function ProduksiMonitoringPage() {
           </StatusPill>
         );
       },
+    },
+    {
+      key: "excel",
+      label: "Excel",
+      default: true,
+      align: "center",
+      width: "10%",
+      render: (g) => (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setExportMrpId(g.mrpId);
+          }}
+          className="whitespace-nowrap rounded-md border border-[#CBD5DF] bg-white px-2.5 py-[5px] font-sans text-[11px] font-semibold text-action-primary hover:bg-[#F2F5F8]"
+        >
+          ⤓ Download
+        </button>
+      ),
     },
   ];
 
@@ -838,7 +1014,7 @@ export default function ProduksiMonitoringPage() {
           firstColumnLabel="No. MRP"
           firstColumnRender={(g) => <span className="font-mono">{g.mrpId}</span>}
           firstColumnSortValue={(g) => g.mrpId}
-          renderExpanded={(g) => <MrpVendorDrilldown group={g} selectedPoId={openPoId} onSelectPo={setOpenPoId} />}
+          renderExpanded={(g) => <MrpVendorDrilldown group={g} progress={poProgress} selectedPoId={openPoId} onSelectPo={setOpenPoId} />}
           expandIn="row"
           singleExpand
           search={{
@@ -849,6 +1025,7 @@ export default function ProduksiMonitoringPage() {
           emptyText="Belum ada PO vendor produksi yang disetujui Finance."
         />
       )}
+      {exportGroup && <ExportMrpModal group={exportGroup} onClose={() => setExportMrpId(null)} />}
       <SidePanel open={view === "mrp" && !!openPo} onClose={() => setOpenPoId(null)} title={openVendorName} subtitle={openPo ? `${openPo.mrpId} · progres per warna · lengan · size` : ""} width={1280}>
         {openPo && (
           <div className="flex flex-col gap-2">

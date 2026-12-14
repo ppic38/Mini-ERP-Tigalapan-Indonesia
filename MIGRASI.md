@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Monitoring Produksi: Target Qty + Qty Produksi, popup Download Excel, tabel bergaya PO Material (2026-12-14, tanpa migration) [produksi-monitor-qty]
+Owner: tambah nilai qty produksi, "Total Qty" jadi "Target Qty", tombol Excel dipindah ke baris daftar MRP dengan popup pilih vendor atau semua, tabel vendor dan tabel warna bergaya rincian PO Material dengan judul putih. `app/produksi/monitoring/page.tsx`: kolom baru **Qty Produksi** (= jumlah Finish Good, per PO/vendor/MRP; dihitung sekali di `poProgress`) di tabel MRP dan tabel vendor; kolom **Excel** di tabel MRP membuka `ExportMrpModal` (Semua vendor atau satu vendor; tombol "Excel MRP ini" di dropdown dihapus, "Excel vendor ini" di panel samping tetap); tabel vendor dan tabel warna memakai gaya `TB` (header `#0E1525` judul putih, garis kolom/baris, baris Total biru). Tab Per Item tidak diubah. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
+
 ## Monitoring Produksi: vendor per MRP jadi tabel dropdown, rincian warna di panel samping (2026-12-14, tanpa migration) [produksi-monitor-dropdown]
 Owner: daftar vendor di satu MRP cukup tabel dropdown; panel samping baru muncul saat vendor diklik (rincian warna). `app/produksi/monitoring/page.tsx`: tabel Per MRP memakai `expandIn="row"` + `singleExpand` (satu MRP terbuka), isi dropdown = tabel vendor (Vendor, Total Qty, Total Nilai, Status, Progres FG) + tombol Excel MRP ini; klik vendor membuka `SidePanel` milik halaman (lebar 1280) berisi `MaklonPoItemProgress` + tombol Excel vendor ini. Kartu daftar vendor lama dan tombol "Ganti vendor" dihapus. Tab Per Item tidak diubah. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
 
