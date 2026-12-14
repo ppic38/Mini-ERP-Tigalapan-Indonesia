@@ -276,8 +276,8 @@ export function DataTable<T>({
   firstColumnSortValue?: (row: T) => string | number | null | undefined;
   /** Opsional: garis tabel penuh (garis tipis antar kolom dan antar baris) pada judul dan sel. Tidak diisi = hanya garis antar baris seperti biasa. */
   bordered?: boolean;
-  /** Opsional (owner 2026-12-14, modul Produksi): tabelnya menggulir SENDIRI setinggi sisa layar dengan judul kolom tetap di atas (tanpa garis tambahan).
-   *  Selama kursor di atas tabel yang bisa digulir, halaman tidak ikut tergulir. Tidak diisi = perilaku biasa. */
+  /** Opsional (owner 2026-12-14, modul Produksi dan Paying Voucher): tabelnya menggulir SENDIRI setinggi sisa layar dengan judul kolom tetap di atas
+   *  (tanpa garis tambahan). Selama kursor di atas tabel yang seluruhnya terlihat, halaman tidak ikut tergulir. Tidak diisi = perilaku biasa. */
   gridScroll?: boolean;
   /** Opsional: rincian baris yang dibuka (renderExpanded) dibatasi selebar area tabel yang terlihat dan menempel di kiri saat tabel digeser ke samping, jadi tombol/kolom di
    *  kanan rincian tidak ikut terpotong ketika tabelnya sendiri lebih lebar dari layar. Tidak diisi = rincian selebar tabel seperti biasa. */
@@ -614,13 +614,22 @@ export function DataTable<T>({
   useEffect(() => {
     const el = scrollRef.current;
     if (!gridScroll || !el || typeof ResizeObserver === "undefined") return;
+    // Gulir halaman hanya ditahan kalau tabelnya bisa digulir DAN seluruhnya sedang terlihat; kalau belum (tabel kedua yang baru separuh
+    // tampil), sesudah isi tabel mentok halaman lanjut bergulir. Tabel pendek selalu meneruskan gulir ke halaman.
+    const tahan = () => {
+      const r = el.getBoundingClientRect();
+      const penuh = el.scrollHeight > el.clientHeight && r.top >= 0 && r.bottom <= window.innerHeight + 1;
+      el.style.overscrollBehavior = penuh ? "contain" : "auto";
+    };
     const fit = () => {
       const top = el.getBoundingClientRect().top + window.scrollY;
-      el.style.maxHeight = Math.max(360, window.innerHeight - top - (showPager ? 68 : 24)) + "px";
-      // Gulir halaman hanya ditahan kalau tabelnya memang bisa digulir; tabel pendek tetap meneruskan gulir ke halaman.
-      el.style.overscrollBehavior = el.scrollHeight > el.clientHeight ? "contain" : "auto";
+      const sisa = window.innerHeight - top - (showPager ? 68 : 24);
+      // Tabel yang letaknya jauh di bawah (mis. tabel kedua di satu halaman) memakai sebagian besar tinggi layar.
+      el.style.maxHeight = Math.max(360, sisa >= 360 ? sisa : Math.round(window.innerHeight * 0.65)) + "px";
+      tahan();
     };
     fit();
+    window.addEventListener("scroll", tahan, { passive: true });
     const ro = new ResizeObserver(fit);
     ro.observe(document.body);
     if (el.firstElementChild) ro.observe(el.firstElementChild);
@@ -628,6 +637,7 @@ export function DataTable<T>({
     return () => {
       ro.disconnect();
       window.removeEventListener("resize", fit);
+      window.removeEventListener("scroll", tahan);
     };
   }, [gridScroll, showPager]);
   const headBorder = bordered ? "border border-[#CBD5E1] " : "";

@@ -75,7 +75,7 @@ export type PvRiwayatExportRow = {
   dp: number;
   /** Sisa yang masih harus dibayar; 0 untuk PV yang sudah dibayar. */
   sisa: number;
-  /** Status PV di layar (Not Paid, Paid, Delivery Material, Good Receipt). */
+  /** Status PV di layar (Not Paid, Belum Set Delivery, Delivery Material, Good Receipt). */
   statusPv: string;
   sudahDibayar: boolean;
   /** Material sudah diantar sebelum lunas. */

@@ -29,13 +29,14 @@ import { exportPvRiwayatExcel, pvItemLines, type PvRiwayatExportRow } from "@/li
 import { materialInvoiceVoidCorrections } from "@/components/sysadmin/procurement-corrections";
 
 // Owner 2026-12-01: di panel ini "Receiving Material" ditampilkan sebagai "Good Receipt" dan tiap status punya warna sendiri
-// (Not Paid ungu, Paid biru, Delivery Material kuning, Good Receipt hijau). Hanya tampilan di panel ini; nama status standar
-// (`pvStatusMaterial`, `pvTone` di flowStatus.ts) dan halaman lain tidak berubah.
+// (Not Paid ungu, Belum Set Delivery merah, Delivery Material kuning, Good Receipt hijau). Owner 2026-12-14: "Paid" (sudah dibayar, belum Set Delivery)
+// ditampilkan sebagai "Belum Set Delivery". Hanya tampilan di panel ini; nama status standar (`pvStatusMaterial`, `pvTone` di flowStatus.ts) dan halaman lain tidak berubah.
 const GOOD_RECEIPT = "Good Receipt";
-const pvLabel = (s: PvStatus): string => (s === "Receiving Material" ? GOOD_RECEIPT : s);
+const BELUM_DELIVERY = "Belum Set Delivery";
+const pvLabel = (s: PvStatus): string => (s === "Receiving Material" ? GOOD_RECEIPT : s === "Paid" ? BELUM_DELIVERY : s);
 function pvChipTone(label: string): PillTone {
   if (label === "Not Paid") return "rework";
-  if (label === "Paid") return "info";
+  if (label === BELUM_DELIVERY) return "danger";
   if (label === "Delivery Material") return "warning";
   if (label === GOOD_RECEIPT) return "success";
   return "neutral";
@@ -43,7 +44,7 @@ function pvChipTone(label: string): PillTone {
 
 // Tabel Riwayat PV mengikuti gaya tabel Purchase Order (owner 2026-12-09): label status selebar sama, bergaris tipis, satu status per baris
 // (jumlah ditulis kalau satu kelompok berisi lebih dari satu status), judul dan isi kolom rata tengah. Warna per status tidak berubah.
-const PV_STATUS_URUTAN = ["Not Paid", "Paid", "Delivery Material", GOOD_RECEIPT];
+const PV_STATUS_URUTAN = ["Not Paid", BELUM_DELIVERY, "Delivery Material", GOOD_RECEIPT];
 function pvPill(label: string, text: string = label) {
   return (
     <StatusPill key={label} tone={pvChipTone(label)} className="w-[160px] justify-center whitespace-nowrap border border-current/40">
@@ -266,9 +267,8 @@ export function PayingVoucherMaterialPanel() {
   const openColumns: ColumnDef<MaterialPO>[] = [
     // Owner 2026-12-03: No. MRP disembunyikan bawaan (sudah jadi kelompok), tetap bisa dinyalakan dari menu Kolom.
     { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((p) => p.mrpId, "MRP"), render: (p) => <span className="font-mono">{p.mrpId}</span> },
-    // Penulisan jumlah (owner 2026-12-09), sama dengan tabel Riwayat PV dan PO Material: "2 Supplier" di baris kelompok, "1 Supplier" di baris PO; nama di tooltip.
-    // Revisi owner 2026-12-10: kolom Vendor di baris PO / invoice menampilkan NAMA vendor (bukan "1 Vendor"); baris kelompok tetap "N Vendor".
-    { key: "supplier", label: "Jumlah Supplier", default: true, sortValue: (p) => supplierOf(p.supplier), aggregate: (rows) => countWord(rows.map((p) => supplierOf(p.supplier)), "Supplier"), render: (p) => <span title={supplierOf(p.supplier)}>1 Supplier</span> },
+    // Baris kelompok menulis jumlah ("2 Supplier", "3 Vendor"); baris PO / invoice menulis NAMA-nya (vendor: owner 2026-12-10, supplier: owner 2026-12-14).
+    { key: "supplier", label: "Supplier", default: true, sortValue: (p) => supplierOf(p.supplier), aggregate: (rows) => countWord(rows.map((p) => supplierOf(p.supplier)), "Supplier"), render: (p) => supplierOf(p.supplier) },
     { key: "vendor", label: "Vendor", default: true, sortValue: (p) => vendorName(p.vendorProduksi), aggregate: (rows) => countWord(rows.map((p) => vendorName(p.vendorProduksi)), "Vendor"), render: (p) => vendorName(p.vendorProduksi) },
     { key: "sisa", label: "Roll sisa", default: true, align: "right", aggregate: aggSum((p) => p.rollCount - p.invoicedRolls, (n) => bold(fmtRoll(n))), render: (p) => <span className="font-mono">{fmtRoll(p.rollCount - p.invoicedRolls)}</span> },
     { key: "roll", label: "Roll total", default: true, align: "right", aggregate: aggSum((p) => p.rollCount, (n) => bold(fmtRoll(n))), render: (p) => <span className="font-mono text-text-muted">{fmtRoll(p.rollCount)}</span> },
@@ -279,14 +279,14 @@ export function PayingVoucherMaterialPanel() {
       default: true,
       // Baris kelompok: Buat PV membuka popup pilih supplier / PO dulu (Close tetap hanya per PO).
       aggregate: (rows) => (
-        <span className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+        <span className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
           <Button onClick={() => buatPvDariKelompok(rows)} variant="primary" size="xs" title="Pilih supplier / PO dulu, lalu buat Paying Voucher-nya">
             Buat PV ({rows.length})
           </Button>
         </span>
       ),
       render: (p) => (
-        <span className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+        <span className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
           <Button onClick={() => openBuatPv(p.id)} variant="primary" size="xs">
             Buat PV
           </Button>
@@ -298,7 +298,7 @@ export function PayingVoucherMaterialPanel() {
     },
   ];
 
-  // Status Paying Voucher standar (lib/mrp/flowStatus.ts): Not Paid, Paid, Delivery Material, Receiving Material.
+  // Status Paying Voucher standar (lib/mrp/flowStatus.ts): Not Paid, Paid, Delivery Material, Receiving Material; label di panel ini lewat `pvLabel`.
   const invStatus = (inv: RawMaterialInvoice) => {
     const label = pvLabel(pvStatusMaterial(inv));
     return { label, tone: pvChipTone(label) };
@@ -318,13 +318,13 @@ export function PayingVoucherMaterialPanel() {
     { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((i) => i.mrpId, "MRP"), render: (i) => i.mrpId },
     { key: "jumlah", label: "Jumlah Invoice", default: true, aggregate: (rows) => `${rows.length} Invoice`, render: () => "1 Invoice" },
     {
-      // Sama dengan "Jumlah Supplier" di tabel PO Material; nama supplier terlihat sebagai kelompok tingkat kedua dan di tooltip.
+      // Sama dengan kolom Supplier di tabel PO Material.
       key: "supplier",
-      label: "Jumlah Supplier",
+      label: "Supplier",
       default: true,
       sortValue: (i) => supplierOf(i.supplier),
       aggregate: (rows) => countWord(rows.map((i) => supplierOf(i.supplier)), "Supplier"),
-      render: (i) => <span title={supplierOf(i.supplier)}>1 Supplier</span>,
+      render: (i) => supplierOf(i.supplier),
     },
     { key: "vendor", label: "Vendor", default: true, sortValue: (i) => vendorName(i.destinationVendor), aggregate: (rows) => countWord(rows.map((i) => vendorName(i.destinationVendor)), "Vendor"), render: (i) => vendorName(i.destinationVendor) },
     { key: "nilai", label: "Nilai", default: true, aggregate: aggSum((i) => i.totalBiaya, formatRupiah), render: (i) => formatRupiah(i.totalBiaya) },
@@ -451,6 +451,9 @@ export function PayingVoucherMaterialPanel() {
 
       <DataTable<MaterialPO>
         title="PO Material belum invoice"
+        // Gaya sama dengan Riwayat PV (owner 2026-12-14): baris lurus di bawah nama kelompok, latar kartu kelompok, hanya satu MRP terbuka.
+        tidy
+        gridScroll
         columns={openColumns}
         rows={openPOs}
         keyOf={(p) => p.id}
@@ -489,6 +492,7 @@ export function PayingVoucherMaterialPanel() {
 
       <DataTable<RawMaterialInvoice>
         title="Riwayat Paying Voucher"
+        gridScroll
         headerActions={
           <Button onClick={() => void downloadPvExcel()} disabled={downloading || shownInv.length === 0} variant="muted" size="xs" title="Download Riwayat PV ke Excel (baris yang sedang tampil): status sudah dibayar atau belum, sisa tagihan, tanggal bayar, dan ringkasan per MRP dan supplier">
             {downloading ? "Menyiapkan…" : "Download Excel"}
