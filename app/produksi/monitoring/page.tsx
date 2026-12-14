@@ -323,7 +323,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               <th className={TB.th + " text-left"}>Sisa Waktu</th>
               <th className={TB.th + " w-full text-left"}>Progres FG (dari hasil cutting aktual)</th>
               <th className={TB.th + " text-right"}>Qty MRP</th>
-              <th className={TB.th + " text-right"} title="Hasil cutting aktual">Qty Target</th>
+              <th className={TB.th + " text-right"} title="Hasil cutting aktual">Qty Target (Cutting)</th>
               <th className={TB.th + " text-right"} title="Finish Good">Qty Produksi</th>
               <th className={TB.th + " text-right"}>Material (Roll)</th>
               <th className={TB.th + " text-right"}>Yield Cutting</th>
@@ -747,7 +747,7 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
             <tr className={TB.head}>
               <th className={TB.th + " text-left"}>Vendor</th>
               <th className={TB.th + " text-right"}>Qty MRP</th>
-              <th className={TB.th + " text-right"} title="Hasil cutting aktual">Qty Target</th>
+              <th className={TB.th + " text-right"} title="Hasil cutting aktual">Qty Target (Cutting)</th>
               <th className={TB.th + " text-right"} title="Finish Good">Qty Produksi</th>
               <th className={TB.th + " text-right"}>Total Nilai</th>
               <th className={TB.th + " text-center"}>Status</th>
@@ -909,11 +909,11 @@ export default function ProduksiMonitoringPage() {
     { key: "qty", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>), label: "Qty MRP", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), render: (g) => formatPcs(g.vendorPOs.reduce((a, p) => a + p.qty, 0)) + " pcs" },
     {
       key: "qtyTarget",
-      label: "Qty Target",
+      label: "Qty Target (Cutting)",
       default: true,
       align: "center",
       width: "16%",
-      info: { title: "Qty Target", body: "Hasil cutting aktual semua vendor di MRP ini. Roll yang belum dicutting belum terhitung. Persen progres = Qty Produksi dibagi Qty Target." },
+      info: { title: "Qty Target (Cutting)", body: "Hasil cutting aktual semua vendor di MRP ini. Roll yang belum dicutting belum terhitung. Persen progres = Qty Produksi dibagi Qty Target." },
       sortValue: (g) => sumProgress(g.vendorPOs, poProgress).cutting,
       aggregate: aggSum((g) => sumProgress(g.vendorPOs, poProgress).cutting, (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>),
       render: (g) => formatPcs(sumProgress(g.vendorPOs, poProgress).cutting) + " pcs",
