@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Monitoring Produksi: status berhenti di SELESAI (2026-12-14, tanpa migration) [produksi-monitor-status-akhir]
+Owner: status di Monitoring Produksi cukup sampai SELESAI. `poSelesai` = PO berstatus DELIVERY/INVOICE/PAID/FULLY_PAID (produksi sudah tuntas) atau sudah Close PO; keduanya tampil SELESAI (`poStatusBadge`, `statusFor`). Beda dengan portal vendor: di sana PO yang belum di-Close tetap PRODUCTION. Halaman lain (Finance, Procurement) tetap menampilkan INVOICE/FULLY PAID. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
+
 ## Monitoring Produksi: status SELESAI mengikuti Close PO vendor (2026-12-14, tanpa migration) [produksi-monitor-selesai]
 Owner: status di modul Produksi harus SELESAI kalau di portal vendor juga SELESAI. `poDitutup` = ada PO MRP×vendor itu yang punya `closedAt` (Close PO di tab Final Produksi, aturan sama dengan `vendorPoStatusBadge`). Berlaku untuk status di daftar MRP (semua vendor SELESAI = SELESAI, sebagian = CAMPURAN), tabel vendor, tabel warna, tab Per Item, kolom deadline, dan Excel. PO yang belum di-Close tidak berubah (walau progres 100%). Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
 
