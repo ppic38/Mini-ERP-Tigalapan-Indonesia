@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { AppShell } from "@/components/shell/app-shell";
 import { StatusPill } from "@/components/ui/status-pill";
 import { SidePanel } from "@/components/ui/side-panel";
+import { Tabs } from "@/components/ui/tabs";
 import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
 import { useMrpStore } from "@/lib/mrp/store";
 import {
@@ -22,6 +23,9 @@ import {
   targetDoneProduksiForGroup,
   totalRollCountForColor,
   vendorItemSizeProgress,
+  crossLenganRollShift,
+  mrpPlannedGroupsForVendor,
+  receivedNotYetProducedRows,
 } from "@/lib/mrp/derive";
 import { exportMonitoringProduksiExcel, type MonitoringExportGroup, type MonitoringExportRoll } from "@/lib/mrp/exportMonitoringProduksiExcel";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
@@ -518,6 +522,130 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
   );
 }
 
+type MaterialRow = {
+  warna: string;
+  lengan: Lengan;
+  rollMrp: number;
+  rollTiba: number;
+  belumTiba: number;
+  masukProduksi: number;
+  sudahCutting: number;
+  sisa: number;
+  yieldPct: number | null;
+};
+
+const formatRoll = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
+
+/** Alasan selisih Qty MRP dengan hasil cutting, per warna · lengan: bahan belum tiba, sudah tiba tapi belum diresting, masih resting, atau hasil cutting rendah. */
+function alasanMaterial(r: MaterialRow): { label: string; tone: "warning" | "info" | "danger" | "success" | "neutral" }[] {
+  if (r.rollMrp === 0 && r.rollTiba === 0 && r.masukProduksi === 0) return [{ label: "Di luar rencana", tone: "neutral" }];
+  const out: ReturnType<typeof alasanMaterial> = [];
+  if (r.belumTiba > 0) out.push({ label: `${formatRoll(r.belumTiba)} roll belum tiba`, tone: "warning" });
+  if (r.sisa > 0) out.push({ label: `${formatRoll(r.sisa)} roll belum diresting`, tone: "info" });
+  if (r.masukProduksi - r.sudahCutting > 0) out.push({ label: `${formatRoll(r.masukProduksi - r.sudahCutting)} roll masih resting`, tone: "info" });
+  if (r.yieldPct != null && r.yieldPct < YIELD_ALERT_THRESHOLD_PCT) out.push({ label: `Hasil cutting rendah ${r.yieldPct.toFixed(1).replace(".", ",")}%`, tone: "danger" });
+  return out.length > 0 ? out : [{ label: "Lengkap", tone: "success" }];
+}
+
+/** Sub-halaman "Material per Warna" di panel vendor (owner 2026-12-14): roll rencana MRP, roll yang sudah tiba (Good Receive), roll yang masuk produksi
+ *  (resting / cutting) per warna · lengan, supaya terlihat apakah selisih terjadi karena bahan belum tiba atau karena hasil cutting. */
+function MaterialPerWarna({ po }: { po: MaklonPO }) {
+  const mrpDetails = useMrpStore((s) => s.mrpDetails);
+  const productionBatches = useMrpStore((s) => s.productionBatches);
+  const invoices = useMrpStore((s) => s.invoices);
+  const maklonPOs = useMrpStore((s) => s.maklonPOs);
+  const planned = mrpPlannedGroupsForVendor(po.mrpId, po.vendorProduksi, mrpDetails);
+  const received = receivedNotYetProducedRows(po.vendorProduksi, invoices, productionBatches).filter((r) => r.mrpId === po.mrpId);
+  const batches = productionBatches.filter((b) => b.mrpId === po.mrpId && b.vendorProduksi === po.vendorProduksi);
+
+  const keys = new Map<string, { warna: string; lengan: Lengan }>();
+  for (const g of [...planned, ...received, ...batches]) keys.set(g.warna + "|" + g.lengan, { warna: g.warna, lengan: g.lengan });
+
+  const rows: MaterialRow[] = barisMilikPo(Array.from(keys.values()), po, mrpDetails, maklonPOs)
+    .map(({ warna, lengan }) => {
+      const plan = planned.find((g) => g.warna === warna && g.lengan === lengan);
+      const gr = received.find((g) => g.warna === warna && g.lengan === lengan);
+      const mine = batches.filter((b) => b.warna === warna && b.lengan === lengan);
+      const rollMrp = plan?.plannedRoll ?? 0;
+      // Roll yang dipakai aduan lengan lain di warna yang sama ikut pindah ke lengan itu (sama dengan peringatan "Selesai Produksi" di vendor).
+      const rollTiba = Math.max(0, (gr?.received ?? 0) + crossLenganRollShift(po.mrpId, po.vendorProduksi, warna, lengan, invoices, productionBatches));
+      return {
+        warna,
+        lengan,
+        rollMrp,
+        rollTiba,
+        belumTiba: Math.max(0, rollMrp - rollTiba),
+        masukProduksi: mine.reduce((a, b) => a + b.qtyRoll, 0),
+        sudahCutting: mine.filter((b) => b.cuttingAt).reduce((a, b) => a + b.qtyRoll, 0),
+        sisa: Math.max(0, gr?.remaining ?? 0),
+        yieldPct: cuttingYieldForGroup(po.mrpId, po.vendorProduksi, warna, lengan, mrpDetails, productionBatches).yieldPct,
+      };
+    })
+    .sort((a, b) => a.warna.localeCompare(b.warna) || a.lengan.localeCompare(b.lengan));
+
+  const sum = (f: (r: MaterialRow) => number) => rows.reduce((a, r) => a + f(r), 0);
+  const num = TB.td + " whitespace-nowrap text-center font-mono";
+  const numTotal = TB.tf + " text-center font-mono";
+  return (
+    <div className={TB.wrap}>
+      {rows.length === 0 ? (
+        <div className="px-3 py-2 font-sans text-[11.5px] text-text-muted">Belum ada rencana Aduan Pola untuk vendor ini di MRP tsb.</div>
+      ) : (
+        <table className={TB.table}>
+          <thead>
+            <tr className={TB.head}>
+              <th className={TB.th + " text-left"}>Warna / Lengan</th>
+              <th className={TB.th + " text-center"} title="Roll rencana MRP (Aduan Pola)">Roll MRP</th>
+              <th className={TB.th + " text-center"} title="Sudah diterima vendor (Good Receive)">Roll Tiba</th>
+              <th className={TB.th + " text-center"} title="Roll MRP − Roll Tiba">Belum Tiba</th>
+              <th className={TB.th + " text-center"} title="Sudah diresting atau dicutting">Masuk Produksi</th>
+              <th className={TB.th + " text-center"}>Sudah Cutting</th>
+              <th className={TB.th + " text-center"} title="Sudah tiba tapi belum diresting">Belum Diproduksi</th>
+              <th className={TB.th + " text-right"}>Keterangan</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.warna + "|" + r.lengan}>
+                <td className={TB.td + " whitespace-nowrap font-medium"}>
+                  {r.warna} · {r.lengan}
+                </td>
+                <td className={num}>{formatRoll(r.rollMrp)}</td>
+                <td className={num}>{formatRoll(r.rollTiba)}</td>
+                <td className={num + (r.belumTiba > 0 ? " font-semibold text-danger-fg" : " text-text-muted")}>{formatRoll(r.belumTiba)}</td>
+                <td className={num}>{formatRoll(r.masukProduksi)}</td>
+                <td className={num}>{formatRoll(r.sudahCutting)}</td>
+                <td className={num + (r.sisa > 0 ? " font-semibold text-warning-fg" : " text-text-muted")}>{formatRoll(r.sisa)}</td>
+                <td className={TB.td + " whitespace-nowrap text-right"}>
+                  <span className="inline-flex flex-col items-end gap-1 align-middle">
+                    {alasanMaterial(r).map((a) => (
+                      <StatusPill key={a.label} tone={a.tone} className="w-[170px] justify-center whitespace-nowrap border border-current/40">
+                        {a.label}
+                      </StatusPill>
+                    ))}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className={TB.foot}>
+              <td className={TB.tf}>Total</td>
+              <td className={numTotal}>{formatRoll(sum((r) => r.rollMrp))}</td>
+              <td className={numTotal}>{formatRoll(sum((r) => r.rollTiba))}</td>
+              <td className={numTotal}>{formatRoll(sum((r) => r.belumTiba))}</td>
+              <td className={numTotal}>{formatRoll(sum((r) => r.masukProduksi))}</td>
+              <td className={numTotal}>{formatRoll(sum((r) => r.sudahCutting))}</td>
+              <td className={numTotal}>{formatRoll(sum((r) => r.sisa))}</td>
+              <td className={TB.tf} />
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </div>
+  );
+}
+
 type MrpGroup = { mrpId: string; vendorPOs: MaklonPO[] };
 
 /** Satu baris = satu item (warna · lengan) di satu PO vendor, untuk daftar "Per Item": bisa dicari, diurutkan, dan difilter (No. Order, MRP, vendor, kategori, lengan, status). */
@@ -886,6 +1014,8 @@ export default function ProduksiMonitoringPage() {
   const [view, setView] = useState<"mrp" | "item">("mrp");
   // Vendor yang rinciannya sedang dibuka di panel samping (id PO produksi).
   const [openPoId, setOpenPoId] = useState<string | null>(null);
+  // Sub-halaman di panel vendor.
+  const [panelTab, setPanelTab] = useState<"produksi" | "material">("produksi");
   // MRP yang popup Download Excel-nya sedang terbuka.
   const [exportMrpId, setExportMrpId] = useState<string | null>(null);
   // Qty produksi (Finish Good) dan hasil cutting per PO, dihitung sekali untuk tabel MRP, tabel vendor, dan baris Total.
@@ -1100,10 +1230,24 @@ export default function ProduksiMonitoringPage() {
       <SidePanel open={view === "mrp" && !!openPo} onClose={() => setOpenPoId(null)} title={openVendorName} subtitle={openPo ? `${openPo.mrpId} · progres per warna · lengan · size` : ""} width={1280}>
         {openPo && (
           <div className="flex flex-col gap-2">
-            <div className="flex justify-end">
-              <ExportExcelButton pos={[openPo]} fileName={`Monitoring-Produksi-${openPo.mrpId}-${openVendorName.replace(/\s+/g, "-")}.xlsx`} label="⤓ Excel vendor ini" />
-            </div>
-            <MaklonPoItemProgress key={openPo.id} po={openPo} />
+            <Tabs
+              items={[
+                { key: "produksi", label: "Produksi" },
+                { key: "material", label: "Material per Warna" },
+              ]}
+              active={panelTab}
+              onChange={(k) => setPanelTab(k as "produksi" | "material")}
+            />
+            {panelTab === "produksi" ? (
+              <>
+                <div className="flex justify-end">
+                  <ExportExcelButton pos={[openPo]} fileName={`Monitoring-Produksi-${openPo.mrpId}-${openVendorName.replace(/\s+/g, "-")}.xlsx`} label="⤓ Excel vendor ini" />
+                </div>
+                <MaklonPoItemProgress key={openPo.id} po={openPo} />
+              </>
+            ) : (
+              <MaterialPerWarna po={openPo} />
+            )}
           </div>
         )}
       </SidePanel>
