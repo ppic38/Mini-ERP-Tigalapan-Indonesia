@@ -101,7 +101,19 @@ function FgBar({ value }: { value: PoProgress }) {
   );
 }
 
-function statusFor(finishGood: number, cuttingOrTarget: number, hasStarted: boolean, info: DeadlineInfo): { label: string; tone: "neutral" | "info" | "warning" | "success" | "danger" } {
+/** PO sudah di-Close di tab Final Produksi vendor. Satu Close berlaku untuk MRP x vendor, jadi PO susulan ikut dianggap selesai (sama dengan portal vendor). */
+function poDitutup(po: MaklonPO, maklonPOs: MaklonPO[]): boolean {
+  return maklonPOs.some((x) => x.mrpId === po.mrpId && x.vendorProduksi === po.vendorProduksi && x.closedAt);
+}
+
+/** Status PO di Monitoring: SELESAI kalau sudah Close PO (owner 2026-12-14, sama dengan portal vendor), selain itu status PO biasa. */
+function poStatusBadge(po: MaklonPO, maklonPOs: MaklonPO[], vendorInvoices: ReturnType<typeof useMrpStore.getState>["vendorInvoices"]) {
+  return poDitutup(po, maklonPOs) ? { label: "SELESAI", tone: "success" as const } : maklonPoBadgeWithApproval(po, vendorInvoices);
+}
+
+function statusFor(finishGood: number, cuttingOrTarget: number, hasStarted: boolean, info: DeadlineInfo, ditutup = false): { label: string; tone: "neutral" | "info" | "warning" | "success" | "danger" } {
+  // PO sudah di-Close: tidak ada lagi yang ditunggu, walau Finish Good-nya kurang dari cutting.
+  if (ditutup) return { label: "SELESAI", tone: "success" };
   // Grup tanpa cutting dan tanpa target tapi sudah ada Finish Good = hasil rework dari lengan lain; tidak ada yang ditunggu.
   if (cuttingOrTarget === 0 && finishGood > 0) return { label: "SELESAI", tone: "success" };
   if (!info.deadline) return { label: "MENUNGGU BAHAN", tone: "neutral" };
@@ -169,7 +181,7 @@ function buildExportGroups(
         lengan,
         deadline: info.deadline ?? "",
         daysLeft: info.daysLeft,
-        status: statusFor(s.finishGood, s.cutting > 0 ? s.cutting : s.target, s.cutting > 0, info).label,
+        status: statusFor(s.finishGood, s.cutting > 0 ? s.cutting : s.target, s.cutting > 0, info, poDitutup(po, maklonPOs)).label,
         rollReceived: completedRollCountForColor(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, batches),
         rollTotal: totalRollCountForColor(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, invoices, batches),
         yieldCuttingPct: cuttingYieldForGroup(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, mrpDetails, batches).yieldPct,
@@ -382,7 +394,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               const shifts = sizeShiftsForGroup(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, productionBatches);
               const cut = cuttingYieldForGroup(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, mrpDetails, productionBatches);
               const info = deadlineInfoFor(po.mrpId, po.vendorProduksi, g.warna, invoices);
-              const status = statusFor(s.finishGood, denom, s.cutting > 0, info);
+              const status = statusFor(s.finishGood, denom, s.cutting > 0, info, poDitutup(po, maklonPOs));
               return (
                 <Fragment key={key}>
                   <tr onClick={() => toggle(key)} className="cursor-pointer hover:bg-[#F6F9FC]">
@@ -728,7 +740,7 @@ function ItemListView({ pos }: { pos: MaklonPO[] }) {
           rollTotal: totalRollCountForColor(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, invoices, productionBatches),
           yieldPct: cuttingYieldForGroup(po.mrpId, po.vendorProduksi, warna, lengan as Lengan, mrpDetails, productionBatches).yieldPct,
           info,
-          status: statusFor(s.finishGood, s.cutting > 0 ? s.cutting : s.target, s.cutting > 0, info),
+          status: statusFor(s.finishGood, s.cutting > 0 ? s.cutting : s.target, s.cutting > 0, info, poDitutup(po, maklonPOs)),
         });
       }
     }
@@ -862,7 +874,8 @@ function VendorPoRow({
   onSelect: () => void;
   vendorInvoices: ReturnType<typeof useMrpStore.getState>["vendorInvoices"];
 }) {
-  const badge = maklonPoBadgeWithApproval(po, vendorInvoices);
+  const maklonPOs = useMrpStore((s) => s.maklonPOs);
+  const badge = poStatusBadge(po, maklonPOs, vendorInvoices);
   return (
     <tr
       onClick={onSelect}
@@ -1064,7 +1077,7 @@ export default function ProduksiMonitoringPage() {
           const s = items.filter((it) => it.warna === warna).reduce((a, r) => ({ cutting: a.cutting + r.cutting, finishGood: a.finishGood + r.finishGood, target: a.target + r.target }), { cutting: 0, finishGood: 0, target: 0 });
           const info = deadlineInfoFor(po.mrpId, po.vendorProduksi, warna, invoices);
           const denom = s.cutting > 0 ? s.cutting : s.target;
-          return { info, status: statusFor(s.finishGood, denom, s.cutting > 0, info) };
+          return { info, status: statusFor(s.finishGood, denom, s.cutting > 0, info, poDitutup(po, maklonPOs)) };
         });
       })
       .filter((r) => r.info.deadline)
@@ -1125,10 +1138,10 @@ export default function ProduksiMonitoringPage() {
       align: "center",
       width: "16%",
       render: (g) => {
-        const badges = g.vendorPOs.map((p) => maklonPoBadgeWithApproval(p, vendorInvoices).label);
+        const badges = g.vendorPOs.map((p) => poStatusBadge(p, maklonPOs, vendorInvoices).label);
         const allSame = badges.every((b) => b === badges[0]);
         return (
-          <StatusPill tone={allSame ? maklonPoBadgeWithApproval(g.vendorPOs[0], vendorInvoices).tone : "neutral"} className={STATUS_PILL}>
+          <StatusPill tone={allSame ? poStatusBadge(g.vendorPOs[0], maklonPOs, vendorInvoices).tone : "neutral"} className={STATUS_PILL}>
             {allSame ? badges[0] : "CAMPURAN"}
           </StatusPill>
         );
