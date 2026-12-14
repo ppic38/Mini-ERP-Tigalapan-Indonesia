@@ -276,7 +276,7 @@ export function DataTable<T>({
   firstColumnSortValue?: (row: T) => string | number | null | undefined;
   /** Opsional: garis tabel penuh (garis tipis antar kolom dan antar baris) pada judul dan sel. Tidak diisi = hanya garis antar baris seperti biasa. */
   bordered?: boolean;
-  /** Opsional (owner 2026-12-14, modul Produksi): garis tabel penuh, dan tabelnya menggulir SENDIRI setinggi sisa layar dengan judul kolom tetap di atas.
+  /** Opsional (owner 2026-12-14, modul Produksi): tabelnya menggulir SENDIRI setinggi sisa layar dengan judul kolom tetap di atas (tanpa garis tambahan).
    *  Selama kursor di atas tabel yang bisa digulir, halaman tidak ikut tergulir. Tidak diisi = perilaku biasa. */
   gridScroll?: boolean;
   /** Opsional: rincian baris yang dibuka (renderExpanded) dibatasi selebar area tabel yang terlihat dan menempel di kiri saat tabel digeser ke samping, jadi tombol/kolom di
@@ -630,12 +630,11 @@ export function DataTable<T>({
       window.removeEventListener("resize", fit);
     };
   }, [gridScroll, showPager]);
-  // Warna garis gridScroll (#CBD5DF) sudah punya padanan mode gelap di globals.css; `bordered` memakai warnanya sendiri seperti sebelumnya.
-  const headBorder = gridScroll ? "border border-[#CBD5DF] " : bordered ? "border border-[#CBD5E1] " : "";
-  const cellBorder = gridScroll ? "border border-[#CBD5DF] " : bordered ? "border border-[#DDE3EA] " : "";
+  const headBorder = bordered ? "border border-[#CBD5E1] " : "";
+  const cellBorder = bordered ? "border border-[#DDE3EA] " : "";
   const stickyHead = !!bodyMaxHeight || gridScroll;
-  // Garis judul kolom digambar sebagai bayangan: pada tabel `border-collapse`, garis biasa tertinggal saat judul menempel di atas.
-  const headLine = gridScroll ? "shadow-[inset_-1px_0_0_var(--border-subtle),inset_0_-2px_0_var(--accent-blue)] " : "";
+  // Garis bawah judul kolom digambar sebagai bayangan: pada tabel `border-collapse`, garis biasa tertinggal saat judul menempel di atas.
+  const headLine = gridScroll ? "shadow-[inset_0_-2px_0_var(--accent-blue)] " : "";
   const sysadminMode = useSysadminMode();
   const visibleColumns = [...inUserOrder(columns.filter((c) => !c.sysadmin && visible.has(c.key))), ...(sysadminMode ? columns.filter((c) => c.sysadmin) : [])];
   const fullSpan = visibleColumns.length + 1 + (renderExpanded || onRowClick ? 1 : 0);
