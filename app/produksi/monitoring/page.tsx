@@ -58,6 +58,9 @@ type PoProgress = { finishGood: number; cutting: number };
 const sumProgress = (pos: MaklonPO[], progress: Map<string, PoProgress>): PoProgress =>
   pos.reduce((a, p) => ({ finishGood: a.finishGood + (progress.get(p.id)?.finishGood ?? 0), cutting: a.cutting + (progress.get(p.id)?.cutting ?? 0) }), { finishGood: 0, cutting: 0 });
 
+/** Label status PO selebar sama dan bergaris (owner 2026-12-14); lebarnya cukup untuk label terpanjang "PARTIAL WAITING MATERIAL". */
+const STATUS_PILL = "w-[180px] justify-center whitespace-nowrap border border-current/40";
+
 function FgBar({ value }: { value: PoProgress }) {
   const pct = value.cutting > 0 ? Math.min(100, (value.finishGood / value.cutting) * 100) : 0;
   return (
@@ -719,15 +722,24 @@ function VendorPoRow({
       <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatPcs(progress.finishGood)} pcs</td>
       <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatRupiah(po.amount)}</td>
       <td className={TB.td + " whitespace-nowrap text-center"}>
-        <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
+        <StatusPill tone={badge.tone} className={STATUS_PILL}>
+          {badge.label}
+        </StatusPill>
       </td>
-      <td className={TB.td + " w-[34%]"}>
-        <span className="flex items-center gap-2">
-          <span className="flex-1">
-            <FgBar value={progress} />
-          </span>
-          <ChevronRight size={14} className="flex-none text-text-muted" />
-        </span>
+      <td className={TB.td + " w-[28%]"}>
+        <FgBar value={progress} />
+      </td>
+      <td className={TB.td + " whitespace-nowrap text-center"}>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect();
+          }}
+          className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-[#CBD5DF] bg-white px-2.5 py-[5px] font-sans text-[11px] font-semibold text-action-primary hover:bg-[#F2F5F8]"
+        >
+          Lihat detail <ChevronRight size={13} />
+        </button>
       </td>
     </tr>
   );
@@ -740,7 +752,7 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
   const total = sumProgress(group.vendorPOs, progress);
   return (
     <div className="flex flex-col gap-2">
-      <span className="font-sans text-[11px] text-text-muted">Klik vendor untuk melihat progres per warna · lengan · size</span>
+      <span className="font-sans text-[11px] text-text-muted">Klik vendor atau Lihat detail untuk melihat progres per warna · lengan · size</span>
       <div className={TB.wrap}>
         <table className={TB.table}>
           <thead>
@@ -752,6 +764,7 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
               <th className={TB.th + " text-right"}>Total Nilai</th>
               <th className={TB.th + " text-center"}>Status</th>
               <th className={TB.th + " text-left"}>Progres Finish Good</th>
+              <th className={TB.th + " text-center"}>Detail</th>
             </tr>
           </thead>
           <tbody>
@@ -770,6 +783,7 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
               <td className={TB.tf}>
                 <FgBar value={total} />
               </td>
+              <td className={TB.tf} />
             </tr>
           </tfoot>
         </table>
@@ -939,7 +953,11 @@ export default function ProduksiMonitoringPage() {
       render: (g) => {
         const badges = g.vendorPOs.map((p) => maklonPoBadgeWithApproval(p, vendorInvoices).label);
         const allSame = badges.every((b) => b === badges[0]);
-        return allSame ? <StatusPill tone={maklonPoBadgeWithApproval(g.vendorPOs[0], vendorInvoices).tone}>{badges[0]}</StatusPill> : <span className="font-sans text-[11px] text-text-muted">Campuran</span>;
+        return (
+          <StatusPill tone={allSame ? maklonPoBadgeWithApproval(g.vendorPOs[0], vendorInvoices).tone : "neutral"} className={STATUS_PILL}>
+            {allSame ? badges[0] : "CAMPURAN"}
+          </StatusPill>
+        );
       },
     },
     {

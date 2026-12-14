@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Monitoring Produksi: tombol Lihat detail + label status selebar sama (2026-12-14, tanpa migration) [produksi-monitor-detail]
+Owner: tambah "Lihat detail" di daftar vendor, status diberi garis dan lebar yang sama. `app/produksi/monitoring/page.tsx`: tabel vendor dapat kolom **Detail** (tombol "Lihat detail" membuka panel samping yang sama dengan klik baris); label status memakai `STATUS_PILL` (180 px, bergaris) di tabel vendor dan kolom Status daftar MRP ("Campuran" kini label netral "CAMPURAN"). Diuji: tsc, eslint (hanya temuan lama), jumlah kolom header/isi/total tabel vendor sama (8). BELUM di browser.
+
 ## Monitoring Produksi: Qty MRP, Qty Target (hasil cutting), Qty Produksi (2026-12-14, tanpa migration) [produksi-monitor-qtymrp]
 Owner: qty MRP dan hasil cutting selalu selisih, jadi keduanya perlu tampil. `app/produksi/monitoring/page.tsx`: **Qty MRP** (qty PO, dulu "Target Qty"), **Qty Target (Cutting)** (hasil cutting aktual), **Qty Produksi** (Finish Good) di tabel MRP, tabel vendor, dan tabel warna (kolom "Qty" FG/cutting dan "Hasil Cutting" cutting/target diganti tiga kolom ini). Persen progres = Qty Produksi / Qty Target; roll yang belum dicutting belum masuk Qty Target. Aturan status PO (PRODUCTION -> DELIVERY) TIDAK diubah. Diuji: tsc, eslint (hanya temuan lama), jumlah kolom header/isi/total tabel warna sama (15). BELUM di browser.
 
