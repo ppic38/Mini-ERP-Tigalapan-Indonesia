@@ -66,6 +66,23 @@ const sumProgress = (pos: MaklonPO[], progress: Map<string, PoProgress>): PoProg
  *  baris kedua. */
 const STATUS_PILL = "w-[125px] justify-center border border-current/40 text-center leading-tight";
 
+/** Status 1 MRP (owner 2026-12-14): semua vendor sama = satu label; berbeda-beda = satu label per status dengan jumlah vendornya, mis. "1 PRODUCTION" dan
+ *  "2 SELESAI", bertumpuk, SELESAI paling bawah. */
+function StatusMrp({ badges }: { badges: { label: string; tone: React.ComponentProps<typeof StatusPill>["tone"] }[] }) {
+  const perLabel = new Map<string, { badge: (typeof badges)[number]; jumlah: number }>();
+  for (const badge of badges) perLabel.set(badge.label, { badge, jumlah: (perLabel.get(badge.label)?.jumlah ?? 0) + 1 });
+  const list = Array.from(perLabel.values()).sort((a, b) => Number(a.badge.label === "SELESAI") - Number(b.badge.label === "SELESAI") || b.jumlah - a.jumlah);
+  return (
+    <span className="inline-flex flex-col items-center gap-1 align-middle">
+      {list.map((x) => (
+        <StatusPill key={x.badge.label} tone={x.badge.tone} className={STATUS_PILL}>
+          {list.length > 1 ? `${x.jumlah} ${x.badge.label}` : x.badge.label}
+        </StatusPill>
+      ))}
+    </span>
+  );
+}
+
 /** Persen Finish Good terhadap hasil cutting, satu angka di belakang koma, dibulatkan ke BAWAH supaya "100,0%" hanya muncul kalau benar-benar tercapai.
  *  Tanpa cutting tapi ada FG (hasil rework) = "—". */
 function persenFg(finishGood: number, cutting: number): string {
@@ -1143,13 +1160,7 @@ export default function ProduksiMonitoringPage() {
       align: "center",
       width: "16%",
       render: (g) => {
-        const badges = g.vendorPOs.map((p) => poStatusBadge(p, maklonPOs, vendorInvoices).label);
-        const allSame = badges.every((b) => b === badges[0]);
-        return (
-          <StatusPill tone={allSame ? poStatusBadge(g.vendorPOs[0], maklonPOs, vendorInvoices).tone : "neutral"} className={STATUS_PILL}>
-            {allSame ? badges[0] : "CAMPURAN"}
-          </StatusPill>
-        );
+        return <StatusMrp badges={g.vendorPOs.map((p) => poStatusBadge(p, maklonPOs, vendorInvoices))} />;
       },
     },
     {
