@@ -1137,7 +1137,8 @@ export default function ProduksiMonitoringPage() {
     {
       key: "deadline",
       label: "Deadline paling mendesak",
-      default: true,
+      // Disembunyikan (owner 2026-12-14); masih bisa ditampilkan lewat tombol Kolom.
+      default: false,
       align: "center",
       width: "22%",
       render: (g) => {
@@ -1207,7 +1208,7 @@ export default function ProduksiMonitoringPage() {
       ) : (
         <DataTable
           title="MRP dengan PO vendor produksi"
-          subtitle="Klik baris MRP untuk membuka daftar vendor, lalu klik vendor untuk progres produksi & deadline per item (warna/lengan/size)"
+          titleOwnRow
           columns={columns}
           rows={rows}
           keyOf={(g) => g.mrpId}

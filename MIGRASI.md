@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Monitoring Produksi: judul ringkas, kotak cari sebaris tombol, kolom deadline disembunyikan (2026-12-14, tanpa migration) [produksi-monitor-header]
+Owner: hapus kalimat petunjuk di bawah judul tabel Per MRP, kotak cari sebaris dengan tombol, sembunyikan kolom "Deadline paling mendesak". `titleOwnRow` (judul di baris sendiri; kotak cari + Download Excel + Kolom sebaris), `subtitle` dihapus, kolom deadline `default: false` (masih ada di menu Kolom). Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
+
 ## Monitoring Produksi: sub-tab Material per Warna di panel vendor (2026-12-14, tanpa migration) [produksi-monitor-material]
 Owner: selisih besar Qty MRP vs cutting tidak diketahui penyebabnya (hasil cutting rendah atau bahan belum tiba). Panel vendor kini punya dua sub-tab: **Produksi** (tabel warna seperti sebelumnya) dan **Material per Warna** (`MaterialPerWarna`): per warna·lengan Roll MRP (Aduan Pola), Roll Tiba (Good Receive, ikut pindah lengan), Belum Tiba, Masuk Produksi (resting/cutting), Sudah Cutting, Belum Diproduksi, dan Keterangan (roll belum tiba / belum diresting / masih resting / hasil cutting rendah < 99% / Lengkap). Angka roll memakai fungsi yang sama dengan peringatan "Selesai Produksi" di vendor. Hanya tampilan, belum ada di Excel. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
 
