@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { AppShell } from "@/components/shell/app-shell";
 import { StatusPill } from "@/components/ui/status-pill";
+import { SidePanel } from "@/components/ui/side-panel";
 import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
 import { useMrpStore } from "@/lib/mrp/store";
 import {
@@ -251,7 +252,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
   }
 
   return (
-    <div className="overflow-hidden rounded-md border border-[#E4E9EE] bg-white">
+    <div className="overflow-x-auto rounded-md border border-[#E4E9EE] bg-white">
       {rows.length === 0 ? (
         <div className="px-3 py-2 font-sans text-[11.5px] text-text-muted">Belum ada rencana Aduan Pola untuk vendor ini di MRP tsb.</div>
       ) : (
@@ -612,11 +613,7 @@ function ItemListView({ pos }: { pos: MaklonPO[] }) {
   );
 }
 
-/** Lebar kolom daftar vendor di panel MRP (judul kolom dan baris memakai lebar yang sama). Kolom No. PO dihapus (owner 2026-11-29). */
-const VP_COL = { vendor: "w-[170px] flex-none", qty: "w-[90px] flex-none", nilai: "w-[120px] flex-none", status: "w-[150px] flex-none" } as const;
-
-/** Baris ringkas 1 vendor (dipakai di dalam drill-down langkah 1) -- mirror kolom
- *  "Progress kirim/tagih" yang tadinya di kolom tabel utama, sekarang jadi baris klik-able. */
+/** Baris 1 vendor di tabel dropdown MRP: qty, nilai, status PO, dan progres Finish Good. Klik baris membuka panel samping rincian warna. */
 function VendorPoRow({
   po,
   selected,
@@ -629,7 +626,7 @@ function VendorPoRow({
   vendorInvoices: ReturnType<typeof useMrpStore.getState>["vendorInvoices"];
 }) {
   const badge = maklonPoBadgeWithApproval(po, vendorInvoices);
-  // Progres Finish Good (owner 2026-11-29, menggantikan progres kirim): FG / hasil cutting aktual seluruh item PO ini, sama dengan "Progres FG" per item di bawahnya.
+  // Progres Finish Good (owner 2026-11-29, menggantikan progres kirim): FG / hasil cutting aktual seluruh item PO ini, sama dengan "Progres FG" per item di panel.
   const mrpDetails = useMrpStore((st) => st.mrpDetails);
   const productionBatches = useMrpStore((st) => st.productionBatches);
   const productionResults = useMrpStore((st) => st.productionResults);
@@ -640,83 +637,64 @@ function VendorPoRow({
     .reduce((a, r) => ({ finishGood: a.finishGood + r.finishGood, cutting: a.cutting + r.cutting }), { finishGood: 0, cutting: 0 });
   const fgPct = fg.cutting > 0 ? Math.min(100, (fg.finishGood / fg.cutting) * 100) : 0;
   return (
-    <button
+    <tr
       onClick={onSelect}
-      className={"flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left " + (selected ? "border-action-primary bg-info-bg" : "border-[#E4E9EE] bg-white hover:bg-[#FAFBFC]")}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      className={"cursor-pointer border-t border-[#EEF1F4] font-sans text-[11.5px] text-[#31414F] " + (selected ? "bg-info-bg" : "hover:bg-[#F6F9FC]")}
     >
-      <span className={VP_COL.vendor + " truncate font-sans text-[12px] font-semibold text-[#31414F]"}>{VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi}</span>
-      <span className={VP_COL.qty + " font-mono text-[11px] text-text-muted"}>{formatPcs(po.qty)} pcs</span>
-      <span className={VP_COL.nilai + " font-mono text-[11px] text-text-muted"}>{formatRupiah(po.amount)}</span>
-      <span className={VP_COL.status}>
-        <StatusPill tone={badge.tone} className="flex-none">
-          {badge.label}
-        </StatusPill>
-      </span>
-      <span className="flex-1" title={`Finish Good ${formatPcs(fg.finishGood)} dari hasil cutting ${formatPcs(fg.cutting)} pcs`}>
-        <span className="flex items-center gap-1.5">
-          <span className="relative block h-1.5 w-full overflow-hidden rounded-full bg-[#EEF0F3]">
+      <td className="px-4 py-2.5 font-semibold">{VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi}</td>
+      <td className="px-3 py-2.5 text-center font-mono">{formatPcs(po.qty)} pcs</td>
+      <td className="px-3 py-2.5 text-center font-mono">{formatRupiah(po.amount)}</td>
+      <td className="px-3 py-2.5 text-center">
+        <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
+      </td>
+      <td className="w-[36%] px-4 py-2.5" title={`Finish Good ${formatPcs(fg.finishGood)} dari hasil cutting ${formatPcs(fg.cutting)} pcs`}>
+        <span className="flex items-center justify-end gap-2">
+          <span className="relative block h-1.5 w-full min-w-[120px] overflow-hidden rounded-full bg-[#EEF0F3]">
             <span className="absolute inset-y-0 left-0 rounded-full bg-success" style={{ width: `${fgPct}%` }} />
           </span>
-          <span className="flex-none font-mono text-[10.5px] text-text-muted">{fgPct.toFixed(0)}%</span>
+          <span className="w-[34px] flex-none text-right font-mono text-[10.5px] text-text-muted">{fgPct.toFixed(0)}%</span>
+          <ChevronRight size={14} className="flex-none text-text-muted" />
         </span>
-      </span>
-      <span className="flex-none text-text-muted">{selected ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
-    </button>
+      </td>
+    </tr>
   );
 }
 
-/** Item 2026-09-12 (user-requested, revisi ke-3): hierarki 2 langkah -- 1 baris per MRP di tabel
- *  utama (bukan 1 baris per MRP+vendor lagi), klik baris MRP membuka daftar vendor yang mengerjakan
- *  MRP itu, klik salah satu vendor baru menampilkan MaklonPoItemProgress-nya. Pola sama persis
- *  dengan drill-down MRP->vendor->item di app/finance/laporan-hpp/page.tsx (MrpVendorDrilldown),
- *  dipakai lagi di sini supaya konsisten. State pilihan vendor lokal per baris MRP (reset tiap
- *  collapse->expand karena DataTable cuma me-mount renderExpanded selagi baris itu expanded). */
-function MrpVendorDrilldown({ group }: { group: MrpGroup }) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+/** Isi dropdown satu baris MRP (owner 2026-12-14): tabel vendor yang mengerjakan MRP itu. Rincian per warna · lengan · size baru muncul di panel samping
+ *  setelah vendor diklik (dulu seluruh langkah ada di panel samping). Panelnya milik halaman, di luar tabel, supaya tidak terjepit baris yang melebar. */
+function MrpVendorDrilldown({ group, selectedPoId, onSelectPo }: { group: MrpGroup; selectedPoId: string | null; onSelectPo: (poId: string) => void }) {
   const vendorInvoices = useMrpStore((s) => s.vendorInvoices);
-
-  const selected = group.vendorPOs.find((p) => p.id === selectedId) ?? null;
-
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {selected ? (
-          <button onClick={() => setSelectedId(null)} className="font-sans text-[11.5px] font-semibold text-action-primary underline">
-            ← Ganti vendor ({group.vendorPOs.length} vendor mengerjakan MRP ini)
-          </button>
-        ) : (
-          <span className="font-sans text-[11px] text-text-muted">Pilih vendor untuk melihat progres per warna · lengan · size</span>
-        )}
-        <ExportExcelButton
-          pos={selected ? [selected] : group.vendorPOs}
-          fileName={`Monitoring-Produksi-${group.mrpId}${selected ? "-" + (VENDOR_PRODUKSI[selected.vendorProduksi]?.name ?? selected.vendorProduksi).replace(/\s+/g, "-") : ""}.xlsx`}
-          label={selected ? "⤓ Excel vendor ini" : "⤓ Excel MRP ini"}
-        />
+        <span className="font-sans text-[11px] text-text-muted">Klik vendor untuk melihat progres per warna · lengan · size</span>
+        <ExportExcelButton pos={group.vendorPOs} fileName={`Monitoring-Produksi-${group.mrpId}.xlsx`} label="⤓ Excel MRP ini" />
       </div>
-      {!selected ? (
-        <div className="flex flex-col gap-1.5">
-          {/* Judul kolom daftar vendor (owner 2026-11-29). */}
-          <div className="flex items-center gap-3 px-3 font-sans text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-            <span className={VP_COL.vendor}>Vendor</span>
-            <span className={VP_COL.qty}>Total Qty</span>
-            <span className={VP_COL.nilai}>Total Nilai</span>
-            <span className={VP_COL.status}>Status</span>
-            <span className="flex-1">Progres Finish Good</span>
-            <span className="w-[14px] flex-none" aria-hidden />
-          </div>
-          {group.vendorPOs.map((po) => (
-            <VendorPoRow
-              key={po.id}
-              po={po}
-              selected={false}
-              onSelect={() => setSelectedId(po.id)}
-              vendorInvoices={vendorInvoices}
-            />
-          ))}
-        </div>
-      ) : (
-        <MaklonPoItemProgress po={selected} />
-      )}
+      <div className="overflow-x-auto rounded-md border border-[#E4E9EE] bg-white">
+        <table className="w-full border-collapse">
+          <thead>
+            <tr className="bg-[#F2F4F7] font-sans text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+              <th className="px-4 py-2 text-left">Vendor</th>
+              <th className="whitespace-nowrap px-3 py-2 text-center">Total Qty</th>
+              <th className="whitespace-nowrap px-3 py-2 text-center">Total Nilai</th>
+              <th className="px-3 py-2 text-center">Status</th>
+              <th className="whitespace-nowrap px-4 py-2 text-right">Progres Finish Good</th>
+            </tr>
+          </thead>
+          <tbody>
+            {group.vendorPOs.map((po) => (
+              <VendorPoRow key={po.id} po={po} selected={po.id === selectedPoId} onSelect={() => onSelectPo(po.id)} vendorInvoices={vendorInvoices} />
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -733,10 +711,14 @@ export default function ProduksiMonitoringPage() {
   const invoices = useMrpStore((s) => s.invoices);
   // Halaman pertama Monitoring Produksi = Per MRP (ringkas) (owner 2026-11-29); Per Item tetap tab kedua.
   const [view, setView] = useState<"mrp" | "item">("mrp");
+  // Vendor yang rinciannya sedang dibuka di panel samping (id PO produksi).
+  const [openPoId, setOpenPoId] = useState<string | null>(null);
 
   if (!mounted) return null;
 
   const approved = maklonPOs.filter((p) => p.approved);
+  const openPo = approved.find((p) => p.id === openPoId) ?? null;
+  const openVendorName = openPo ? (VENDOR_PRODUKSI[openPo.vendorProduksi]?.name ?? openPo.vendorProduksi) : "";
   const mrpMap = new Map<string, MrpGroup>();
   for (const p of approved) {
     if (!mrpMap.has(p.mrpId)) mrpMap.set(p.mrpId, { mrpId: p.mrpId, vendorPOs: [] });
@@ -848,7 +830,7 @@ export default function ProduksiMonitoringPage() {
       ) : (
         <DataTable
           title="MRP dengan PO vendor produksi"
-          subtitle="Klik baris untuk pilih vendor, lalu lihat progres produksi & deadline per item (warna/lengan/size)"
+          subtitle="Klik baris MRP untuk membuka daftar vendor, lalu klik vendor untuk progres produksi & deadline per item (warna/lengan/size)"
           columns={columns}
           rows={rows}
           keyOf={(g) => g.mrpId}
@@ -856,7 +838,9 @@ export default function ProduksiMonitoringPage() {
           firstColumnLabel="No. MRP"
           firstColumnRender={(g) => <span className="font-mono">{g.mrpId}</span>}
           firstColumnSortValue={(g) => g.mrpId}
-          renderExpanded={(g) => <MrpVendorDrilldown group={g} />}
+          renderExpanded={(g) => <MrpVendorDrilldown group={g} selectedPoId={openPoId} onSelectPo={setOpenPoId} />}
+          expandIn="row"
+          singleExpand
           search={{
             placeholder: "Cari no. order, MRP, vendor…",
             getText: (g) => [g.mrpId, ...g.vendorPOs.map((p) => `${p.id} ${VENDOR_PRODUKSI[p.vendorProduksi]?.name ?? p.vendorProduksi}`)].join(" "),
@@ -865,6 +849,16 @@ export default function ProduksiMonitoringPage() {
           emptyText="Belum ada PO vendor produksi yang disetujui Finance."
         />
       )}
+      <SidePanel open={view === "mrp" && !!openPo} onClose={() => setOpenPoId(null)} title={openVendorName} subtitle={openPo ? `${openPo.mrpId} · progres per warna · lengan · size` : ""} width={1280}>
+        {openPo && (
+          <div className="flex flex-col gap-2">
+            <div className="flex justify-end">
+              <ExportExcelButton pos={[openPo]} fileName={`Monitoring-Produksi-${openPo.mrpId}-${openVendorName.replace(/\s+/g, "-")}.xlsx`} label="⤓ Excel vendor ini" />
+            </div>
+            <MaklonPoItemProgress key={openPo.id} po={openPo} />
+          </div>
+        )}
+      </SidePanel>
     </AppShell>
   );
 }
