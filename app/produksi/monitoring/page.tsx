@@ -52,7 +52,8 @@ const TB = {
   tf: "whitespace-nowrap border-r border-t-2 border-r-[#CBD5DF] border-t-accent-blue px-3 py-2 last:border-r-0",
 };
 
-/** Progres 1 PO vendor: Qty Produksi = jumlah Finish Good item milik PO itu; cutting = hasil cutting aktualnya (pembagi persen progres). */
+/** Progres 1 PO vendor (owner 2026-12-14): cutting = hasil cutting aktual = **Qty Target** (pembagi persen progres); finishGood = **Qty Produksi**.
+ *  **Qty MRP** = qty PO dari MRP (po.qty), hampir selalu beda dari hasil cutting. */
 type PoProgress = { finishGood: number; cutting: number };
 const sumProgress = (pos: MaklonPO[], progress: Map<string, PoProgress>): PoProgress =>
   pos.reduce((a, p) => ({ finishGood: a.finishGood + (progress.get(p.id)?.finishGood ?? 0), cutting: a.cutting + (progress.get(p.id)?.cutting ?? 0) }), { finishGood: 0, cutting: 0 });
@@ -271,7 +272,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
     groups.get(key)!.rows.push(r);
   }
 
-  // Baris Total tabel: jumlah semua warna · lengan yang tampil (pembagi "Qty" per baris = hasil cutting, atau target kalau belum dicutting).
+  // Baris Total tabel: jumlah semua warna · lengan yang tampil.
   const totals = Array.from(groups.values()).reduce(
     (a, g) => {
       const x = g.rows.reduce(
@@ -284,12 +285,11 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
         finishGood: a.finishGood + x.finishGood,
         reject: a.reject + x.reject,
         rework: a.rework + x.rework,
-        denom: a.denom + (x.cutting > 0 ? x.cutting : x.target),
         rollReceived: a.rollReceived + completedRollCountForColor(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, productionBatches),
         rollTotal: a.rollTotal + totalRollCountForColor(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, invoices, productionBatches),
       };
     },
-    { target: 0, cutting: 0, finishGood: 0, reject: 0, rework: 0, denom: 0, rollReceived: 0, rollTotal: 0 }
+    { target: 0, cutting: 0, finishGood: 0, reject: 0, rework: 0, rollReceived: 0, rollTotal: 0 }
   );
 
   function toggle(key: string) {
@@ -322,9 +322,10 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               <th className={TB.th + " text-left"}>Deadline</th>
               <th className={TB.th + " text-left"}>Sisa Waktu</th>
               <th className={TB.th + " w-full text-left"}>Progres FG (dari hasil cutting aktual)</th>
-              <th className={TB.th + " text-right"}>Qty</th>
+              <th className={TB.th + " text-right"}>Qty MRP</th>
+              <th className={TB.th + " text-right"} title="Hasil cutting aktual">Qty Target</th>
+              <th className={TB.th + " text-right"} title="Finish Good">Qty Produksi</th>
               <th className={TB.th + " text-right"}>Material (Roll)</th>
-              <th className={TB.th + " text-right"}>Hasil Cutting</th>
               <th className={TB.th + " text-right"}>Yield Cutting</th>
               <th className={TB.th + " text-left"}>Reject / Rework</th>
               <th className={TB.th + " text-right"}>Yield FG</th>
@@ -370,14 +371,11 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                         <span className="absolute inset-y-0 left-0 rounded-full bg-success" style={{ width: `${fgPct}%` }} />
                       </span>
                     </td>
-                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>
-                      {formatPcs(s.finishGood)}/{formatPcs(denom)}
-                    </td>
+                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>{formatPcs(s.target)}</td>
+                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>{formatPcs(s.cutting)}</td>
+                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>{formatPcs(s.finishGood)}</td>
                     <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>
                       {rollTotal > 0 ? `${rollReceived}/${rollTotal}` : "—"}
-                    </td>
-                    <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"} title="Hasil cutting aktual / target rencana (qty PO)">
-                      {formatPcs(s.cutting)}/{formatPcs(s.target)}
                     </td>
                     <td
                       className={TB.td + " whitespace-nowrap text-right font-mono text-[11px] font-semibold " + (cut.yieldPct == null ? "text-text-muted" : cut.yieldPct < YIELD_ALERT_THRESHOLD_PCT ? "text-warning-fg" : "text-success-fg")}
@@ -412,7 +410,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                   </tr>
                   {open && (
                     <tr className="bg-[#FAFBFC]">
-                      <td colSpan={14} className={TB.td + " pl-9"}>
+                      <td colSpan={15} className={TB.td + " pl-9"}>
                         {shifts.length > 0 && (
                           <div className="mb-2 flex flex-col gap-0.5 font-sans text-[11px] text-[#31414F]">
                             <span className="text-[10px] font-medium uppercase tracking-wider text-text-muted">Alih size (sisa kain)</span>
@@ -456,13 +454,10 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               <td className={TB.tf}>
                 <FgBar value={totals} />
               </td>
-              <td className={TB.tf + " text-right font-mono"}>
-                {formatPcs(totals.finishGood)}/{formatPcs(totals.denom)}
-              </td>
+              <td className={TB.tf + " text-right font-mono"}>{formatPcs(totals.target)}</td>
+              <td className={TB.tf + " text-right font-mono"}>{formatPcs(totals.cutting)}</td>
+              <td className={TB.tf + " text-right font-mono"}>{formatPcs(totals.finishGood)}</td>
               <td className={TB.tf + " text-right font-mono"}>{totals.rollTotal > 0 ? `${totals.rollReceived}/${totals.rollTotal}` : "—"}</td>
-              <td className={TB.tf + " text-right font-mono"}>
-                {formatPcs(totals.cutting)}/{formatPcs(totals.target)}
-              </td>
               <td className={TB.tf} />
               <td className={TB.tf + " text-[10px]"}>
                 {totals.reject > 0 && <span className="text-danger-fg">−{formatPcs(totals.reject)} reject</span>}
@@ -720,6 +715,7 @@ function VendorPoRow({
     >
       <td className={TB.td + " whitespace-nowrap font-semibold"}>{VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi}</td>
       <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatPcs(po.qty)} pcs</td>
+      <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatPcs(progress.cutting)} pcs</td>
       <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatPcs(progress.finishGood)} pcs</td>
       <td className={TB.td + " whitespace-nowrap text-right font-mono"}>{formatRupiah(po.amount)}</td>
       <td className={TB.td + " whitespace-nowrap text-center"}>
@@ -750,8 +746,9 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
           <thead>
             <tr className={TB.head}>
               <th className={TB.th + " text-left"}>Vendor</th>
-              <th className={TB.th + " text-right"}>Target Qty</th>
-              <th className={TB.th + " text-right"}>Qty Produksi</th>
+              <th className={TB.th + " text-right"}>Qty MRP</th>
+              <th className={TB.th + " text-right"} title="Hasil cutting aktual">Qty Target</th>
+              <th className={TB.th + " text-right"} title="Finish Good">Qty Produksi</th>
               <th className={TB.th + " text-right"}>Total Nilai</th>
               <th className={TB.th + " text-center"}>Status</th>
               <th className={TB.th + " text-left"}>Progres Finish Good</th>
@@ -766,6 +763,7 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
             <tr className={TB.foot}>
               <td className={TB.tf}>Total</td>
               <td className={TB.tf + " text-right font-mono"}>{formatPcs(group.vendorPOs.reduce((a, p) => a + p.qty, 0))} pcs</td>
+              <td className={TB.tf + " text-right font-mono"}>{formatPcs(total.cutting)} pcs</td>
               <td className={TB.tf + " text-right font-mono"}>{formatPcs(total.finishGood)} pcs</td>
               <td className={TB.tf + " text-right font-mono"}>{formatRupiah(group.vendorPOs.reduce((a, p) => a + p.amount, 0))}</td>
               <td className={TB.tf} />
@@ -908,7 +906,18 @@ export default function ProduksiMonitoringPage() {
       render: (g) => <span className="font-mono text-[11px]">{g.vendorPOs.length <= 2 ? g.vendorPOs.map((p) => p.id).join(", ") : `${g.vendorPOs.length} PO`}</span>,
     },
     { key: "vendorCount", label: "Vendor", default: true, align: "center", width: "14%", sortValue: vendorLabel, render: vendorLabel },
-    { key: "qty", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>), label: "Target Qty", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), render: (g) => formatPcs(g.vendorPOs.reduce((a, p) => a + p.qty, 0)) + " pcs" },
+    { key: "qty", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>), label: "Qty MRP", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), render: (g) => formatPcs(g.vendorPOs.reduce((a, p) => a + p.qty, 0)) + " pcs" },
+    {
+      key: "qtyTarget",
+      label: "Qty Target",
+      default: true,
+      align: "center",
+      width: "16%",
+      info: { title: "Qty Target", body: "Hasil cutting aktual semua vendor di MRP ini. Roll yang belum dicutting belum terhitung. Persen progres = Qty Produksi dibagi Qty Target." },
+      sortValue: (g) => sumProgress(g.vendorPOs, poProgress).cutting,
+      aggregate: aggSum((g) => sumProgress(g.vendorPOs, poProgress).cutting, (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>),
+      render: (g) => formatPcs(sumProgress(g.vendorPOs, poProgress).cutting) + " pcs",
+    },
     {
       key: "qtyProduksi",
       label: "Qty Produksi",

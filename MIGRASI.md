@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Monitoring Produksi: Qty MRP, Qty Target (hasil cutting), Qty Produksi (2026-12-14, tanpa migration) [produksi-monitor-qtymrp]
+Owner: qty MRP dan hasil cutting selalu selisih, jadi keduanya perlu tampil. `app/produksi/monitoring/page.tsx`: **Qty MRP** (qty PO, dulu "Target Qty"), **Qty Target** (hasil cutting aktual), **Qty Produksi** (Finish Good) di tabel MRP, tabel vendor, dan tabel warna (kolom "Qty" FG/cutting dan "Hasil Cutting" cutting/target diganti tiga kolom ini). Persen progres = Qty Produksi / Qty Target; roll yang belum dicutting belum masuk Qty Target. Aturan status PO (PRODUCTION -> DELIVERY) TIDAK diubah. Diuji: tsc, eslint (hanya temuan lama), jumlah kolom header/isi/total tabel warna sama (15). BELUM di browser.
+
 ## Monitoring Produksi: Target Qty + Qty Produksi, popup Download Excel, tabel bergaya PO Material (2026-12-14, tanpa migration) [produksi-monitor-qty]
 Owner: tambah nilai qty produksi, "Total Qty" jadi "Target Qty", tombol Excel dipindah ke baris daftar MRP dengan popup pilih vendor atau semua, tabel vendor dan tabel warna bergaya rincian PO Material dengan judul putih. `app/produksi/monitoring/page.tsx`: kolom baru **Qty Produksi** (= jumlah Finish Good, per PO/vendor/MRP; dihitung sekali di `poProgress`) di tabel MRP dan tabel vendor; kolom **Excel** di tabel MRP membuka `ExportMrpModal` (Semua vendor atau satu vendor; tombol "Excel MRP ini" di dropdown dihapus, "Excel vendor ini" di panel samping tetap); tabel vendor dan tabel warna memakai gaya `TB` (header `#0E1525` judul putih, garis kolom/baris, baris Total biru). Tab Per Item tidak diubah. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
 
