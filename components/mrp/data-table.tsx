@@ -644,6 +644,7 @@ export function DataTable<T>({
   const cellBorder = bordered ? "border border-[#DDE3EA] " : "";
   const stickyHead = !!bodyMaxHeight || gridScroll;
   // Garis bawah judul kolom digambar sebagai bayangan: pada tabel `border-collapse`, garis biasa tertinggal saat judul menempel di atas.
+  // Garis biasa di baris judul tidak dipasang pada `gridScroll`, supaya tidak jadi dua garis.
   const headLine = gridScroll ? "shadow-[inset_0_-2px_0_var(--accent-blue)] " : "";
   const sysadminMode = useSysadminMode();
   const visibleColumns = [...inUserOrder(columns.filter((c) => !c.sysadmin && visible.has(c.key))), ...(sysadminMode ? columns.filter((c) => c.sysadmin) : [])];
@@ -990,7 +991,7 @@ export function DataTable<T>({
       <div ref={scrollRef} className={"overflow-x-auto rounded-b-lg" + (stickyHead ? " overflow-y-auto" : "")} style={bodyMaxHeight ? { maxHeight: bodyMaxHeight } : undefined}>
         <table className="w-full border-collapse">
           <thead className={stickyHead ? "sticky top-0 z-10" : undefined}>
-            <tr className="border-b-2 border-accent-blue bg-info-bg font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg">
+            <tr className={(gridScroll ? "" : "border-b-2 border-accent-blue ") + "bg-info-bg font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg"}>
               <th
                 onClick={firstSortable ? () => toggleSort("__first") : undefined}
                 title={firstSortable ? "Klik untuk mengurutkan" : undefined}

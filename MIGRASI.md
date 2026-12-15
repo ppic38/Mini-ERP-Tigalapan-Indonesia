@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Tabel bergulir: garis bawah judul kolom dobel (2026-12-15, tanpa migration) [garis-judul-tabel]
+Owner: garis di bawah judul kolom dobel dan tebal. Pada `gridScroll`, garis baris judul bawaan dan bayangan garis bawah tampil bersamaan; sekarang hanya bayangannya. Berlaku di Paying Voucher dan modul Produksi.
+
 ## Paying Voucher: gulir di dalam tabel, label Belum Set Delivery, nama supplier, satu MRP terbuka (2026-12-14, tanpa migration) [pv-rapi]
 Owner: di halaman Paying Voucher (Invoice Material) kedua tabel menggulir sendiri (`gridScroll`); status "Paid" ditampilkan "Belum Set Delivery" berwarna merah (hanya panel ini, termasuk filter Status dan Download Excel Riwayat PV); kolom "Jumlah Supplier" jadi "Supplier" dengan nama supplier di baris PO / invoice; tabel PO Material belum invoice memakai gaya `tidy` yang sama dengan Riwayat PV (baris lurus di bawah nama kelompok, latar kelompok, hanya satu MRP terbuka dan sub-kelompoknya tertutup lagi saat dibuka ulang, tanpa "N baris", kolom rata tengah). `gridScroll`: tabel yang letaknya jauh di bawah memakai 65% tinggi layar, dan gulir halaman hanya ditahan kalau tabel seluruhnya terlihat. Diuji: tsc, eslint.
 
