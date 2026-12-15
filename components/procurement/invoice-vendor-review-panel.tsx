@@ -323,15 +323,20 @@ export function InvoiceVendorReviewPanel() {
 
       <DataTable<VendorInvoice>
         title="Semua invoice vendor"
+        // Tampilan sama dengan Riwayat Paying Voucher di tab Invoice Material (owner 2026-12-15): hanya tabel yang menggulir, baris lurus
+        // di bawah nama kelompok, latar putih, hanya satu MRP terbuka.
+        tidy
+        whiteRows
+        gridScroll
         headerActions={
           <Button
-            variant="ghost"
+            variant="muted"
             size="xs"
             disabled={vendorInvoices.length === 0}
             title="Unduh laporan Excel semua invoice vendor: header berwarna, ada filter, lengkap dengan kategori item."
             onClick={() => exportVendorInvoiceExcel(vendorInvoices, mrpDetails, "Laporan-Invoice-Vendor-" + new Date().toISOString().slice(0, 10) + ".xlsx")}
           >
-            Download laporan (Excel)
+            Download Excel
           </Button>
         }
         columns={columns}

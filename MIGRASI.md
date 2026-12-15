@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Paying Voucher tab Invoice Vendor: tampilan sama dengan Invoice Material (2026-12-15, tanpa migration) [pv-vendor-tampilan]
+Owner: tabel "Semua invoice vendor" dibuat bertampilan sama dengan Riwayat Paying Voucher di Invoice Material. Dipasang `tidy`, `whiteRows`, `gridScroll` di `invoice-vendor-review-panel.tsx` (hanya tabel yang menggulir, baris lurus di bawah nama kelompok, latar putih, satu MRP terbuka, tanpa hitungan baris) dan tombol unduh disamakan ("Download Excel", gaya abu). Isi, kolom, filter, kartu, dan rincian di panel samping tidak berubah. Diuji: tsc, eslint. BELUM di browser.
+
 ## Panel samping: semua tabel bermodel sama dengan rincian warna PO (2026-12-15, tanpa migration) [tabel-panel-samping]
 Owner: tabel di panel samping dibuat seperti rincian warna PO. Aturan CSS baru di `globals.css` (di bawah `.side-panel-body`): judul kolom latar gelap berteks putih, garis antarkolom dan antarbaris; berlaku untuk `<table>` ber-`<thead>` dan kotak rincian berbaris grid (baris judul berkelas `uppercase`). DataTable utama diberi kelas `erp-data-table` supaya tidak ikut berubah (DataTable yang ditaruh di dalam panel juga tetap gaya lama). Baris Total di rincian PV (Paying Voucher) dan rincian PO Maklon tidak lagi memakai `col-span` (di panel samping jumlahnya jatuh di bawah kolom Roll), diganti sel kosong. Diuji di browser dengan halaman contoh: tabel asli dan kotak grid tampil benar; tsc dan eslint bersih. Halaman aslinya BELUM dicek satu per satu, dan mode gelap belum diuji.
 
