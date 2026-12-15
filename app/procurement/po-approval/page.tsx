@@ -231,13 +231,13 @@ export default function PoApprovalPage() {
     const selTotal = "border-r border-t-2 border-r-[#CBD5DF] border-t-accent-blue px-3 py-2 last:border-r-0";
     return (
       // Tabel asli (bukan baris grid): di popup samping baris grid diubah CSS jadi sel tabel sehingga baris Total tidak bisa melebar penuh.
-      // Header gelap dan garis kolom/baris mengikuti contoh dari owner (2026-12-05).
+      // Garis kolom/baris mengikuti contoh dari owner (2026-12-05); header putih sesuai permintaan owner (2026-12-15).
       <div className="overflow-hidden rounded-md border border-[#CBD5DF] bg-white">
         <table className="w-full border-collapse font-sans text-[11.5px] text-[#31414F]">
           <thead>
-            <tr className="bg-[#0E1525] text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+            <tr className="bg-white text-[10px] font-semibold uppercase tracking-wider text-[#31414F]">
               {["Warna", "Lengan", "Roll", "Harga/Kg", "Subtotal", "Entitas"].map((h, i) => (
-                <th key={h} className={"border-r border-[#334155] px-3 py-2.5 font-semibold last:border-r-0 " + (i >= 2 && i <= 4 ? "text-right" : "text-left")}>
+                <th key={h} className={"border-b border-r border-[#CBD5DF] px-3 py-2.5 font-semibold last:border-r-0 " + (i >= 2 && i <= 4 ? "text-right" : "text-left")}>
                   {h}
                 </th>
               ))}

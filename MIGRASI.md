@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Purchase Order (Procurement): header rincian warna jadi putih (2026-12-15, tanpa migration) [po-header-putih]
+Owner: pada popup samping rincian PO Material (kolom Warna, Lengan, Roll, Harga/Kg, Subtotal, Entitas), baris judul kolom jadi putih berteks gelap dengan garis bawah dan garis antarkolom abu-abu. Hanya di `app/procurement/po-approval/page.tsx`; tabel serupa di Finance dan PO Maklon belum diubah. Diuji: tsc, eslint (hanya temuan lama). BELUM di browser.
+
 ## Paying Voucher: semua baris tabel berlatar putih (2026-12-15, tanpa migration) [pv-baris-putih]
 Owner: latar baris supplier dan invoice di bawah MRP jadi putih. Prop baru `whiteRows` di `data-table.tsx` (opt-in, hanya berpengaruh pada `tidy`), dipasang di kedua tabel Paying Voucher Invoice Material; halaman lain tidak berubah. Diuji: tsc, eslint. BELUM di browser.
 
