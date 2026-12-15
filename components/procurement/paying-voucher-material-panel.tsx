@@ -455,6 +455,7 @@ export function PayingVoucherMaterialPanel() {
         title="PO Material belum invoice"
         // Gaya sama dengan Riwayat PV (owner 2026-12-14): baris lurus di bawah nama kelompok, latar kartu kelompok, hanya satu MRP terbuka.
         tidy
+        whiteRows
         gridScroll
         columns={openColumns}
         rows={openPOs}
@@ -533,6 +534,7 @@ export function PayingVoucherMaterialPanel() {
         emptyText="Belum ada PV yang pernah diajukan."
         nowrap
         tidy
+        whiteRows
       />
 
       <div className="rounded-lg border border-border-subtle bg-surface-card px-5 py-4 text-center font-sans text-xs text-text-muted">

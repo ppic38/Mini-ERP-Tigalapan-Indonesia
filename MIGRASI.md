@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Paying Voucher: semua baris tabel berlatar putih (2026-12-15, tanpa migration) [pv-baris-putih]
+Owner: latar baris supplier dan invoice di bawah MRP jadi putih. Prop baru `whiteRows` di `data-table.tsx` (opt-in, hanya berpengaruh pada `tidy`), dipasang di kedua tabel Paying Voucher Invoice Material; halaman lain tidak berubah. Diuji: tsc, eslint. BELUM di browser.
+
 ## Riwayat Paying Voucher: urutan status dan "Good Receive" (2026-12-15, tanpa migration) [pv-urutan-status]
 Owner: invoice yang belum diantar tampil paling atas. Di dalam satu MRP (dan supplier) urutan bawaan: Not Paid, Belum Set Delivery, Delivery Material, Good Receive; urutan MRP tidak berubah, dan klik judul kolom tetap mengurutkan seperti biasa. Label "Good Receipt" di panel ini jadi "Good Receive" (sama dengan halaman lain). Diuji: tsc, eslint. BELUM di browser.
 

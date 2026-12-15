@@ -237,6 +237,7 @@ export function DataTable<T>({
   fitExpanded,
   bordered,
   gridScroll,
+  whiteRows,
   firstColumnSortValue,
   openView,
   tidy,
@@ -279,6 +280,8 @@ export function DataTable<T>({
   /** Opsional (owner 2026-12-14, modul Produksi dan Paying Voucher): tabelnya menggulir SENDIRI setinggi sisa layar dengan judul kolom tetap di atas
    *  (tanpa garis tambahan). Selama kursor di atas tabel yang seluruhnya terlihat, halaman tidak ikut tergulir. Tidak diisi = perilaku biasa. */
   gridScroll?: boolean;
+  /** Opsional (owner 2026-12-15, Paying Voucher): pada tampilan `tidy`, semua baris berlatar putih (tanpa abu per tingkat). Tidak diisi = perilaku biasa. */
+  whiteRows?: boolean;
   /** Opsional: rincian baris yang dibuka (renderExpanded) dibatasi selebar area tabel yang terlihat dan menempel di kiri saat tabel digeser ke samping, jadi tombol/kolom di
    *  kanan rincian tidak ikut terpotong ketika tabelnya sendiri lebih lebar dari layar. Tidak diisi = rincian selebar tabel seperti biasa. */
   fitExpanded?: boolean;
@@ -654,7 +657,7 @@ export function DataTable<T>({
   // Mode rapi: teks baris di bawah kelompok mulai tepat di bawah nama kelompok induknya (20 px tepi + 18 px per tingkat + 22 px ikon panah).
   const leafIndent = (tidy || spreadAlign) && groupDefs.length > 0 ? 20 + (groupDefs.length - 1) * 18 + 22 : undefined;
   // Mode rapi: latar per tingkat (kelompok teratas putih, tiap tingkat di bawahnya sedikit lebih abu).
-  const levelBg = (level: number) => ["bg-white", "bg-[#F7F9FB]", "bg-[#F2F4F7]"][Math.min(level, 2)];
+  const levelBg = (level: number) => (whiteRows ? "bg-white" : ["bg-white", "bg-[#F7F9FB]", "bg-[#F2F4F7]"][Math.min(level, 2)]);
   // Mode rapi: membuka satu kelompok menutup kelompok lain; induknya tetap terbuka.
   const toggleGroup = (path: string) =>
     setOpenGroups((prev) => {
