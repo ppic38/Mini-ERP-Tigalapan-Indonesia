@@ -451,7 +451,7 @@ export default function WarehousePenerimaanPage() {
           const key = [noKoli, it.mrpId ?? "", itemName, type].join("|");
           const cur = merged.get(key);
           if (cur) cur.qty += it.qty;
-          else merged.set(key, { noKoli, itemName, itemMoka, qty: it.qty, type, hppPerItem: null });
+          else merged.set(key, { noKoli, itemName, itemMoka, qty: it.qty, type, hppPerItem: null, mrpId: it.mrpId });
           if (it.kind !== "REJECT" && it.hppPerItem > 0) {
             const a = hppAcc.get(key) ?? { nilai: 0, qty: 0, estimasi: false };
             a.nilai += it.qty * it.hppPerItem;

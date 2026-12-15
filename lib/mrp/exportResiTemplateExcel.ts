@@ -30,6 +30,8 @@ export type ResiSheetRow = {
   hppPerItem: number | null;
   /** HPP masih estimasi (roll bahan belum ditutup atau invoice vendor belum ada). */
   estimasi?: boolean;
+  /** No MRP koli asal baris (owner 2026-12-15): koli bernomor sama dari MRP berbeda dalam satu resi tampil sebagai baris terpisah, kolom ini yang membedakannya. */
+  mrpId?: string;
   /** Tanggal kirim baris ini (YYYY-MM-DD). Diisi kalau satu sheet menggabungkan beberapa pengiriman bernomor resi sama (tanggal kirimnya bisa berbeda); kosong = tanggal sheet. */
   deliveredAt?: string;
 };
@@ -86,7 +88,7 @@ export function mergeResiSheetsByNumber(sheets: ResiSheet[]): ResiSheet[] {
 }
 
 export function sortResiRows(rows: ResiSheetRow[]): ResiSheetRow[] {
-  return [...rows].sort((a, b) => compareNoKoli(a.noKoli, b.noKoli) || a.itemName.localeCompare(b.itemName, "id-ID", { numeric: true }) || a.type.localeCompare(b.type));
+  return [...rows].sort((a, b) => compareNoKoli(a.noKoli, b.noKoli) || (a.mrpId ?? "").localeCompare(b.mrpId ?? "", "id-ID", { numeric: true }) || a.itemName.localeCompare(b.itemName, "id-ID", { numeric: true }) || a.type.localeCompare(b.type));
 }
 
 export async function buildResiTemplateWorkbook(sheets: ResiSheet[]): Promise<Workbook> {
@@ -99,7 +101,7 @@ export async function buildResiTemplateWorkbook(sheets: ResiSheet[]): Promise<Wo
 
   for (const s of mergeResiSheetsByNumber(sheets)) {
     const ws = wb.addWorksheet(sheetName(s.noResi, used), { views: [{ state: "frozen", ySplit: 4, showGridLines: true }] });
-    ws.columns = [{ width: 9 }, { width: 40 }, { width: 9 }, { width: 18 }, { width: 11 }, { width: 14 }, { width: 11 }, { width: 34 }, { width: 14 }, { width: 16 }, { width: 22 }];
+    ws.columns = [{ width: 9 }, { width: 40 }, { width: 9 }, { width: 18 }, { width: 11 }, { width: 14 }, { width: 11 }, { width: 34 }, { width: 14 }, { width: 16 }, { width: 22 }, { width: 10 }];
     const rows = sortResiRows(s.rows);
     const FIRST = 5;
     const LAST = FIRST + Math.max(rows.length, 1) - 1;
@@ -146,7 +148,7 @@ export async function buildResiTemplateWorkbook(sheets: ResiSheet[]): Promise<Wo
     th.font = { name: FONT, size: 11, bold: true, color: { argb: INK } };
     th.alignment = { horizontal: "right" };
 
-    const heads = ["NO KOLI", "ITEM NAME", "QTY", "Type", "Tgl Kirim", "AWB", "ETA", "Item (MOKA)", "HPP / item", "Nilai HPP", "Catatan"];
+    const heads = ["NO KOLI", "ITEM NAME", "QTY", "Type", "Tgl Kirim", "AWB", "ETA", "Item (MOKA)", "HPP / item", "Nilai HPP", "Catatan", "No MRP"];
     heads.forEach((h, i) => {
       const c = ws.getCell(4, i + 1);
       c.value = h;
@@ -159,7 +161,7 @@ export async function buildResiTemplateWorkbook(sheets: ResiSheet[]): Promise<Wo
 
     const awb = asNumberIfDigits(s.noResi);
     if (rows.length === 0) {
-      ws.mergeCells(FIRST, 1, FIRST, 11);
+      ws.mergeCells(FIRST, 1, FIRST, 12);
       ws.getCell(FIRST, 1).value = "Resi ini belum berisi item.";
       ws.getCell(FIRST, 1).font = { name: FONT, size: 10, italic: true, color: { argb: "FF6B7280" } };
     }
@@ -178,6 +180,7 @@ export async function buildResiTemplateWorkbook(sheets: ResiSheet[]): Promise<Wo
         r.hppPerItem,
         r.hppPerItem != null ? { formula: `C${n}*I${n}`, result: r.qty * r.hppPerItem } : null,
         r.type === "REJECT" ? "Reject (tanpa HPP)" : r.hppPerItem == null ? "HPP belum tersedia" : r.estimasi ? "Estimasi" : "",
+        r.mrpId ?? "",
       ];
       vals.forEach((v, c) => {
         const cell = ws.getCell(n, c + 1);
@@ -190,7 +193,7 @@ export async function buildResiTemplateWorkbook(sheets: ResiSheet[]): Promise<Wo
         if (c === 8 || c === 9) cell.numFmt = FMT_RP;
       });
     });
-    if (rows.length > 0) ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: LAST, column: 11 } };
+    if (rows.length > 0) ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: LAST, column: 12 } };
     ws.pageSetup = { orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
   }
   return wb;
