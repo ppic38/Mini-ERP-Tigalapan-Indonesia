@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { StatusPill } from "@/components/ui/status-pill";
+import { pvStatusChip, pvStatusTally } from "@/components/procurement/pv-status-chip";
 import { alertDialog, confirmDialog } from "@/components/ui/confirm-dialog";
-import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
+import { DataTable, aggDistinct, aggSum, type ColumnDef } from "@/components/mrp/data-table";
 import { MultiFileInput } from "@/components/mrp/multi-file-input";
 import { VendorPhotoLinks, VendorPhotoSummary, kirimDateText } from "@/components/mrp/ekspedisi-photo-links";
 import { useMrpStore } from "@/lib/mrp/store";
@@ -21,6 +21,9 @@ import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { ekspedisiInvoiceCorrections } from "@/components/sysadmin/finance-corrections";
 
 const vendorName = (id: string) => VENDOR_PRODUKSI[id]?.name ?? id;
+// Urutan status di baris kelompok (owner 2026-12-15, sama dengan tab Invoice Vendor dan Invoice Material).
+const EKSPEDISI_STATUS_URUTAN = ["Submitted", "Approve", "Not Paid", "Paid"];
+const ekspedisiTone = (label: string) => (label === "Paid" ? "success" : label === "Not Paid" ? "warning" : label === "Approve" ? "info" : "neutral") as "success" | "warning" | "info" | "neutral";
 const kg = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 }) + " kg";
 
 async function readFile(file: File): Promise<AttachFile | { error: string }> {
@@ -456,9 +459,11 @@ export function EkspedisiInvoicePanel() {
 
   const columns: ColumnDef<EkspedisiResiGroup>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (g) => <SysadminActionsBar compact actions={ekspedisiInvoiceCorrections(g.key, g.invoice)} /> },
-    { key: "mrp", label: "No MRP", default: true, render: (g) => <span className="font-mono">{g.mrpIds.join(", ")}</span> },
-    { key: "vendor", label: "Vendor", default: true, render: (g) => vendorName(g.vendorProduksi) },
-    { key: "ekspedisi", label: "Ekspedisi", default: true, render: (g) => g.ekspedisi },
+    // Owner 2026-12-15: No MRP dan Vendor disembunyikan bawaan (sudah jadi kelompok), tetap bisa dinyalakan dari menu Kolom.
+    { key: "mrp", label: "No MRP", default: false, aggregate: aggDistinct((g) => g.mrpIds.join(", "), "MRP"), render: (g) => <span className="font-mono">{g.mrpIds.join(", ")}</span> },
+    { key: "jumlah", label: "Jumlah Invoice", default: true, aggregate: (rows) => `${rows.length} Invoice`, render: () => "1 Invoice" },
+    { key: "vendor", label: "Vendor", default: false, aggregate: aggDistinct((g) => vendorName(g.vendorProduksi), "Vendor"), render: (g) => vendorName(g.vendorProduksi) },
+    { key: "ekspedisi", label: "Ekspedisi", default: true, aggregate: aggDistinct((g) => g.ekspedisi, "Ekspedisi"), render: (g) => g.ekspedisi },
     // Daftar nomor koli disembunyikan secara default (owner 2026-11-05): nomornya terlihat saat baris dibuka (klik nomor untuk melihat isinya), atau tampilkan lewat menu Kolom.
     { key: "koli", label: "No Koli", default: false, render: (g) => <span className="font-mono text-[11px]">{g.noKolis.join(", ")}</span> },
     { key: "jumlahKoli", aggregate: aggSum((g) => g.koliIds.length, (n) => <span className="font-semibold">{n}</span>), label: "Jumlah Koli", default: true, align: "right", render: (g) => <span className="font-mono font-semibold">{g.koliIds.length}</span> },
@@ -477,10 +482,11 @@ export function EkspedisiInvoicePanel() {
       label: "Biaya Aktual",
       default: true,
       align: "right",
+      aggregate: aggSum((g) => g.invoice?.biaya ?? 0, (n) => <span className="font-mono font-semibold">{formatRupiah(n)}</span>),
       // Selisih terhadap estimasi master (teks merah "+Rp ... (+x%)") dihapus dari sel ini (owner 2026-11-06); selisihnya tetap terlihat di dialog Validasi/Ubah.
       render: (g) =>
         g.invoice ? (
-          <div className="flex flex-col items-end">
+          <div className="flex flex-col items-center">
             <span className="font-mono font-semibold">{formatRupiah(g.invoice.biaya)}</span>
             {(g.invoice.operan?.length ?? 0) > 0 && <span className="font-sans text-[10px] text-info-fg">termasuk {g.invoice.operan?.length} operan</span>}
           </div>
@@ -518,7 +524,14 @@ export function EkspedisiInvoicePanel() {
           <span className="text-text-muted">—</span>
         ),
     },
-    { key: "status", label: "Status", default: true, render: (g) => <StatusPill tone={ekspedisiInvoiceBadge(g.invoice?.status).tone}>{ekspedisiInvoiceBadge(g.invoice?.status).label}</StatusPill> },
+    {
+      key: "status",
+      label: "Status",
+      default: true,
+      sortValue: (g) => EKSPEDISI_STATUS_URUTAN.indexOf(ekspedisiInvoiceBadge(g.invoice?.status).label),
+      aggregate: pvStatusTally((g: EkspedisiResiGroup) => ekspedisiInvoiceBadge(g.invoice?.status).label, ekspedisiTone, EKSPEDISI_STATUS_URUTAN),
+      render: (g) => pvStatusChip(ekspedisiInvoiceBadge(g.invoice?.status).label, ekspedisiInvoiceBadge(g.invoice?.status).tone),
+    },
     {
       key: "aksi",
       label: "Aksi",
@@ -526,7 +539,7 @@ export function EkspedisiInvoicePanel() {
       render: (g) => {
         const s = g.invoice?.status;
         return (
-          <span onClick={(e) => e.stopPropagation()} className="flex items-center gap-2">
+          <span onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-2">
             <button onClick={() => void downloadKoliExcel(g)} className="font-sans text-[11px] font-semibold text-action-primary underline" title="Unduh Excel rincian koli (satu sheet, semua koli)">
               Excel
             </button>
@@ -566,8 +579,15 @@ export function EkspedisiInvoicePanel() {
       )}
       <DataTable
         title="Invoice ekspedisi per resi"
+        // Tampilan sama dengan tab Invoice Vendor dan Invoice Material (owner 2026-12-15): hanya tabel yang menggulir, baris lurus di bawah nama kelompok,
+        // latar putih, hanya satu MRP terbuka, dikelompokkan No MRP lalu Vendor.
+        tidy
+        whiteRows
+        gridScroll
+        nowrap
+        defaultGroupBy={["No MRP", "Vendor"]}
         headerActions={
-          <Button onClick={() => setDownloadOpen(true)} variant="ghost" size="md" disabled={groups.length === 0} title="Unduh Excel rincian koli: pilih MRP, vendor, dan resi, satu file">
+          <Button onClick={() => setDownloadOpen(true)} variant="muted" size="xs" disabled={groups.length === 0} title="Unduh Excel rincian koli: pilih MRP, vendor, dan resi, satu file">
             Download Excel
           </Button>
         }
@@ -583,7 +603,7 @@ export function EkspedisiInvoicePanel() {
           { label: "No Resi", options: Array.from(new Set(groups.map((g) => g.invoice?.noResi ?? g.noResi).filter(Boolean))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true })), test: (g, v) => (g.invoice?.noResi ?? g.noResi) === v },
           { label: "Status", options: ["Submitted", "Approve", "Not Paid", "Paid"], test: (g, v) => ekspedisiInvoiceBadge(g.invoice?.status).label === v },
         ]}
-        firstColumnLabel="No Resi"
+        firstColumnLabel="No Resi (MRP)"
         firstColumnRender={(g) => (
           <span className="flex flex-col">
             <span className="font-mono font-medium">{g.invoice?.noResi ?? g.noResi}</span>

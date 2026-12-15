@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { DataTable, aggSame, aggSum, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
 import { KpiCard } from "@/components/ui/kpi-card";
-import { StatusPill, type PillTone } from "@/components/ui/status-pill";
+import { type PillTone } from "@/components/ui/status-pill";
+import { pvStatusChip, pvStatusTally } from "@/components/procurement/pv-status-chip";
 import { Button } from "@/components/ui/button";
 import { EvidenceButton } from "@/components/mrp/adjustment-evidence";
 import { AddEvidenceButton, AdjustmentForm } from "@/components/procurement/adjustment-form";
@@ -47,21 +48,7 @@ import { alertDialog } from "@/components/ui/confirm-dialog";
 
 // Tampilan status sama dengan Riwayat Paying Voucher di Invoice Material (owner 2026-12-15): label selebar sama, baris kelompok menulis jumlah per status.
 const VENDOR_STATUS_URUTAN: string[] = ["Submitted", "Revisi", "Approve", "Paid"];
-function vendorPill(label: string, text: string = label) {
-  return (
-    <StatusPill key={label} tone={pvTone(label as PvStatus) as PillTone} className="w-[160px] justify-center whitespace-nowrap border border-current/40">
-      {text}
-    </StatusPill>
-  );
-}
-function vendorStatusTally(labelOf: (inv: VendorInvoice) => string) {
-  return function VendorStatusTally(rows: VendorInvoice[]) {
-    const counts = new Map<string, number>();
-    for (const r of rows) counts.set(labelOf(r), (counts.get(labelOf(r)) ?? 0) + 1);
-    const entries = Array.from(counts).sort((a, b) => VENDOR_STATUS_URUTAN.indexOf(a[0]) - VENDOR_STATUS_URUTAN.indexOf(b[0]));
-    return <span className="inline-flex flex-col items-center gap-1 align-middle">{entries.map(([label, n]) => vendorPill(label, entries.length > 1 ? `${n} ${label}` : label))}</span>;
-  };
-}
+const vendorTone = (label: string): PillTone => pvTone(label as PvStatus) as PillTone;
 
 export function InvoiceVendorReviewPanel() {
   const vendorInvoices = useMrpStore((s) => s.vendorInvoices);
@@ -119,8 +106,8 @@ export function InvoiceVendorReviewPanel() {
       label: "Status",
       default: true,
       sortValue: (i) => VENDOR_STATUS_URUTAN.indexOf(statusOf(i).label),
-      aggregate: vendorStatusTally((i) => statusOf(i).label),
-      render: (i) => vendorPill(statusOf(i).label),
+      aggregate: pvStatusTally((i: VendorInvoice) => statusOf(i).label, vendorTone, VENDOR_STATUS_URUTAN),
+      render: (i) => pvStatusChip(statusOf(i).label, vendorTone(statusOf(i).label)),
     },
     {
       key: "tgl",
