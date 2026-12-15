@@ -114,7 +114,11 @@ export function MaklonPoWarnaLenganTable({
         );
       })}
       <div className="grid grid-cols-6 gap-x-2 border-t-2 border-accent-blue bg-info-bg px-3 py-1.5 font-sans text-[11.5px] font-semibold text-info-fg">
-        <span className="col-span-5">Total</span>
+        <span>Total</span>
+        <span />
+        <span />
+        <span />
+        <span />
         <span className="text-right font-mono">{formatRupiah(amount)}</span>
       </div>
     </div>

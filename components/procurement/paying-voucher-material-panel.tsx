@@ -156,7 +156,9 @@ export function PayingVoucherMaterialPanel() {
           );
         })}
         <div className="grid grid-cols-4 gap-x-2 border-t-2 border-accent-blue bg-info-bg px-3 py-1.5 font-sans text-[11.5px] font-semibold text-info-fg">
-          <span className="col-span-3">Total PV</span>
+          <span>Total PV</span>
+          <span />
+          <span />
           <span className="text-right font-mono">{formatRupiah(inv.totalBiaya)}</span>
         </div>
       </div>

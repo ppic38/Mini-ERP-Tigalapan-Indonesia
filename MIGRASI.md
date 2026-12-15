@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Panel samping: semua tabel bermodel sama dengan rincian warna PO (2026-12-15, tanpa migration) [tabel-panel-samping]
+Owner: tabel di panel samping dibuat seperti rincian warna PO. Aturan CSS baru di `globals.css` (di bawah `.side-panel-body`): judul kolom latar gelap berteks putih, garis antarkolom dan antarbaris; berlaku untuk `<table>` ber-`<thead>` dan kotak rincian berbaris grid (baris judul berkelas `uppercase`). DataTable utama diberi kelas `erp-data-table` supaya tidak ikut berubah (DataTable yang ditaruh di dalam panel juga tetap gaya lama). Baris Total di rincian PV (Paying Voucher) dan rincian PO Maklon tidak lagi memakai `col-span` (di panel samping jumlahnya jatuh di bawah kolom Roll), diganti sel kosong. Diuji di browser dengan halaman contoh: tabel asli dan kotak grid tampil benar; tsc dan eslint bersih. Halaman aslinya BELUM dicek satu per satu, dan mode gelap belum diuji.
+
 ## Purchase Order (Procurement): teks header rincian warna putih (2026-12-15, tanpa migration) [po-font-putih]
 Koreksi [po-header-putih]: yang diminta owner teks header yang putih, bukan latarnya. Latar header kembali gelap, teks judul kolom putih. Hanya di `app/procurement/po-approval/page.tsx`. Diuji: tsc, eslint (temuan lama saja). BELUM di browser.
 

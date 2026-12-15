@@ -992,7 +992,7 @@ export function DataTable<T>({
       ) : (
         <>
       <div ref={scrollRef} className={"overflow-x-auto rounded-b-lg" + (stickyHead ? " overflow-y-auto" : "")} style={bodyMaxHeight ? { maxHeight: bodyMaxHeight } : undefined}>
-        <table className="w-full border-collapse">
+        <table className="erp-data-table w-full border-collapse">
           <thead className={stickyHead ? "sticky top-0 z-10" : undefined}>
             <tr className={(gridScroll ? "" : "border-b-2 border-accent-blue ") + "bg-info-bg font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg"}>
               <th
