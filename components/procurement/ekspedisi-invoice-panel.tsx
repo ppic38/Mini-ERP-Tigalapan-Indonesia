@@ -24,8 +24,8 @@ import { ekspedisiInvoiceCorrections } from "@/components/sysadmin/finance-corre
 
 const vendorName = (id: string) => VENDOR_PRODUKSI[id]?.name ?? id;
 // Urutan status di baris kelompok (owner 2026-12-15, sama dengan tab Invoice Vendor dan Invoice Material).
-const EKSPEDISI_STATUS_URUTAN = ["Submitted", "Approve", "Not Paid", "Paid"];
-const ekspedisiTone = (label: string) => (label === "Paid" ? "success" : label === "Not Paid" ? "warning" : label === "Approve" ? "info" : "neutral") as "success" | "warning" | "info" | "neutral";
+const EKSPEDISI_STATUS_URUTAN = ["Submitted", "Approve", "Not Paid", "Paid", "Paid (Deposit)"];
+const ekspedisiTone = (label: string) => (label === "Paid" || label === "Paid (Deposit)" ? "success" : label === "Not Paid" ? "warning" : label === "Approve" ? "info" : "neutral") as "success" | "warning" | "info" | "neutral";
 const kg = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 }) + " kg";
 
 async function readFile(file: File): Promise<AttachFile | { error: string }> {
@@ -525,7 +525,6 @@ export function EkspedisiInvoicePanel() {
           <div className="flex flex-col items-center">
             <span className="font-mono font-semibold">{formatRupiah(g.invoice.biaya)}</span>
             {(g.invoice.operan?.length ?? 0) > 0 && <span className="font-sans text-[10px] text-info-fg">termasuk {g.invoice.operan?.length} operan</span>}
-            {(g.invoice.depositUsed ?? 0) > 0 && <span className="font-sans text-[10px] text-info-fg">deposit {formatRupiah(g.invoice.depositUsed ?? 0)}</span>}
           </div>
         ) : (
           <span className="text-text-muted">—</span>
@@ -565,9 +564,9 @@ export function EkspedisiInvoicePanel() {
       key: "status",
       label: "Status",
       default: true,
-      sortValue: (g) => EKSPEDISI_STATUS_URUTAN.indexOf(ekspedisiInvoiceBadge(g.invoice?.status).label),
-      aggregate: pvStatusTally((g: EkspedisiResiGroup) => ekspedisiInvoiceBadge(g.invoice?.status).label, ekspedisiTone, EKSPEDISI_STATUS_URUTAN),
-      render: (g) => pvStatusChip(ekspedisiInvoiceBadge(g.invoice?.status).label, ekspedisiInvoiceBadge(g.invoice?.status).tone),
+      sortValue: (g) => EKSPEDISI_STATUS_URUTAN.indexOf(ekspedisiInvoiceBadge(g.invoice?.status, g.invoice?.paidVia).label),
+      aggregate: pvStatusTally((g: EkspedisiResiGroup) => ekspedisiInvoiceBadge(g.invoice?.status, g.invoice?.paidVia).label, ekspedisiTone, EKSPEDISI_STATUS_URUTAN),
+      render: (g) => pvStatusChip(ekspedisiInvoiceBadge(g.invoice?.status, g.invoice?.paidVia).label, ekspedisiInvoiceBadge(g.invoice?.status, g.invoice?.paidVia).tone),
     },
     {
       key: "aksi",
@@ -619,9 +618,7 @@ export function EkspedisiInvoicePanel() {
             {s === "SUBMITTED" && (g.invoice?.depositUsed ?? 0) > 0 && (
               <span className="font-sans text-[10.5px] text-text-muted">sisa {formatRupiah(ekspedisiInvoiceSisa(g.invoice))}</span>
             )}
-            {s === "PAID" && (
-              <span className="font-sans text-[10.5px] text-text-muted">{g.invoice?.paidVia === "DEPOSIT" ? "Lunas via deposit" : "Lunas"} {formatDate(g.invoice?.paidAt)}</span>
-            )}
+            {s === "PAID" && g.invoice?.paidVia !== "DEPOSIT" && <span className="font-sans text-[10.5px] text-text-muted">Lunas {formatDate(g.invoice?.paidAt)}</span>}
           </span>
         );
       },
@@ -654,7 +651,7 @@ export function EkspedisiInvoicePanel() {
     { label: "Ekspedisi", options: Array.from(new Set(list.map((g) => g.ekspedisi))).sort(), test: (g, v) => g.ekspedisi === v },
     // No resi yang tampil di tabel (sudah termasuk penyesuaian Procurement). Satu nomor resi bisa dipakai beberapa pengiriman, jadi satu pilihan bisa memunculkan beberapa baris.
     { label: "No Resi", options: Array.from(new Set(list.map((g) => g.invoice?.noResi ?? g.noResi).filter(Boolean))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true })), test: (g, v) => (g.invoice?.noResi ?? g.noResi) === v },
-    ...(withStatus ? [{ label: "Status", options: ["Submitted", "Approve", "Not Paid", "Paid"], test: (g: EkspedisiResiGroup, v: string) => ekspedisiInvoiceBadge(g.invoice?.status).label === v }] : []),
+    ...(withStatus ? [{ label: "Status", options: ["Submitted", "Approve", "Not Paid", "Paid", "Paid (Deposit)"], test: (g: EkspedisiResiGroup, v: string) => ekspedisiInvoiceBadge(g.invoice?.status, g.invoice?.paidVia).label === v }] : []),
   ];
   const firstColumnRender = (g: EkspedisiResiGroup) => (
     <span className="flex flex-col">

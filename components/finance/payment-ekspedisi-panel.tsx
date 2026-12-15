@@ -128,7 +128,7 @@ export function PaymentEkspedisiPanel() {
       ),
     },
     { key: "diajukan", label: "Diajukan", default: true, render: (g) => <span className="font-sans text-[11px]">{formatDate(g.invoice?.submittedAt)} · {g.invoice?.submittedBy ?? "-"}</span> },
-    { key: "status", label: "Status", default: true, render: (g) => <StatusPill tone={ekspedisiInvoiceBadge(g.invoice?.status).tone}>{ekspedisiInvoiceBadge(g.invoice?.status).label}</StatusPill> },
+    { key: "status", label: "Status", default: true, render: (g) => <StatusPill tone={ekspedisiInvoiceBadge(g.invoice?.status, g.invoice?.paidVia).tone}>{ekspedisiInvoiceBadge(g.invoice?.status, g.invoice?.paidVia).label}</StatusPill> },
   ];
 
   const paidColumns: ColumnDef<EkspedisiResiGroup>[] = [
@@ -141,8 +141,8 @@ export function PaymentEkspedisiPanel() {
       default: true,
       render: (g) =>
         g.invoice?.paidVia === "DEPOSIT" ? (
-          <span className="font-sans text-[11px] text-info-fg" title="Dilunasi Procurement dengan memotong saldo Deposit Ekspedisi, tanpa pembayaran Finance">
-            Lunas via deposit
+          <span className="font-sans text-[11px] text-text-muted" title="Dilunasi Procurement dengan memotong saldo Deposit Ekspedisi, tanpa pembayaran Finance">
+            —
           </span>
         ) : (g.invoice?.buktiCount ?? 0) > 0 ? (
           <span onClick={(e) => e.stopPropagation()}>
@@ -154,7 +154,7 @@ export function PaymentEkspedisiPanel() {
           <span className="text-text-muted">—</span>
         ),
     },
-    { key: "status", label: "Status", default: true, render: (g) => <StatusPill tone={ekspedisiInvoiceBadge(g.invoice?.status).tone}>{ekspedisiInvoiceBadge(g.invoice?.status).label}</StatusPill> },
+    { key: "status", label: "Status", default: true, render: (g) => <StatusPill tone={ekspedisiInvoiceBadge(g.invoice?.status, g.invoice?.paidVia).tone}>{ekspedisiInvoiceBadge(g.invoice?.status, g.invoice?.paidVia).label}</StatusPill> },
   ];
 
   const searchDef = {

@@ -141,10 +141,11 @@ export function ekspedisiResiGroups(kolis: DeliveryKoli[], rates: EkspedisiRateR
   return rows.sort((a, b) => (b.tanggalKirim ?? "").localeCompare(a.tanggalKirim ?? "") || b.key.localeCompare(a.key));
 }
 
-export function ekspedisiInvoiceBadge(status: EkspedisiInvoiceStatus | undefined): { label: string; tone: "neutral" | "info" | "warning" | "success" } {
+export function ekspedisiInvoiceBadge(status: EkspedisiInvoiceStatus | undefined, paidVia?: "DEPOSIT"): { label: string; tone: "neutral" | "info" | "warning" | "success" } {
   // Status Paying Voucher standar (lib/mrp/flowStatus.ts PV_STATUSES, owner 2026-11-16): resi vendor = Submitted, divalidasi Procurement = Approve,
   // diajukan ke Finance (belum dibayar) = Not Paid, dibayar = Paid.
-  if (status === "PAID") return { label: "Paid", tone: "success" };
+  // Lunas lewat pemotongan deposit oleh Procurement (owner 2026-12-15): statusnya sendiri yang menjelaskan, tanpa teks tambahan di baris.
+  if (status === "PAID") return { label: paidVia === "DEPOSIT" ? "Paid (Deposit)" : "Paid", tone: "success" };
   if (status === "SUBMITTED") return { label: "Not Paid", tone: "warning" };
   if (status === "DRAFT") return { label: "Approve", tone: "info" };
   return { label: "Submitted", tone: "neutral" };
