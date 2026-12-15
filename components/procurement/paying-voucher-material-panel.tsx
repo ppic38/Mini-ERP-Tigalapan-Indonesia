@@ -506,7 +506,7 @@ export function PayingVoucherMaterialPanel() {
         columns={invColumns}
         rows={sortedInvoices}
         keyOf={(i) => i.id}
-        firstColumnLabel="No Invoice"
+        firstColumnLabel="No Invoice (MRP)"
         firstColumnRender={(i) => <span className="font-medium">{i.noInvoiceVendor || i.id}</span>}
         filterDefs={invFilters}
         defaultGroupBy={["No. MRP", "Supplier"]}

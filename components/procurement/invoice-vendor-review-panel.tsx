@@ -3,14 +3,14 @@
 import { useState } from "react";
 import { DataTable, aggSame, aggSum, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
 import { KpiCard } from "@/components/ui/kpi-card";
-import { StatusPill } from "@/components/ui/status-pill";
+import { StatusPill, type PillTone } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { EvidenceButton } from "@/components/mrp/adjustment-evidence";
 import { AddEvidenceButton, AdjustmentForm } from "@/components/procurement/adjustment-form";
 import { viewEkspedisiPhoto } from "@/components/mrp/koli-ekspedisi-card";
 import { InvoiceKoliTabs } from "@/components/mrp/invoice-koli-tabs";
 import { useMrpStore } from "@/lib/mrp/store";
-import { pvStatusVendor, pvTone } from "@/lib/mrp/flowStatus";
+import { pvStatusVendor, pvTone, type PvStatus } from "@/lib/mrp/flowStatus";
 import { exportVendorInvoiceExcel } from "@/lib/mrp/exportVendorInvoiceExcel";
 import {
   adjustmentAmountText,
@@ -44,6 +44,24 @@ import { alertDialog } from "@/components/ui/confirm-dialog";
  *  baris + export Excel) DIHAPUS TOTAL -- exportInvoiceLampiranExcel/downloadInvoiceLampiran & state
  *  `selected` yang dulu ada di sini sekarang tidak dipakai lagi, sengaja tidak disisakan sebagai
  *  dead code. */
+
+// Tampilan status sama dengan Riwayat Paying Voucher di Invoice Material (owner 2026-12-15): label selebar sama, baris kelompok menulis jumlah per status.
+const VENDOR_STATUS_URUTAN: string[] = ["Submitted", "Revisi", "Approve", "Paid"];
+function vendorPill(label: string, text: string = label) {
+  return (
+    <StatusPill key={label} tone={pvTone(label as PvStatus) as PillTone} className="w-[160px] justify-center whitespace-nowrap border border-current/40">
+      {text}
+    </StatusPill>
+  );
+}
+function vendorStatusTally(labelOf: (inv: VendorInvoice) => string) {
+  return function VendorStatusTally(rows: VendorInvoice[]) {
+    const counts = new Map<string, number>();
+    for (const r of rows) counts.set(labelOf(r), (counts.get(labelOf(r)) ?? 0) + 1);
+    const entries = Array.from(counts).sort((a, b) => VENDOR_STATUS_URUTAN.indexOf(a[0]) - VENDOR_STATUS_URUTAN.indexOf(b[0]));
+    return <span className="inline-flex flex-col items-center gap-1 align-middle">{entries.map(([label, n]) => vendorPill(label, entries.length > 1 ? `${n} ${label}` : label))}</span>;
+  };
+}
 
 export function InvoiceVendorReviewPanel() {
   const vendorInvoices = useMrpStore((s) => s.vendorInvoices);
@@ -90,18 +108,28 @@ export function InvoiceVendorReviewPanel() {
   ];
   const columns: ColumnDef<VendorInvoice>[] = [
     { key: "sysadmin", label: "Aksi Sysadmin", default: true, sysadmin: true, render: (inv) => <SysadminActionsBar compact actions={[...vendorInvoiceStatusCorrections(inv), ...vendorInvoiceVoidCorrections(inv)]} /> },
-    { key: "mrp", label: "No. MRP", default: true, aggregate: aggSame((i) => mrpsOf(i).join(", ")), render: (i) => <span className="font-mono">{mrpsOf(i).join(", ")}</span> },
-    { key: "vendor", label: "Vendor", default: true, aggregate: aggSame((i) => vendorName(i.vendorProduksi)), render: (i) => vendorName(i.vendorProduksi) },
+    // Owner 2026-12-15: No. MRP dan Vendor disembunyikan bawaan (sudah jadi kelompok), tetap bisa dinyalakan dari menu Kolom.
+    { key: "mrp", label: "No. MRP", default: false, aggregate: aggSame((i) => mrpsOf(i).join(", ")), render: (i) => <span className="font-mono">{mrpsOf(i).join(", ")}</span> },
+    { key: "jumlah", label: "Jumlah Invoice", default: true, aggregate: (rows) => `${rows.length} Invoice`, render: () => "1 Invoice" },
+    { key: "vendor", label: "Vendor", default: false, aggregate: aggSame((i) => vendorName(i.vendorProduksi)), render: (i) => vendorName(i.vendorProduksi) },
     { key: "qty", label: "Qty", default: false, align: "right", aggregate: aggSum((i) => i.lines.reduce((s, l) => s + l.qty, 0), (n) => bold(formatPcs(n))), render: (i) => <span className="font-mono">{formatPcs(i.lines.reduce((s, l) => s + l.qty, 0))}</span> },
     { key: "total", label: "Total Tagihan", default: true, align: "right", aggregate: aggSum((i) => vendorInvoiceFinalAmount(i), (n) => bold(formatRupiah(n))), render: (i) => <span className="font-mono">{formatRupiah(vendorInvoiceFinalAmount(i))}</span> },
     {
       key: "status",
       label: "Status",
       default: true,
-      aggregate: aggSame((i) => statusOf(i).label, (v) => <StatusPill tone={sorted.map(statusOf).find((b) => b.label === v)?.tone ?? "neutral"}>{v}</StatusPill>),
-      render: (i) => <StatusPill tone={statusOf(i).tone}>{statusOf(i).label}</StatusPill>,
+      sortValue: (i) => VENDOR_STATUS_URUTAN.indexOf(statusOf(i).label),
+      aggregate: vendorStatusTally((i) => statusOf(i).label),
+      render: (i) => vendorPill(statusOf(i).label),
     },
-    { key: "tgl", label: "Tgl Ajukan", default: true, render: (i) => <span className="font-mono text-[11px] text-text-muted">{i.submittedAt}</span> },
+    {
+      key: "tgl",
+      label: "Tgl Ajukan",
+      default: true,
+      // Tanggal ada per invoice; baris kelompok menunjuk ke daftar invoice di bawahnya.
+      aggregate: () => <span className="font-sans text-[11px] text-text-muted">Lihat detail invoice</span>,
+      render: (i) => <span className="font-mono text-[11px] text-text-muted">{i.submittedAt}</span>,
+    },
   ];
   const waiting = shown.filter((i) => i.status === "SUBMITTED");
 
@@ -342,7 +370,7 @@ export function InvoiceVendorReviewPanel() {
         columns={columns}
         rows={sorted}
         keyOf={(i) => i.id}
-        firstColumnLabel="No Invoice"
+        firstColumnLabel="No Invoice (MRP)"
         firstColumnRender={(i) => <span className="font-mono font-medium">{i.id}</span>}
         filterDefs={filterDefs}
         filterPreset={preset}

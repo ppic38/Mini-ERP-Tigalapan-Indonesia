@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Paying Voucher Invoice Vendor: kolom bawaan, jumlah invoice, status, keterangan tanggal (2026-12-15, tanpa migration) [pv-vendor-kolom]
+Owner: (1) kolom bawaan tabel Invoice Vendor: No. MRP dan Vendor disembunyikan (tetap bisa dinyalakan dari menu Kolom); (2) kolom baru "Jumlah Invoice" ("N Invoice" di baris kelompok, "1 Invoice" per invoice); (3) status bertampilan sama dengan Invoice Material: label selebar sama, baris kelompok menulis jumlah per status (Submitted, Revisi, Approve, Paid), warna per status tidak berubah; (4) kolom Tgl Ajukan di baris kelompok bertuliskan "Lihat detail invoice" (tanggal baru ada per invoice); (5) judul kolom pertama jadi "No Invoice (MRP)" di tab Invoice Vendor dan Riwayat Paying Voucher Invoice Material. Pilihan kolom yang sudah tersimpan di browser tiap orang mungkin masih memakai susunan lama sampai direset lewat menu Kolom. Diuji: tsc, eslint. BELUM di browser.
+
 ## Paying Voucher tab Invoice Vendor: tampilan sama dengan Invoice Material (2026-12-15, tanpa migration) [pv-vendor-tampilan]
 Owner: tabel "Semua invoice vendor" dibuat bertampilan sama dengan Riwayat Paying Voucher di Invoice Material. Dipasang `tidy`, `whiteRows`, `gridScroll` di `invoice-vendor-review-panel.tsx` (hanya tabel yang menggulir, baris lurus di bawah nama kelompok, latar putih, satu MRP terbuka, tanpa hitungan baris) dan tombol unduh disamakan ("Download Excel", gaya abu). Isi, kolom, filter, kartu, dan rincian di panel samping tidak berubah. Diuji: tsc, eslint. BELUM di browser.
 
