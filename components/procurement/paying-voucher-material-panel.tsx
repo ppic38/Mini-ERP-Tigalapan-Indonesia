@@ -28,23 +28,23 @@ import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { exportPvRiwayatExcel, pvItemLines, type PvRiwayatExportRow } from "@/lib/mrp/exportPvRiwayatExcel";
 import { materialInvoiceVoidCorrections } from "@/components/sysadmin/procurement-corrections";
 
-// Owner 2026-12-01: di panel ini "Receiving Material" ditampilkan sebagai "Good Receipt" dan tiap status punya warna sendiri
-// (Not Paid ungu, Belum Set Delivery merah, Delivery Material kuning, Good Receipt hijau). Owner 2026-12-14: "Paid" (sudah dibayar, belum Set Delivery)
+// Owner 2026-12-01: di panel ini "Receiving Material" ditampilkan sebagai "Good Receive" dan tiap status punya warna sendiri
+// (Not Paid ungu, Belum Set Delivery merah, Delivery Material kuning, Good Receive hijau). Owner 2026-12-14: "Paid" (sudah dibayar, belum Set Delivery)
 // ditampilkan sebagai "Belum Set Delivery". Hanya tampilan di panel ini; nama status standar (`pvStatusMaterial`, `pvTone` di flowStatus.ts) dan halaman lain tidak berubah.
-const GOOD_RECEIPT = "Good Receipt";
+const GOOD_RECEIVE = "Good Receive";
 const BELUM_DELIVERY = "Belum Set Delivery";
-const pvLabel = (s: PvStatus): string => (s === "Receiving Material" ? GOOD_RECEIPT : s === "Paid" ? BELUM_DELIVERY : s);
+const pvLabel = (s: PvStatus): string => (s === "Receiving Material" ? GOOD_RECEIVE : s === "Paid" ? BELUM_DELIVERY : s);
 function pvChipTone(label: string): PillTone {
   if (label === "Not Paid") return "rework";
   if (label === BELUM_DELIVERY) return "danger";
   if (label === "Delivery Material") return "warning";
-  if (label === GOOD_RECEIPT) return "success";
+  if (label === GOOD_RECEIVE) return "success";
   return "neutral";
 }
 
 // Tabel Riwayat PV mengikuti gaya tabel Purchase Order (owner 2026-12-09): label status selebar sama, bergaris tipis, satu status per baris
 // (jumlah ditulis kalau satu kelompok berisi lebih dari satu status), judul dan isi kolom rata tengah. Warna per status tidak berubah.
-const PV_STATUS_URUTAN = ["Not Paid", BELUM_DELIVERY, "Delivery Material", GOOD_RECEIPT];
+const PV_STATUS_URUTAN = ["Not Paid", BELUM_DELIVERY, "Delivery Material", GOOD_RECEIVE];
 function pvPill(label: string, text: string = label) {
   return (
     <StatusPill key={label} tone={pvChipTone(label)} className="w-[160px] justify-center whitespace-nowrap border border-current/40">
@@ -129,7 +129,9 @@ export function PayingVoucherMaterialPanel() {
   const vendorName = (id: string) => VENDOR_PRODUKSI[id]?.name ?? id;
   const supplierOf = (s: string) => s || "Belum ada supplier";
   const uniqSorted = (xs: string[]) => Array.from(new Set(xs.filter(Boolean))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true }));
-  const sortedInvoices = [...invoices].sort((a, b) => b.mrpId.localeCompare(a.mrpId, "id-ID", { numeric: true }));
+  // MRP terbaru dulu; di dalam satu MRP yang belum diantar di atas (owner 2026-12-14): Not Paid, Belum Set Delivery, Delivery Material, lalu Good Receive.
+  const urutanStatus = (i: RawMaterialInvoice) => PV_STATUS_URUTAN.indexOf(pvLabel(pvStatusMaterial(i)));
+  const sortedInvoices = [...invoices].sort((a, b) => b.mrpId.localeCompare(a.mrpId, "id-ID", { numeric: true }) || urutanStatus(a) - urutanStatus(b));
 
   function invoiceColorBreakdown(inv: RawMaterialInvoice) {
     return (

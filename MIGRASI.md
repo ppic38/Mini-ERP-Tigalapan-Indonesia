@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Riwayat Paying Voucher: urutan status dan "Good Receive" (2026-12-15, tanpa migration) [pv-urutan-status]
+Owner: invoice yang belum diantar tampil paling atas. Di dalam satu MRP (dan supplier) urutan bawaan: Not Paid, Belum Set Delivery, Delivery Material, Good Receive; urutan MRP tidak berubah, dan klik judul kolom tetap mengurutkan seperti biasa. Label "Good Receipt" di panel ini jadi "Good Receive" (sama dengan halaman lain). Diuji: tsc, eslint. BELUM di browser.
+
 ## Tabel bergulir: garis bawah judul kolom dobel (2026-12-15, tanpa migration) [garis-judul-tabel]
 Owner: garis di bawah judul kolom dobel dan tebal. Pada `gridScroll`, garis baris judul bawaan dan bayangan garis bawah tampil bersamaan; sekarang hanya bayangannya. Berlaku di Paying Voucher dan modul Produksi.
 
