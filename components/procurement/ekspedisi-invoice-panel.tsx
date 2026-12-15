@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { pvStatusChip, pvStatusTally } from "@/components/procurement/pv-status-chip";
 import { alertDialog, confirmDialog } from "@/components/ui/confirm-dialog";
-import { DataTable, aggDistinct, aggSum, type ColumnDef } from "@/components/mrp/data-table";
+import { DataTable, aggDistinct, aggSum, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
 import { MultiFileInput } from "@/components/mrp/multi-file-input";
 import { VendorPhotoLinks, VendorPhotoSummary, kirimDateText } from "@/components/mrp/ekspedisi-photo-links";
 import { useMrpStore } from "@/lib/mrp/store";
@@ -628,6 +628,50 @@ export function EkspedisiInvoicePanel() {
     },
   ];
 
+  // Pembagian dua tabel: belum punya invoice ekspedisi (belum divalidasi Procurement) dan sudah punya (Approve, Not Paid, Paid).
+  const belumDivalidasi = groups.filter((g) => !g.invoice);
+  const riwayatInvoice = groups.filter((g) => !!g.invoice);
+  const col = (key: string, over?: Partial<ColumnDef<EkspedisiResiGroup>>): ColumnDef<EkspedisiResiGroup> => ({ ...columns.find((c) => c.key === key)!, ...over });
+  const openColumns: ColumnDef<EkspedisiResiGroup>[] = [
+    col("mrp"),
+    { key: "jumlah", label: "Jumlah Resi", default: true, aggregate: (rows) => `${rows.length} Resi`, render: () => "1 Resi" },
+    col("vendor"),
+    col("ekspedisi"),
+    col("jumlahKoli"),
+    col("tgl", { default: true }),
+    col("berat"),
+    col("estimasi", { default: true }),
+    col("lampiranVendor"),
+    col("aksi"),
+  ];
+  const searchDef = {
+    placeholder: "Cari no resi, no koli, no MRP, vendor…",
+    getText: (g: EkspedisiResiGroup) => [g.noResi, g.invoice?.noResi, g.invoice?.noNota, ...(g.invoice?.operan ?? []).flatMap((o) => [o.noResi, o.noNota]), g.noKolis.join(" "), g.mrpIds.join(" "), vendorName(g.vendorProduksi), g.ekspedisi].filter(Boolean).join(" "),
+  };
+  const filtersFor = (list: EkspedisiResiGroup[], withStatus: boolean): FilterDef<EkspedisiResiGroup>[] => [
+    { label: "No MRP", options: Array.from(new Set(list.flatMap((g) => g.mrpIds))).sort().reverse(), test: (g, v) => g.mrpIds.includes(v) },
+    { label: "Vendor", options: Array.from(new Set(list.map((g) => vendorName(g.vendorProduksi)))).sort(), test: (g, v) => vendorName(g.vendorProduksi) === v },
+    { label: "Ekspedisi", options: Array.from(new Set(list.map((g) => g.ekspedisi))).sort(), test: (g, v) => g.ekspedisi === v },
+    // No resi yang tampil di tabel (sudah termasuk penyesuaian Procurement). Satu nomor resi bisa dipakai beberapa pengiriman, jadi satu pilihan bisa memunculkan beberapa baris.
+    { label: "No Resi", options: Array.from(new Set(list.map((g) => g.invoice?.noResi ?? g.noResi).filter(Boolean))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true })), test: (g, v) => (g.invoice?.noResi ?? g.noResi) === v },
+    ...(withStatus ? [{ label: "Status", options: ["Submitted", "Approve", "Not Paid", "Paid"], test: (g: EkspedisiResiGroup, v: string) => ekspedisiInvoiceBadge(g.invoice?.status).label === v }] : []),
+  ];
+  const firstColumnRender = (g: EkspedisiResiGroup) => (
+    <span className="flex flex-col">
+      <span className="font-mono font-medium">{g.invoice?.noResi ?? g.noResi}</span>
+      {g.invoice?.noResiAsli && <span className="font-sans text-[10px] text-warning-fg">diubah dari {g.invoice.noResiAsli}</span>}
+      {(g.invoice?.operan?.length ?? 0) > 0 && <span className="font-mono text-[10.5px] text-info-fg">+ operan {g.invoice?.operan?.map((o) => o.noResi).join(", ")}</span>}
+    </span>
+  );
+  // Daftar "gabungan N pengiriman" tampil hanya saat baris dibuka.
+  const renderExpanded = (g: EkspedisiResiGroup) => (
+    <div className="flex flex-col gap-2">
+      {g.keys.length > 1 && <GabunganPengirimanList g={g} />}
+      {g.invoice && (g.invoice.operan?.length ?? 0) > 0 && <OperanList inv={g.invoice} ekspedisi={g.ekspedisi} />}
+      <ResiKoliDetail kolis={g.kolis} onExport={() => downloadKoliExcel(g)} />
+    </div>
+  );
+
   return (
     <>
       <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
@@ -641,54 +685,52 @@ export function EkspedisiInvoicePanel() {
           {toProcess} resi belum divalidasi atau belum diajukan ke Finance. Selama belum divalidasi, ongkir HPP resi memakai tarif per kg Master Data Ekspedisi.
         </div>
       )}
-      <DataTable
-        title="Invoice ekspedisi per resi"
-        // Tampilan sama dengan tab Invoice Vendor dan Invoice Material (owner 2026-12-15): hanya tabel yang menggulir, baris lurus di bawah nama kelompok,
-        // latar putih, hanya satu MRP terbuka, dikelompokkan No MRP lalu Vendor.
+      {/* Dua tabel seperti Paying Voucher Invoice Material (owner 2026-12-15): resi yang BELUM divalidasi (belum punya invoice ekspedisi) dan riwayat invoice yang sudah divalidasi,
+          supaya langsung kelihatan mana yang masih perlu ditangani. */}
+      <DataTable<EkspedisiResiGroup>
+        title="Resi belum divalidasi"
+        // Tampilan sama dengan tab Invoice Vendor dan Invoice Material: hanya tabel yang menggulir, baris lurus di bawah nama kelompok, latar putih, satu MRP terbuka.
         tidy
         whiteRows
         gridScroll
         nowrap
         defaultGroupBy={["No MRP", "Vendor"]}
         headerActions={
-          <>
-            <Button onClick={() => setDepositOpen(true)} variant="muted" size="xs" title="Lihat dan ubah saldo deposit tiap ekspedisi">
-              Deposit Ekspedisi
-            </Button>
-            <Button onClick={() => setDownloadOpen(true)} variant="muted" size="xs" disabled={groups.length === 0} title="Unduh Excel rincian koli: pilih MRP, vendor, dan resi, satu file">
-              Download Excel
-            </Button>
-          </>
+          <Button onClick={() => setDownloadOpen(true)} variant="muted" size="xs" disabled={groups.length === 0} title="Unduh Excel rincian koli: pilih MRP, vendor, dan resi, satu file">
+            Download Excel
+          </Button>
+        }
+        columns={openColumns}
+        rows={belumDivalidasi}
+        keyOf={(g) => g.key}
+        search={searchDef}
+        filterDefs={filtersFor(belumDivalidasi, false)}
+        firstColumnLabel="No Resi (MRP)"
+        firstColumnRender={firstColumnRender}
+        renderExpanded={renderExpanded}
+        emptyText="Semua resi yang sudah dikirim vendor sudah divalidasi."
+      />
+      <DataTable<EkspedisiResiGroup>
+        title="Riwayat invoice ekspedisi"
+        tidy
+        whiteRows
+        gridScroll
+        nowrap
+        defaultGroupBy={["No MRP", "Vendor"]}
+        headerActions={
+          <Button onClick={() => setDepositOpen(true)} variant="muted" size="xs" title="Lihat dan ubah saldo deposit tiap ekspedisi">
+            Deposit Ekspedisi
+          </Button>
         }
         columns={columns}
-        rows={groups}
+        rows={riwayatInvoice}
         keyOf={(g) => g.key}
-        search={{ placeholder: "Cari no resi, no koli, no MRP, vendor…", getText: (g) => [g.noResi, g.invoice?.noResi, g.invoice?.noNota, ...(g.invoice?.operan ?? []).flatMap((o) => [o.noResi, o.noNota]), g.noKolis.join(" "), g.mrpIds.join(" "), vendorName(g.vendorProduksi), g.ekspedisi].filter(Boolean).join(" ") }}
-        filterDefs={[
-          { label: "No MRP", options: Array.from(new Set(groups.flatMap((g) => g.mrpIds))).sort().reverse(), test: (g, v) => g.mrpIds.includes(v) },
-          { label: "Vendor", options: Array.from(new Set(groups.map((g) => vendorName(g.vendorProduksi)))).sort(), test: (g, v) => vendorName(g.vendorProduksi) === v },
-          { label: "Ekspedisi", options: Array.from(new Set(groups.map((g) => g.ekspedisi))).sort(), test: (g, v) => g.ekspedisi === v },
-          // No resi yang tampil di tabel (sudah termasuk penyesuaian Procurement). Satu nomor resi bisa dipakai beberapa pengiriman, jadi satu pilihan bisa memunculkan beberapa baris.
-          { label: "No Resi", options: Array.from(new Set(groups.map((g) => g.invoice?.noResi ?? g.noResi).filter(Boolean))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true })), test: (g, v) => (g.invoice?.noResi ?? g.noResi) === v },
-          { label: "Status", options: ["Submitted", "Approve", "Not Paid", "Paid"], test: (g, v) => ekspedisiInvoiceBadge(g.invoice?.status).label === v },
-        ]}
+        search={searchDef}
+        filterDefs={filtersFor(riwayatInvoice, true)}
         firstColumnLabel="No Resi (MRP)"
-        firstColumnRender={(g) => (
-          <span className="flex flex-col">
-            <span className="font-mono font-medium">{g.invoice?.noResi ?? g.noResi}</span>
-            {g.invoice?.noResiAsli && <span className="font-sans text-[10px] text-warning-fg">diubah dari {g.invoice.noResiAsli}</span>}
-            {(g.invoice?.operan?.length ?? 0) > 0 && <span className="font-mono text-[10.5px] text-info-fg">+ operan {g.invoice?.operan?.map((o) => o.noResi).join(", ")}</span>}
-          </span>
-        )}
-        // Daftar "gabungan N pengiriman" dipindah ke sini: tampil hanya saat baris dibuka (dulu teks biru di bawah nomor resi).
-        renderExpanded={(g) => (
-          <div className="flex flex-col gap-2">
-            {g.keys.length > 1 && <GabunganPengirimanList g={g} />}
-            {g.invoice && (g.invoice.operan?.length ?? 0) > 0 && <OperanList inv={g.invoice} ekspedisi={g.ekspedisi} />}
-            <ResiKoliDetail kolis={g.kolis} onExport={() => downloadKoliExcel(g)} />
-          </div>
-        )}
-        emptyText="Belum ada resi yang dikirim vendor."
+        firstColumnRender={firstColumnRender}
+        renderExpanded={renderExpanded}
+        emptyText="Belum ada invoice ekspedisi yang divalidasi."
       />
       <EkspedisiDepositPanel open={depositOpen} onClose={() => setDepositOpen(false)} />
       {editing && <EkspedisiInvoiceModal group={editing} onClose={() => setEditKey(null)} />}
