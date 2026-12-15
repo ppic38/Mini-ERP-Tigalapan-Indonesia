@@ -107,6 +107,7 @@ export function scopeStateToVendor<T extends FlowState>(state: T, vendorId: stri
     materialClaimReplacements: byInvoiceKey(state.materialClaimReplacements),
     materialClaimHistory: state.materialClaimHistory.filter((h) => invoiceIds.has(h.invoiceId) || isMine(h.vendorProduksi)),
     vendorDeposits: [],
+    ekspedisiDeposits: [],
     productionYieldResolutions: Object.fromEntries(Object.entries(state.productionYieldResolutions).filter(([batchId]) => batchIds.has(batchId))),
     vendorProduksiList: state.vendorProduksiList.filter((v) => isMine(v.id)),
   };

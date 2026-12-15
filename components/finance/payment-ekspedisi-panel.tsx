@@ -9,7 +9,7 @@ import { VendorPhotoLinks, kirimDateText } from "@/components/mrp/ekspedisi-phot
 import { useMrpStore } from "@/lib/mrp/store";
 import { readProofAsDataUrl } from "@/lib/mrp/clientFiles";
 import { saveEkspedisiInvoiceFiles, viewEkspedisiInvoiceFiles, type AttachFile } from "@/lib/mrp/attachments";
-import { ekspedisiInvoiceBadge, ekspedisiResiGroups, type EkspedisiResiGroup } from "@/lib/mrp/ekspedisiInvoice";
+import { ekspedisiInvoiceBadge, ekspedisiInvoiceSisa, ekspedisiResiGroups, type EkspedisiResiGroup } from "@/lib/mrp/ekspedisiInvoice";
 import { formatDate, formatRupiah } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
@@ -40,7 +40,8 @@ export function PaymentEkspedisiPanel() {
   const [result, setResult] = useState<string | null>(null);
 
   const selectedList = ready.filter((g) => selected.has(g.key));
-  const selectedTotal = selectedList.reduce((s, g) => s + (g.invoice?.biaya ?? 0), 0);
+  // Yang dibayar Finance = biaya dikurangi bagian yang sudah dilunasi Procurement dengan deposit ekspedisi.
+  const selectedTotal = selectedList.reduce((s, g) => s + ekspedisiInvoiceSisa(g.invoice), 0);
 
   function toggle(key: string) {
     setResult(null);
@@ -113,6 +114,19 @@ export function PaymentEkspedisiPanel() {
 
   const readyColumns: ColumnDef<EkspedisiResiGroup>[] = [
     ...common,
+    {
+      key: "sisa",
+      label: "Sisa Dibayar",
+      default: true,
+      align: "right",
+      aggregate: aggSum((g) => ekspedisiInvoiceSisa(g.invoice), (n) => <span className="font-semibold">{formatRupiah(n)}</span>),
+      render: (g) => (
+        <span className="flex flex-col items-end">
+          <span className="font-mono font-semibold">{formatRupiah(ekspedisiInvoiceSisa(g.invoice))}</span>
+          {(g.invoice?.depositUsed ?? 0) > 0 && <span className="font-sans text-[10px] text-info-fg">deposit {formatRupiah(g.invoice?.depositUsed ?? 0)} sudah dipotong</span>}
+        </span>
+      ),
+    },
     { key: "diajukan", label: "Diajukan", default: true, render: (g) => <span className="font-sans text-[11px]">{formatDate(g.invoice?.submittedAt)} · {g.invoice?.submittedBy ?? "-"}</span> },
     { key: "status", label: "Status", default: true, render: (g) => <StatusPill tone={ekspedisiInvoiceBadge(g.invoice?.status).tone}>{ekspedisiInvoiceBadge(g.invoice?.status).label}</StatusPill> },
   ];
@@ -126,7 +140,11 @@ export function PaymentEkspedisiPanel() {
       label: "Bukti Bayar",
       default: true,
       render: (g) =>
-        (g.invoice?.buktiCount ?? 0) > 0 ? (
+        g.invoice?.paidVia === "DEPOSIT" ? (
+          <span className="font-sans text-[11px] text-info-fg" title="Dilunasi Procurement dengan memotong saldo Deposit Ekspedisi, tanpa pembayaran Finance">
+            Lunas via deposit
+          </span>
+        ) : (g.invoice?.buktiCount ?? 0) > 0 ? (
           <span onClick={(e) => e.stopPropagation()}>
             <button onClick={() => void viewEkspedisiInvoiceFiles(g.key, "BUKTI")} className="font-sans text-[11px] font-semibold text-action-primary underline">
               Lihat / Download

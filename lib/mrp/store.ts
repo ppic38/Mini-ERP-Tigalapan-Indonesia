@@ -22,6 +22,7 @@ import type {
   RawMaterialInvoice,
   Usia,
   VendorDepositEntry,
+  EkspedisiDepositEntry,
   VendorInvoice,
   VendorInvoiceAdjustmentKind,
   WarehouseReceipt,
@@ -272,6 +273,8 @@ export type FlowState = {
   /** Ledger saldo deposit vendor (per supplier, fungible) -- lihat VendorDepositEntry di types.ts
    *  & vendorDepositBalance/vendorDepositEntriesFor di derive.ts. */
   vendorDeposits: VendorDepositEntry[];
+  /** Ledger saldo Deposit Ekspedisi (migration 0100), lihat EkspedisiDepositEntry di types.ts. */
+  ekspedisiDeposits: EkspedisiDepositEntry[];
   /** Keyed by ProductionBatch.id — resolusi alert yield <99% (lihat productionYieldAlertsList di
    *  derive.ts), ditindaklanjuti dari portal internal Produksi (bukan Procurement). */
   productionYieldResolutions: Record<string, ProductionYieldResolution>;
@@ -490,6 +493,9 @@ type FlowActions = {
   ) => Promise<{ extraError?: string }>;
   submitEkspedisiInvoice: (key: string) => Promise<void>;
   withdrawEkspedisiInvoice: (key: string) => Promise<void>;
+  /** Deposit Ekspedisi (migration 0100). Tidak optimistic: saldo dan status dihitung ulang di server lalu dimuat ulang. */
+  adjustEkspedisiDeposit: (input: { ekspedisi: string; mode: "TAMBAH" | "KURANGI" | "ATUR"; amount: number; note?: string }) => Promise<void>;
+  payEkspedisiInvoiceWithDeposit: (key: string) => Promise<{ paidFully: boolean; used: number; sisa: number }>;
   payEkspedisiInvoices: (keys: string[], proof: { dataUrl: string; fileName?: string }) => Promise<void>;
   /** Spec Portal Warehouse — "Bongkar Koli", SELALU per resi group & SELALU utuh (Q5). Lihat
    *  receiveWarehouseResiGroupAction di actions.ts — qty TIDAK dipercaya dari client. */
@@ -686,6 +692,7 @@ const emptyState: FlowState = {
   materialClaimReplacements: {},
   materialClaimHistory: [],
   vendorDeposits: [],
+  ekspedisiDeposits: [],
   productionYieldResolutions: {},
   hargaMaklon: [],
   hargaKain: [],
@@ -1881,6 +1888,26 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
       throw err;
     }
     backgroundRefresh();
+  },
+  adjustEkspedisiDeposit: async (input) => {
+    try {
+      unwrapAction(await actions.adjustEkspedisiDepositAction(input));
+    } catch (err) {
+      notifyError("Gagal mengubah deposit ekspedisi. " + (err instanceof Error ? err.message : String(err)));
+      throw err;
+    }
+    backgroundRefresh();
+  },
+  payEkspedisiInvoiceWithDeposit: async (key) => {
+    let result: { paidFully: boolean; used: number; sisa: number };
+    try {
+      result = unwrapAction(await actions.payEkspedisiInvoiceWithDepositAction(key));
+    } catch (err) {
+      notifyError("Gagal melunasi invoice ekspedisi dengan deposit. " + (err instanceof Error ? err.message : String(err)));
+      throw err;
+    }
+    backgroundRefresh();
+    return result;
   },
   payEkspedisiInvoices: async (keys, proof) => {
     const previous = get().deliveryKolis;

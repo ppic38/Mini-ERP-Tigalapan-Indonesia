@@ -9,7 +9,7 @@ import { VendorPhotoLinks, VendorPhotoSummary, kirimDateText } from "@/component
 import { useMrpStore } from "@/lib/mrp/store";
 import { readProofAsDataUrl } from "@/lib/mrp/clientFiles";
 import { viewEkspedisiInvoiceFiles, type AttachFile } from "@/lib/mrp/attachments";
-import { ekspedisiBaseKey, ekspedisiInvoiceBadge, ekspedisiResiGroups, type EkspedisiResiGroup } from "@/lib/mrp/ekspedisiInvoice";
+import { ekspedisiBaseKey, ekspedisiDepositBalance, ekspedisiInvoiceBadge, ekspedisiInvoiceSisa, ekspedisiResiGroups, type EkspedisiResiGroup } from "@/lib/mrp/ekspedisiInvoice";
 import type { DeliveryKoli } from "@/lib/mrp/types";
 import { formatDate, formatRupiah } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
@@ -17,6 +17,8 @@ import { ResiKoliDetail } from "@/components/mrp/resi-koli-detail";
 import { exportKoliResiExcel } from "@/lib/mrp/exportKoliResiExcel";
 import { EkspedisiKoliDownloadDialog } from "@/components/procurement/ekspedisi-koli-download-dialog";
 import { Button } from "@/components/ui/button";
+import { KpiCard } from "@/components/ui/kpi-card";
+import { EkspedisiDepositPanel } from "@/components/procurement/ekspedisi-deposit-panel";
 import { SysadminActionsBar } from "@/components/sysadmin/correction-dialog";
 import { ekspedisiInvoiceCorrections } from "@/components/sysadmin/finance-corrections";
 
@@ -411,9 +413,12 @@ export function EkspedisiInvoicePanel() {
   const ekspedisiRates = useMrpStore((s) => s.ekspedisiRates);
   const submitEkspedisiInvoice = useMrpStore((s) => s.submitEkspedisiInvoice);
   const withdrawEkspedisiInvoice = useMrpStore((s) => s.withdrawEkspedisiInvoice);
+  const payWithDeposit = useMrpStore((s) => s.payEkspedisiInvoiceWithDeposit);
+  const ekspedisiDeposits = useMrpStore((s) => s.ekspedisiDeposits);
   const groups = useMemo(() => ekspedisiResiGroups(deliveryKolis, ekspedisiRates), [deliveryKolis, ekspedisiRates]);
   const [editKey, setEditKey] = useState<string | null>(null);
   const [downloadOpen, setDownloadOpen] = useState(false);
+  const [depositOpen, setDepositOpen] = useState(false);
 
   /** Unduh Excel rincian koli satu resi: satu sheet berisi semua koli, satu baris per koli dan size (bisa difilter). */
   async function downloadKoliExcel(g: EkspedisiResiGroup) {
@@ -428,6 +433,37 @@ export function EkspedisiInvoicePanel() {
   const editing = editKey ? groups.find((g) => g.key === editKey) : undefined;
 
   const toProcess = groups.filter((g) => !g.invoice || g.invoice.status === "DRAFT").length;
+
+  // Kartu ringkasan (owner 2026-12-15): saldo Deposit Ekspedisi, resi yang menunggu diproses, yang menunggu pembayaran Finance, dan yang dilunasi lewat deposit.
+  const ekspedisiNames = Array.from(new Set([...ekspedisiDeposits.map((d) => d.ekspedisi), ...groups.map((g) => g.ekspedisi)])).filter(Boolean);
+  const totalSaldo = ekspedisiNames.reduce((s, n) => s + ekspedisiDepositBalance(n, ekspedisiDeposits), 0);
+  const saldoCount = ekspedisiNames.filter((n) => ekspedisiDepositBalance(n, ekspedisiDeposits) > 0.5).length;
+  const waitingFinance = groups.filter((g) => g.invoice?.status === "SUBMITTED");
+  const paidByDeposit = groups.filter((g) => g.invoice?.paidVia === "DEPOSIT");
+
+  async function bayarDeposit(g: EkspedisiResiGroup) {
+    const biaya = g.invoice?.biaya ?? 0;
+    const saldo = ekspedisiDepositBalance(g.ekspedisi, ekspedisiDeposits);
+    const dipakai = Math.min(saldo, biaya);
+    const penuh = dipakai >= biaya - 0.5;
+    const ok = await confirmDialog({
+      title: "Bayar dengan deposit?",
+      message: penuh
+        ? `Invoice ekspedisi resi ${g.invoice?.noResi ?? g.noResi} sebesar ${formatRupiah(biaya)} dilunasi dari saldo deposit ${g.ekspedisi} (${formatRupiah(saldo)}). Saldo menjadi ${formatRupiah(saldo - biaya)}. Invoice langsung berstatus Paid dan tidak perlu dibayar Finance.`
+        : `Saldo deposit ${g.ekspedisi} (${formatRupiah(saldo)}) lebih kecil dari biaya invoice resi ${g.invoice?.noResi ?? g.noResi} (${formatRupiah(biaya)}). Seluruh saldo dipakai, lalu sisanya ${formatRupiah(biaya - dipakai)} diajukan ke Finance untuk dibayar.`,
+      confirmLabel: penuh ? "Lunasi dengan deposit" : "Pakai saldo dan ajukan sisanya",
+    });
+    if (!ok) return;
+    try {
+      const r = await payWithDeposit(g.key);
+      await alertDialog({
+        title: r.paidFully ? "Lunas dengan deposit" : "Deposit dipakai sebagian",
+        message: r.paidFully ? `Invoice resi ${g.invoice?.noResi ?? g.noResi} lunas: ${formatRupiah(r.used)} dipotong dari deposit ${g.ekspedisi}.` : `Deposit ${formatRupiah(r.used)} sudah dipotong. Sisa ${formatRupiah(r.sisa)} diajukan ke Finance untuk dibayar.`,
+      });
+    } catch {
+      // pesan gagal sudah ditampilkan store
+    }
+  }
 
   async function submit(g: EkspedisiResiGroup) {
     const ok = await confirmDialog({
@@ -489,6 +525,7 @@ export function EkspedisiInvoicePanel() {
           <div className="flex flex-col items-center">
             <span className="font-mono font-semibold">{formatRupiah(g.invoice.biaya)}</span>
             {(g.invoice.operan?.length ?? 0) > 0 && <span className="font-sans text-[10px] text-info-fg">termasuk {g.invoice.operan?.length} operan</span>}
+            {(g.invoice.depositUsed ?? 0) > 0 && <span className="font-sans text-[10px] text-info-fg">deposit {formatRupiah(g.invoice.depositUsed ?? 0)}</span>}
           </div>
         ) : (
           <span className="text-text-muted">—</span>
@@ -558,12 +595,33 @@ export function EkspedisiInvoicePanel() {
                 Ajukan
               </button>
             )}
+            {s === "DRAFT" && (g.invoice?.biaya ?? 0) > 0 && (
+              <button
+                onClick={() => void bayarDeposit(g)}
+                disabled={(g.invoice?.notaCount ?? 0) === 0 || ekspedisiDepositBalance(g.ekspedisi, ekspedisiDeposits) < 0.5}
+                title={
+                  (g.invoice?.notaCount ?? 0) === 0
+                    ? "Upload nota ekspedisi dulu (lewat Ubah)"
+                    : ekspedisiDepositBalance(g.ekspedisi, ekspedisiDeposits) < 0.5
+                      ? `Saldo deposit ${g.ekspedisi} kosong`
+                      : `Saldo deposit ${g.ekspedisi}: ${formatRupiah(ekspedisiDepositBalance(g.ekspedisi, ekspedisiDeposits))}`
+                }
+                className="rounded border border-accent-blue px-2 py-0.5 font-sans text-[10.5px] font-semibold text-accent-blue-2 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Bayar Deposit
+              </button>
+            )}
             {s === "SUBMITTED" && (
               <button onClick={() => void withdraw(g)} className="font-sans text-[11px] font-semibold text-warning-fg underline">
                 Tarik kembali
               </button>
             )}
-            {s === "PAID" && <span className="font-sans text-[10.5px] text-text-muted">Lunas {formatDate(g.invoice?.paidAt)}</span>}
+            {s === "SUBMITTED" && (g.invoice?.depositUsed ?? 0) > 0 && (
+              <span className="font-sans text-[10.5px] text-text-muted">sisa {formatRupiah(ekspedisiInvoiceSisa(g.invoice))}</span>
+            )}
+            {s === "PAID" && (
+              <span className="font-sans text-[10.5px] text-text-muted">{g.invoice?.paidVia === "DEPOSIT" ? "Lunas via deposit" : "Lunas"} {formatDate(g.invoice?.paidAt)}</span>
+            )}
           </span>
         );
       },
@@ -572,6 +630,12 @@ export function EkspedisiInvoicePanel() {
 
   return (
     <>
+      <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
+        <KpiCard label="Saldo deposit ekspedisi" value={formatRupiah(totalSaldo)} valueClassName="text-[20px]" sub={saldoCount > 0 ? `${saldoCount} ekspedisi punya saldo · klik untuk kelola` : "klik untuk kelola deposit"} accent="teal" onClick={() => setDepositOpen(true)} />
+        <KpiCard label="Resi belum diproses" value={toProcess} sub="belum divalidasi atau belum diajukan" accent="orange" />
+        <KpiCard label="Menunggu Finance" value={waitingFinance.length} sub={`sisa dibayar ${formatRupiah(waitingFinance.reduce((s, g) => s + ekspedisiInvoiceSisa(g.invoice), 0))}`} accent="purple" />
+        <KpiCard label="Lunas via deposit" value={paidByDeposit.length} sub={`${formatRupiah(paidByDeposit.reduce((s, g) => s + (g.invoice?.biaya ?? 0), 0))} dipotong dari deposit`} accent="blue" />
+      </div>
       {toProcess > 0 && (
         <div className="rounded-lg border border-[#F0DFC2] bg-warning-bg px-5 py-[10px] font-sans text-xs font-medium text-warning-fg">
           {toProcess} resi belum divalidasi atau belum diajukan ke Finance. Selama belum divalidasi, ongkir HPP resi memakai tarif per kg Master Data Ekspedisi.
@@ -587,9 +651,14 @@ export function EkspedisiInvoicePanel() {
         nowrap
         defaultGroupBy={["No MRP", "Vendor"]}
         headerActions={
-          <Button onClick={() => setDownloadOpen(true)} variant="muted" size="xs" disabled={groups.length === 0} title="Unduh Excel rincian koli: pilih MRP, vendor, dan resi, satu file">
-            Download Excel
-          </Button>
+          <>
+            <Button onClick={() => setDepositOpen(true)} variant="muted" size="xs" title="Lihat dan ubah saldo deposit tiap ekspedisi">
+              Deposit Ekspedisi
+            </Button>
+            <Button onClick={() => setDownloadOpen(true)} variant="muted" size="xs" disabled={groups.length === 0} title="Unduh Excel rincian koli: pilih MRP, vendor, dan resi, satu file">
+              Download Excel
+            </Button>
+          </>
         }
         columns={columns}
         rows={groups}
@@ -621,6 +690,7 @@ export function EkspedisiInvoicePanel() {
         )}
         emptyText="Belum ada resi yang dikirim vendor."
       />
+      <EkspedisiDepositPanel open={depositOpen} onClose={() => setDepositOpen(false)} />
       {editing && <EkspedisiInvoiceModal group={editing} onClose={() => setEditKey(null)} />}
       {downloadOpen && <EkspedisiKoliDownloadDialog groups={groups} onClose={() => setDownloadOpen(false)} />}
     </>

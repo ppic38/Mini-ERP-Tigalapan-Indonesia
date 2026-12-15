@@ -310,6 +310,21 @@ export type VendorDepositEntry = {
   createdAt: string;
 };
 
+/** Deposit Ekspedisi (migration 0100): satu baris ledger saldo deposit per EKSPEDISI. CREDIT = saldo masuk / dikoreksi naik oleh Procurement; DEBIT = saldo keluar,
+ *  dikoreksi turun oleh Procurement atau dipakai melunasi invoice ekspedisi (`sourceKey` = kunci invoice itu). Saldo dihitung live dari seluruh baris (`ekspedisiDepositBalance`). */
+export type EkspedisiDepositEntry = {
+  id: string;
+  ekspedisi: string;
+  kind: "CREDIT" | "DEBIT";
+  /** Selalu POSITIF -- arah efeknya ke saldo ditentukan oleh `kind`. */
+  amount: number;
+  /** Diisi untuk DEBIT pemakaian: kunci invoice ekspedisi (resi) yang dilunasi dengan deposit ini. */
+  sourceKey?: string;
+  note?: string;
+  createdBy?: string;
+  createdAt: string;
+};
+
 export type RawMaterialInvoice = {
   id: string;
   poId: string;
@@ -614,6 +629,10 @@ export type EkspedisiInvoice = {
   submittedAt?: string;
   paidBy?: string;
   paidAt?: string;
+  /** Bagian biaya yang dilunasi dengan saldo Deposit Ekspedisi (migration 0100). Sisanya (`biaya` dikurangi ini) dibayar Finance langsung. Kosong = tidak pakai deposit. */
+  depositUsed?: number;
+  /** "DEPOSIT" = lunas seluruhnya lewat pemotongan deposit oleh Procurement (tanpa pembayaran Finance dan tanpa bukti bayar). Kosong = dibayar Finance. */
+  paidVia?: "DEPOSIT";
 };
 
 /** Spec Portal Warehouse (migration 0031) — 1 baris item hasil "Bongkar Koli" Warehouse, level

@@ -2,7 +2,7 @@ import { ekspedisiPrice, isEkspedisiBerbiaya } from "./derive";
 
 export { isEkspedisiBerbiaya };
 import type { EkspedisiRateRow } from "./masterData";
-import type { DeliveryKoli, EkspedisiInvoice, EkspedisiInvoiceStatus } from "./types";
+import type { DeliveryKoli, EkspedisiDepositEntry, EkspedisiInvoice, EkspedisiInvoiceStatus } from "./types";
 
 /** Invoice Ekspedisi (migration 0088): satu RESI = satu baris. Kunci resi dasar = `resiGroupId`, atau id koli untuk koli lama tanpa grup resi (konvensi yang sama dipakai
  *  seluruh app, lihat `resiKeyFor` di halaman Pengiriman).
@@ -148,6 +148,27 @@ export function ekspedisiInvoiceBadge(status: EkspedisiInvoiceStatus | undefined
   if (status === "SUBMITTED") return { label: "Not Paid", tone: "warning" };
   if (status === "DRAFT") return { label: "Approve", tone: "info" };
   return { label: "Submitted", tone: "neutral" };
+}
+
+/** Saldo Deposit Ekspedisi (migration 0100) satu ekspedisi: jumlah CREDIT dikurangi jumlah DEBIT, dihitung live dari seluruh ledger (pola sama saldo deposit vendor). */
+export function ekspedisiDepositBalance(ekspedisi: string, entries: EkspedisiDepositEntry[]): number {
+  let balance = 0;
+  for (const e of entries) {
+    if (e.ekspedisi !== ekspedisi) continue;
+    balance += e.kind === "CREDIT" ? e.amount : -e.amount;
+  }
+  return balance;
+}
+
+/** Rincian ledger satu ekspedisi, terbaru dulu. */
+export function ekspedisiDepositEntriesFor(ekspedisi: string, entries: EkspedisiDepositEntry[]): EkspedisiDepositEntry[] {
+  return entries.filter((e) => e.ekspedisi === ekspedisi).sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : b.id.localeCompare(a.id)));
+}
+
+/** Bagian biaya invoice yang masih harus dibayar Finance: biaya dikurangi bagian yang dilunasi dengan deposit (tidak pernah di bawah 0). */
+export function ekspedisiInvoiceSisa(inv: EkspedisiInvoice | undefined): number {
+  if (!inv) return 0;
+  return Math.max(0, inv.biaya - (inv.depositUsed ?? 0));
 }
 
 /** Procurement: resi yang masih perlu diproses (belum divalidasi, atau sudah divalidasi tetapi belum diajukan). */

@@ -859,21 +859,40 @@ export async function sysadminRevertEkspedisiInvoiceAction(key: string, from: "P
     for (const r of merged.data ?? []) byId.set(r.id, r);
     const rows = Array.from(byId.values());
     if (rows.length === 0) throw new Error("Resi tidak ditemukan.");
-    const inv = rows[0].ekspedisi_invoice as { status: string; noResi: string; biaya: number } | null;
+    const inv = rows[0].ekspedisi_invoice as { status: string; noResi: string; biaya: number; depositUsed?: number; paidVia?: string } | null;
     if (!inv) throw new Error("Resi ini tidak punya invoice ekspedisi.");
     if (inv.status !== from) throw new Error(`Invoice ekspedisi ini berstatus ${inv.status}, bukan ${from} -- tidak bisa dimundurkan dari langkah itu.`);
     const ids = rows.map((r) => r.id);
-    const to = from === "PAID" ? "SUBMITTED" : from === "SUBMITTED" ? "DRAFT" : null;
-    const next = to ? (from === "PAID" ? { ...inv, status: to, paidBy: undefined, paidAt: undefined, buktiCount: 0 } : { ...inv, status: to, submittedBy: undefined, submittedAt: undefined }) : null;
+    // Lunas seluruhnya lewat deposit (Procurement, migration 0100) tidak punya pembayaran Finance untuk dibatalkan: mundur langsung ke Tervalidasi dan potongan deposit
+    // dikembalikan ke saldo ekspedisi. Invoice yang dibayar sebagian dengan deposit dan ditarik ke Tervalidasi juga mengembalikan potongannya.
+    const viaDeposit = from === "PAID" && inv.paidVia === "DEPOSIT";
+    const to = viaDeposit ? "DRAFT" : from === "PAID" ? "SUBMITTED" : from === "SUBMITTED" ? "DRAFT" : null;
+    const refundDeposit = (viaDeposit || (from === "SUBMITTED" && to === "DRAFT")) && (inv.depositUsed ?? 0) > 0;
+    const next = to
+      ? viaDeposit
+        ? { ...inv, status: to, paidBy: undefined, paidAt: undefined, paidVia: undefined, depositUsed: undefined, submittedBy: undefined, submittedAt: undefined, buktiCount: 0 }
+        : from === "PAID"
+          ? { ...inv, status: to, paidBy: undefined, paidAt: undefined, buktiCount: 0 }
+          : { ...inv, status: to, submittedBy: undefined, submittedAt: undefined, depositUsed: undefined }
+      : null;
+    let refunded: Record<string, unknown>[] = [];
+    if (refundDeposit) {
+      const { data: del, error: delErr } = await db.from("ekspedisi_deposits").delete().eq("kind", "DEBIT").eq("source_key", key).select("*");
+      if (delErr) throw new Error(delErr.message);
+      refunded = del ?? [];
+    }
     const { error: updErr } = await db.from("delivery_kolis").update({ ekspedisi_invoice: next }).in("id", ids);
-    if (updErr) throw new Error(updErr.message);
+    if (updErr) {
+      if (refunded.length > 0) await db.from("ekspedisi_deposits").insert(refunded);
+      throw new Error(updErr.message);
+    }
     // Bukti bayar ikut dihapus kalau pembayaran dibatalkan; nota ikut dihapus kalau validasinya dibuang (best-effort, tabel attachment_files mungkin belum ada).
-    if (from === "PAID") await db.from("attachment_files").delete().eq("kind", "EKSPEDISI_BUKTI").eq("ref_id", key);
+    if (from === "PAID" && !viaDeposit) await db.from("attachment_files").delete().eq("kind", "EKSPEDISI_BUKTI").eq("ref_id", key);
     if (from === "DRAFT") await db.from("attachment_files").delete().in("kind", ["EKSPEDISI_NOTA", "EKSPEDISI_BUKTI"]).eq("ref_id", key);
-    await writeAuditLog("REVERT_EKSPEDISI_INVOICE", "delivery_kolis", key, reason.trim(), { status: from, noResi: inv.noResi, biaya: inv.biaya }, { status: to ?? "NONE" });
+    await writeAuditLog("REVERT_EKSPEDISI_INVOICE", "delivery_kolis", key, reason.trim(), { status: from, noResi: inv.noResi, biaya: inv.biaya, depositUsed: inv.depositUsed, paidVia: inv.paidVia }, { status: to ?? "NONE", depositDikembalikan: refundDeposit ? inv.depositUsed : undefined });
     const rp = "Rp " + Math.round(inv.biaya).toLocaleString("id-ID");
     const label = from === "PAID" ? "Pembayaran invoice ekspedisi" : from === "SUBMITTED" ? "Pengajuan invoice ekspedisi" : "Validasi invoice ekspedisi";
-    const after = to === "SUBMITTED" ? "Status kembali ke Diajukan; menunggu pembayaran Finance lagi." : to === "DRAFT" ? "Status kembali ke Tervalidasi di Procurement." : "Validasi dibuang; ongkir HPP resi ini memakai tarif master lagi.";
+    const after = to === "SUBMITTED" ? "Status kembali ke Diajukan; menunggu pembayaran Finance lagi." + (to === "SUBMITTED" && (inv.depositUsed ?? 0) > 0 ? " (potongan deposit tetap berlaku)" : "") : to === "DRAFT" ? "Status kembali ke Tervalidasi di Procurement." : "Validasi dibuang; ongkir HPP resi ini memakai tarif master lagi.";
     await notifyAffected(`${label} resi ${inv.noResi} (${rp}) dibatalkan Sysadmin — alasan: ${reason.trim()}. ${after}`, ["finance", "procurement"]);
   });
 }

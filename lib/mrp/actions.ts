@@ -7061,8 +7061,20 @@ export async function withdrawEkspedisiInvoiceAction(key: string): Promise<Actio
     const db = supabaseServer();
     const rows = await loadEkspedisiGroup(db, key);
     const inv = rows[0].ekspedisi_invoice;
-    if (!inv || inv.status !== "SUBMITTED") throw new Error(inv?.status === "PAID" ? "Invoice ini sudah dibayar Finance dan tidak bisa ditarik." : "Invoice ini tidak sedang diajukan ke Finance.");
-    await writeEkspedisiInvoice(db, rows.map((r) => r.id), { ...inv, status: "DRAFT", submittedBy: undefined, submittedAt: undefined });
+    if (!inv || inv.status !== "SUBMITTED") throw new Error(inv?.status === "PAID" ? "Invoice ini sudah dibayar dan tidak bisa ditarik." : "Invoice ini tidak sedang diajukan ke Finance.");
+    // Kalau sebagian biaya sudah dilunasi dengan deposit, potongan itu dikembalikan ke saldo ekspedisi (baris DEBIT pemakaiannya dihapus dari ledger).
+    let refunded: Record<string, unknown>[] = [];
+    if ((inv.depositUsed ?? 0) > 0) {
+      const { data: del, error: delErr } = await db.from("ekspedisi_deposits").delete().eq("kind", "DEBIT").eq("source_key", key).select("*");
+      if (delErr) throw new Error(delErr.message.includes("ekspedisi_deposits") ? DEPOSIT_TABLE_MISSING : delErr.message);
+      refunded = del ?? [];
+    }
+    try {
+      await writeEkspedisiInvoice(db, rows.map((r) => r.id), { ...inv, status: "DRAFT", submittedBy: undefined, submittedAt: undefined, depositUsed: undefined });
+    } catch (err) {
+      if (refunded.length > 0) await db.from("ekspedisi_deposits").insert(refunded);
+      throw err;
+    }
     await logInternalAction(actor, `Tarik kembali invoice ekspedisi resi ${inv.noResi} dari Finance`, "delivery_kolis", key);
   });
 }
@@ -7130,9 +7142,108 @@ export async function payEkspedisiInvoicesAction(keys: string[], proof: Attachme
       const { error: insErr } = await db.from("attachment_files").insert({ kind: fk, ref_id: key, data_url: proof.dataUrl, file_name: proof.fileName ?? null });
       if (insErr) throw new Error(`Gagal menyimpan bukti pembayaran: ${insErr.message}`);
       await writeEkspedisiInvoice(db, rows.map((r) => r.id), { ...inv, status: "PAID", paidBy: actor.actorName, paidAt, buktiCount: 1 });
-      await logInternalAction(actor, `Bayar invoice ekspedisi resi ${inv.noResi} (${rupiahText(inv.biaya)})`, "delivery_kolis", key);
-      await insertNotification(notif(`Invoice ekspedisi resi ${inv.noResi} (${rupiahText(inv.biaya)}) telah dibayar Finance`, ["procurement"]));
+      await logInternalAction(actor, `Bayar invoice ekspedisi resi ${inv.noResi} (${rupiahText(inv.biaya - (inv.depositUsed ?? 0))})`, "delivery_kolis", key);
+      await insertNotification(notif(`Invoice ekspedisi resi ${inv.noResi} (${rupiahText(inv.biaya - (inv.depositUsed ?? 0))}) telah dibayar Finance`, ["procurement"]));
     }
+  });
+}
+
+// ---------------------------------------------------------------- Deposit Ekspedisi (migration 0100) ----------------------------------------------------------
+// Procurement mengelola saldo deposit tiap ekspedisi (ledger `ekspedisi_deposits`) dan bisa melunasi invoice ekspedisi dengan memotong saldo itu, sebagian atau
+// seluruhnya. Lunas seluruhnya = status PAID (`paidVia: "DEPOSIT"`, tanpa bukti bayar); sebagian = SUBMITTED dengan `depositUsed`, dan Finance membayar sisanya.
+
+const DEPOSIT_TABLE_MISSING = "Jalankan migration 0100 (tabel ekspedisi_deposits) di Supabase dulu.";
+const roundRupiah = (n: number) => Math.round(n * 100) / 100;
+
+async function readEkspedisiBalance(db: ReturnType<typeof supabaseServer>, ekspedisi: string): Promise<number> {
+  const { data, error } = await db.from("ekspedisi_deposits").select("kind,amount").eq("ekspedisi", ekspedisi);
+  if (error) throw new Error(error.message.includes("ekspedisi_deposits") ? DEPOSIT_TABLE_MISSING : error.message);
+  return (data ?? []).reduce((a, r) => a + (r.kind === "CREDIT" ? Number(r.amount) : -Number(r.amount)), 0);
+}
+
+export type EkspedisiDepositMode = "TAMBAH" | "KURANGI" | "ATUR";
+
+/** Procurement: tambah, kurangi, atau atur saldo deposit satu ekspedisi. Tiap perubahan jadi satu baris ledger (tidak ada yang ditimpa), lengkap dengan catatan.
+ *  ATUR = saldo diatur ke nilai tertentu (selisihnya dicatat sebagai tambah atau kurang). */
+export async function adjustEkspedisiDepositAction(input: { ekspedisi: string; mode: EkspedisiDepositMode; amount: number; note?: string }): Promise<ActionResult<void>> {
+  return toActionResult(async () => {
+    const actor = await requireInternalRoleWithActor("procurement", "create");
+    const ekspedisi = (input.ekspedisi ?? "").trim();
+    if (!ekspedisi || ekspedisi.length > 120) throw new Error("Pilih ekspedisinya dulu.");
+    if (!isEkspedisiBerbiaya(ekspedisi)) throw new Error("Ekspedisi ini tidak menimbulkan biaya, jadi tidak perlu deposit.");
+    if (!["TAMBAH", "KURANGI", "ATUR"].includes(input.mode)) throw new Error("Jenis perubahan deposit tidak dikenal.");
+    const amount = roundRupiah(Number(input.amount));
+    if (!Number.isFinite(amount)) throw new Error("Jumlah tidak valid.");
+    if (input.mode === "ATUR" ? amount < 0 : !(amount > 0)) throw new Error(input.mode === "ATUR" ? "Saldo tujuan tidak boleh negatif." : "Jumlah harus lebih dari 0.");
+    const note = (input.note ?? "").trim().slice(0, 300);
+    const db = supabaseServer();
+    const balance = await readEkspedisiBalance(db, ekspedisi);
+    let kind: "CREDIT" | "DEBIT";
+    let delta: number;
+    if (input.mode === "TAMBAH") {
+      kind = "CREDIT";
+      delta = amount;
+    } else if (input.mode === "KURANGI") {
+      kind = "DEBIT";
+      delta = amount;
+      if (delta > balance + 0.5) throw new Error(`Saldo deposit ${ekspedisi} tidak cukup untuk dikurangi (tersedia ${rupiahText(balance)}).`);
+    } else {
+      delta = roundRupiah(amount - balance);
+      if (Math.abs(delta) < 0.5) throw new Error(`Saldo deposit ${ekspedisi} sudah ${rupiahText(balance)}.`);
+      kind = delta > 0 ? "CREDIT" : "DEBIT";
+      delta = Math.abs(delta);
+    }
+    const id = await nextReadableId("EDP");
+    const label = input.mode === "TAMBAH" ? "Tambah deposit" : input.mode === "KURANGI" ? "Kurangi deposit" : `Atur saldo ke ${rupiahText(amount)}`;
+    const { error } = await db.from("ekspedisi_deposits").insert({ id, ekspedisi, kind, amount: delta, note: note || label, created_by: actor.actorName });
+    if (error) throw new Error(error.message.includes("ekspedisi_deposits") ? DEPOSIT_TABLE_MISSING : error.message);
+    await logInternalAction(actor, `${label} ekspedisi ${ekspedisi} (${kind === "CREDIT" ? "+" : "-"}${rupiahText(delta)})`, "ekspedisi_deposits", id);
+  });
+}
+
+/** Procurement: lunasi invoice ekspedisi yang sudah tervalidasi (DRAFT, nota ada) dengan memotong saldo deposit ekspedisinya. Saldo cukup = PAID seluruhnya; saldo kurang =
+ *  dipakai sebagian, invoice otomatis diajukan ke Finance dengan sisanya. */
+export async function payEkspedisiInvoiceWithDepositAction(key: string): Promise<ActionResult<{ paidFully: boolean; used: number; sisa: number }>> {
+  return toActionResult(async () => {
+    const actor = await requireInternalRoleWithActor("procurement", "update");
+    const db = supabaseServer();
+    const rows = await loadEkspedisiGroup(db, key);
+    const inv = rows[0].ekspedisi_invoice;
+    if (!inv) throw new Error("Simpan (validasi) dulu biaya ekspedisi resi ini sebelum dilunasi.");
+    if (inv.status !== "DRAFT") throw new Error(inv.status === "PAID" ? "Invoice ini sudah dibayar." : "Invoice ini sudah diajukan ke Finance.");
+    if (!(inv.biaya > 0)) throw new Error("Biaya invoice ini belum diisi.");
+    const notaCount = await countEkspedisiFiles(db, "NOTA", key);
+    if (notaCount === 0) throw new Error("Upload nota/lampiran ekspedisi dulu sebelum dilunasi.");
+    const ekspedisi = rows[0].ekspedisi;
+    const balance = await readEkspedisiBalance(db, ekspedisi);
+    if (balance < 0.5) throw new Error(`Saldo deposit ${ekspedisi} kosong.`);
+    const used = roundRupiah(Math.min(balance, inv.biaya));
+    const paidFully = used >= inv.biaya - 0.5;
+    const debitId = await nextReadableId("EDP");
+    const { error: insErr } = await db.from("ekspedisi_deposits").insert({
+      id: debitId,
+      ekspedisi,
+      kind: "DEBIT",
+      amount: used,
+      source_key: key,
+      note: `Dipakai ${paidFully ? "melunasi" : "membayar sebagian"} invoice ekspedisi resi ${inv.noResi}.`,
+      created_by: actor.actorName,
+    });
+    if (insErr) throw new Error(insErr.message.includes("ekspedisi_deposits") ? DEPOSIT_TABLE_MISSING : insErr.message);
+    const at = nowIso();
+    const next: EkspedisiInvoice = paidFully
+      ? { ...inv, status: "PAID", notaCount, depositUsed: inv.biaya, paidVia: "DEPOSIT", submittedBy: actor.actorName, submittedAt: at, paidBy: actor.actorName, paidAt: at }
+      : { ...inv, status: "SUBMITTED", notaCount, depositUsed: used, submittedBy: actor.actorName, submittedAt: at };
+    try {
+      await writeEkspedisiInvoice(db, rows.map((r) => r.id), next);
+    } catch (err) {
+      await db.from("ekspedisi_deposits").delete().eq("id", debitId);
+      throw err;
+    }
+    const sisa = paidFully ? 0 : roundRupiah(inv.biaya - used);
+    await logInternalAction(actor, `${paidFully ? "Lunasi" : "Bayar sebagian"} invoice ekspedisi resi ${inv.noResi} dengan deposit ${ekspedisi} (${rupiahText(used)})`, "delivery_kolis", key);
+    if (!paidFully) await insertNotification(notif(`Invoice ekspedisi resi ${inv.noResi} menunggu pembayaran Finance: sisa ${rupiahText(sisa)} (deposit ${rupiahText(used)} sudah dipotong dari biaya ${rupiahText(inv.biaya)})`, ["finance"]));
+    return { paidFully, used, sisa };
   });
 }
 
