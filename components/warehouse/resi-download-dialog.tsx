@@ -53,21 +53,25 @@ export function ResiDownloadDialog({
   const [koliOff, setKoliOff] = useState<Record<string, Set<string>>>({});
   const [koliOpen, setKoliOpen] = useState<Set<string>>(() => new Set());
 
+  // Koli dipisah per MRP (owner 2026-12-15): satu resi bisa memuat koli bernomor sama dari MRP berbeda (mis. koli 61 W45 dan koli 61 W43), jadi kuncinya nomor koli + MRP.
+  const koliKeyOf = (it: { noKoli?: string; deliveryKoliId: string; mrpId?: string }) => `${it.noKoli ?? it.deliveryKoliId}\u0001${it.mrpId ?? ""}`;
   const koliList = (g: WarehouseReceivableGroup) => {
-    const m = new Map<string, number>();
+    const m = new Map<string, { koli: string; mrp: string; pcs: number }>();
     for (const it of g.items) {
-      const k = it.noKoli ?? it.deliveryKoliId;
-      m.set(k, (m.get(k) ?? 0) + it.qty);
+      const key = koliKeyOf(it);
+      const cur = m.get(key);
+      if (cur) cur.pcs += it.qty;
+      else m.set(key, { koli: it.noKoli ?? it.deliveryKoliId, mrp: it.mrpId ?? "", pcs: it.qty });
     }
     return Array.from(m.entries())
-      .map(([koli, pcs]) => ({ koli, pcs }))
-      .sort((a, b) => byText(a.koli, b.koli));
+      .map(([key, v]) => ({ key, ...v }))
+      .sort((a, b) => byText(a.koli, b.koli) || byText(a.mrp, b.mrp));
   };
   /** Grup yang benar-benar diunduh: item koli yang dilepas dibuang. Tanpa `pickKoli` atau tanpa koli dilepas = grup apa adanya. */
   const effective = (g: WarehouseReceivableGroup): WarehouseReceivableGroup => {
     const offSet = pickKoli ? koliOff[g.resiGroupId] : undefined;
     if (!offSet || offSet.size === 0) return g;
-    const items = g.items.filter((it) => !offSet.has(it.noKoli ?? it.deliveryKoliId));
+    const items = g.items.filter((it) => !offSet.has(koliKeyOf(it)));
     const keep = new Set(items.map((it) => it.deliveryKoliId));
     return { ...g, items, koliIds: g.koliIds.filter((id) => keep.has(id)), totalQty: items.reduce((s, it) => s + it.qty, 0) };
   };
@@ -97,10 +101,10 @@ export function ResiDownloadDialog({
   };
 
   /** Lepas/pasang satu koli dari satu resi; memasang koli pada resi yang belum dicentang mencentang resinya, melepas koli terakhir melepas centang resinya. */
-  function toggleKoli(g: WarehouseReceivableGroup, koli: string) {
+  function toggleKoli(g: WarehouseReceivableGroup, koliKey: string) {
     const cur = new Set(koliOff[g.resiGroupId] ?? []);
-    if (cur.has(koli)) cur.delete(koli);
-    else cur.add(koli);
+    if (cur.has(koliKey)) cur.delete(koliKey);
+    else cur.add(koliKey);
     setKoliOff({ ...koliOff, [g.resiGroupId]: cur });
     const nextOff = new Set(off);
     if (cur.size >= koliList(g).length) nextOff.add(g.resiGroupId);
@@ -108,7 +112,7 @@ export function ResiDownloadDialog({
     setOff(nextOff);
   }
   function setAllKoli(g: WarehouseReceivableGroup, on: boolean) {
-    setKoliOff({ ...koliOff, [g.resiGroupId]: on ? new Set() : new Set(koliList(g).map((k) => k.koli)) });
+    setKoliOff({ ...koliOff, [g.resiGroupId]: on ? new Set() : new Set(koliList(g).map((k) => k.key)) });
     const nextOff = new Set(off);
     if (on) nextOff.delete(g.resiGroupId);
     else nextOff.add(g.resiGroupId);
@@ -260,9 +264,12 @@ export function ResiDownloadDialog({
                         </label>
                         <div className="grid grid-cols-2 gap-x-3">
                           {kl.map((k) => (
-                            <label key={k.koli} className="flex cursor-pointer items-center gap-2 py-1">
-                              <Checkbox checked={!offKoli.has(k.koli)} onChange={() => toggleKoli(g, k.koli)} />
-                              <span className="min-w-0 flex-1 font-sans text-[11.5px] text-[#31414F]">Koli {k.koli}</span>
+                            <label key={k.key} className="flex cursor-pointer items-center gap-2 py-1">
+                              <Checkbox checked={!offKoli.has(k.key)} onChange={() => toggleKoli(g, k.key)} />
+                              <span className="min-w-0 flex-1 font-sans text-[11.5px] text-[#31414F]">
+                                Koli {k.koli}
+                                {k.mrp && g.mrpIds.length > 1 && <span className="font-semibold text-text-muted"> ({k.mrp})</span>}
+                              </span>
                               <span className="flex-none font-mono text-[10.5px] text-text-muted">{k.pcs.toLocaleString("id-ID")} pcs</span>
                             </label>
                           ))}

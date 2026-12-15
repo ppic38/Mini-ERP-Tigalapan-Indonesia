@@ -447,7 +447,8 @@ export default function WarehousePenerimaanPage() {
           // Item (MOKA): warna memakai nama di Master Data SKU lewat Mapping Warna (mis. FUCHSIA 24S -> FANTA 24S). Nama item (Master SKU) dicari dengan nama warna ERP lalu nama warna SKU (`itemNameOf`).
           const itemMoka = mokaItemName(it.warna, it.usia, it.lengan, it.size);
           const itemName = itemNameOf(it);
-          const key = [noKoli, itemName, type].join("|");
+          // MRP ikut jadi kunci (owner 2026-12-15): koli bernomor sama dari MRP berbeda dalam satu resi tidak boleh dijumlahkan jadi satu baris.
+          const key = [noKoli, it.mrpId ?? "", itemName, type].join("|");
           const cur = merged.get(key);
           if (cur) cur.qty += it.qty;
           else merged.set(key, { noKoli, itemName, itemMoka, qty: it.qty, type, hppPerItem: null });
