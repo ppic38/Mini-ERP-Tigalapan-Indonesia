@@ -4,11 +4,10 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatPcs, type WarehouseReceivableGroup } from "@/lib/mrp/derive";
-
-const koliOf = (it: WarehouseReceivableGroup["items"][number]) => it.noKoli ?? it.deliveryKoliId;
+import { koliPickKey, koliPickLabel } from "@/lib/mrp/koliPick";
 
 /** Popup "Download Excel" di rincian satu resi (owner 2026-11-16): pilih unduh SELURUH koli resi ini atau hanya koli tertentu (boleh lebih dari satu).
- *  `onDownload(null)` = seluruh koli; `onDownload(["7"])` = hanya koli 7. */
+ *  `onDownload(null)` = seluruh koli; selain itu daftar kunci koli (nomor koli + MRP, lihat koliPick.ts), supaya koli bernomor sama dari MRP berbeda dipilih terpisah (owner 2026-12-15). */
 export function KoliDownloadDialog({
   group,
   onDownload,
@@ -36,11 +35,10 @@ export function KoliDownloadDialog({
   }, [onClose]);
 
   const options = useMemo(() => {
-    const byKoli = new Map<string, { pcs: number; lines: number; mrps: Set<string> }>();
+    const byKoli = new Map<string, { pcs: number; lines: number }>();
     for (const it of group.items) {
-      const k = koliOf(it);
-      const cur = byKoli.get(k) ?? { pcs: 0, lines: 0, mrps: new Set<string>() };
-      if (it.mrpId) cur.mrps.add(it.mrpId);
+      const k = koliPickKey(it);
+      const cur = byKoli.get(k) ?? { pcs: 0, lines: 0 };
       cur.pcs += it.qty;
       cur.lines += 1;
       byKoli.set(k, cur);
@@ -100,8 +98,7 @@ export function KoliDownloadDialog({
                 <label key={o.koli} className="flex cursor-pointer items-center gap-2 border-b border-[#EEF1F4] px-3 py-2 last:border-b-0 hover:bg-[#FAFBFC]">
                   <Checkbox checked={picked.has(o.koli)} onChange={() => toggle(o.koli)} />
                   <span className="min-w-0 flex-1 font-sans text-[12px] font-medium text-[#31414F]">
-                    Koli {o.koli}
-                    {group.mrpIds.length > 1 && <span className="ml-2 font-semibold text-info-fg">{Array.from(o.mrps).join(", ")}</span>}
+                    Koli {koliPickLabel(o.koli, group.mrpIds.length > 1)}
                   </span>
                   <span className="flex-none font-mono text-[11px] text-text-muted">{formatPcs(o.pcs)} pcs</span>
                 </label>

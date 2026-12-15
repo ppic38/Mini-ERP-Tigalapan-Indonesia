@@ -1,5 +1,6 @@
 import type { CellFormulaValue, CellValue as XlsxCellValue, Workbook, Worksheet } from "exceljs";
 import { VENDOR_PRODUKSI } from "./seed";
+import { koliPickKey, koliPickLabel } from "./koliPick";
 import { mokaItemName, warnaWithUsia, type WarehouseReceivableGroup } from "./derive";
 
 // Unduh Excel per resi (Warehouse > Penerimaan, owner 2026-11-04): satu file per batch pengiriman (resi) berisi dua sheet --
@@ -113,12 +114,15 @@ export async function buildResiWorkbook(group: WarehouseReceivableGroup, opts: R
 
   // Baris item: koli (angka dulu), warna, lengan, size, lalu jenis (FG, Rework, Reject).
   const kindRank = (k: string) => (k === "FG" ? 0 : k === "REWORK" ? 1 : 2);
+  // `opts.koli` = kunci koli (nomor koli + MRP, lihat koliPick.ts): koli bernomor sama dari MRP berbeda dipilih dan ditulis terpisah.
+  const multiMrp = group.mrpIds.length > 1;
   const koliPicked = opts.koli && opts.koli.length > 0 ? new Set(opts.koli) : null;
-  const scoped = koliPicked ? group.items.filter((it) => koliPicked.has(koliOf(it))) : group.items;
-  const koliLabel = koliPicked ? Array.from(koliPicked).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true })).join(", ") : "";
+  const scoped = koliPicked ? group.items.filter((it) => koliPicked.has(koliPickKey(it))) : group.items;
+  const koliLabel = koliPicked ? Array.from(koliPicked).map((k) => koliPickLabel(k, multiMrp)).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true })).join(", ") : "";
   const items = mergeResiItems(scoped).sort(
     (a, b) =>
       (a.noKoli ?? a.deliveryKoliId).localeCompare(b.noKoli ?? b.deliveryKoliId, "id-ID", { numeric: true }) ||
+      (a.mrpId ?? "").localeCompare(b.mrpId ?? "", "id-ID", { numeric: true }) ||
       a.warna.localeCompare(b.warna, "id-ID") ||
       cmpLengan(a.lengan, b.lengan) ||
       cmpSize(a.size, b.size) ||
@@ -195,7 +199,7 @@ export async function buildResiWorkbook(group: WarehouseReceivableGroup, opts: R
     if (nilai != null) totalNilai += nilai;
     const note = it.kind === "REJECT" ? "Reject (tanpa HPP)" : hpp == null ? "HPP belum tersedia" : it.sementara ? "Estimasi" : "";
     const vals: CellValue[] = [
-      "Koli " + (it.noKoli ?? it.deliveryKoliId),
+      "Koli " + (it.noKoli ?? it.deliveryKoliId) + (multiMrp && it.mrpId ? ` (${it.mrpId})` : ""),
       warnaWithUsia(it.warna, it.usia),
       itemMokaOf(it.warna, it.usia, it.lengan, it.size),
       lenganLabel(it.lengan),

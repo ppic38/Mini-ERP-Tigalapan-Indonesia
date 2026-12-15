@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { exportResiExcel } from "@/lib/mrp/exportResiExcel";
+import { koliPickKey, koliPickLabel, koliPickTag } from "@/lib/mrp/koliPick";
 import { exportResiTemplateExcel, type ResiSheet, type ResiSheetRow } from "@/lib/mrp/exportResiTemplateExcel";
 import { ResiDownloadDialog } from "@/components/warehouse/resi-download-dialog";
 import { MokaPoDialog, MOKA_PO_NOTE, useMokaPoForm } from "@/components/warehouse/moka-po-dialog";
@@ -28,10 +29,11 @@ function PoKoliDialog({ group, itemSellingPrices, onClose }: { group: WarehouseR
   /** `kolis` null = seluruh koli. */
   async function download(kolis: string[] | null) {
     mokaForm.save();
+    // `kolis` = kunci koli (nomor koli + MRP, lihat koliPick.ts), jadi koli bernomor sama dari MRP berbeda ikut atau tidak ikut sendiri-sendiri.
     const picked = kolis && kolis.length > 0 ? new Set(kolis) : null;
-    const scoped: WarehouseReceivableGroup = picked ? { ...group, items: group.items.filter((it) => picked.has(it.noKoli ?? it.deliveryKoliId)) } : group;
+    const scoped: WarehouseReceivableGroup = picked ? { ...group, items: group.items.filter((it) => picked.has(koliPickKey(it))) } : group;
     const safe = String(group.noResi ?? group.resiGroupId);
-    const tag = picked ? `${safe}-Koli-${Array.from(picked).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).join("-")}` : safe;
+    const tag = picked ? `${safe}-Koli-${Array.from(picked).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(koliPickTag).join("-")}` : safe;
     await runMokaPoDownload(itemSellingPrices, [scoped], mokaForm.supplier, mokaForm.template!.text, tag);
   }
   return <KoliDownloadDialog group={group} title="Download PO (Import Moka) Resi" note={MOKA_PO_NOTE} extraFields={mokaForm.fields} extraReady={mokaForm.ready} onDownload={download} onClose={onClose} />;
@@ -72,10 +74,11 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
   const anyEstimasi = hppItems.some((it) => it.sementara);
   const totalHppQty = hppItems.reduce((s, it) => s + it.qty, 0);
   const totalHppNilai = hppItems.reduce((s, it) => s + it.qty * it.hppPerItem, 0);
-  const koliOptions = Array.from(new Set(group.items.map((it) => it.noKoli ?? it.deliveryKoliId))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  // Pilihan koli = nomor koli + MRP (owner 2026-12-15): koli 61 W45 dan koli 61 W43 adalah dua pilihan.
+  const koliOptions = Array.from(new Set(group.items.map(koliPickKey))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const hppQuery = hppFilter.replace(/[^0-9]/g, "");
   const visibleItems = group.items.filter((it) => {
-    if (koliFilter && (it.noKoli ?? it.deliveryKoliId) !== koliFilter) return false;
+    if (koliFilter && koliPickKey(it) !== koliFilter) return false;
     if (hppQuery && !(hasHpp(it) && String(Math.round(it.hppPerItem)).includes(hppQuery))) return false;
     return true;
   });
@@ -97,15 +100,13 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
           };
         })
     : [{ mrpId: "", items: visibleItems, kolis: [] as string[], qtyAll: 0, nilai: 0 }];
-  /** Nomor MRP milik sebuah nomor koli, untuk label di pilihan koli (hanya resi multi MRP). */
-  const mrpOfKoli = (noKoli: string) => (multiMrp ? Array.from(new Set(group.items.filter((it) => koliOf(it) === noKoli).map((it) => it.mrpId ?? ""))).sort(byText).join(", ") : "");
 
   /** `kolis` null = seluruh koli resi; selain itu hanya koli yang dipilih di popup (nama file memuat nomor kolinya). */
   async function handleDownload(kolis: string[] | null) {
     setError("");
     try {
       const safe = String(group.noResi ?? group.resiGroupId).replace(/[^A-Za-z0-9_-]+/g, "_");
-      const koliPart = kolis && kolis.length > 0 ? "-Koli-" + kolis.map((k) => k.replace(/[^A-Za-z0-9_-]+/g, "_")).join("-") : "";
+      const koliPart = kolis && kolis.length > 0 ? "-Koli-" + kolis.map((k) => koliPickTag(k).replace(/[^A-Za-z0-9_-]+/g, "_")).join("-") : "";
       await exportResiExcel(group, `Resi-${safe}${koliPart}.xlsx`, { kategoriOf: skuKategoriLookup(itemSellingPrices), koli: kolis ?? undefined });
     } catch (err) {
       setError("Gagal membuat file Excel: " + (err instanceof Error ? err.message : String(err)));
@@ -165,8 +166,7 @@ function ReceivableGroupPanel({ group }: { group: WarehouseReceivableGroup }) {
           <option value="">Semua nomor koli</option>
           {koliOptions.map((k) => (
             <option key={k} value={k}>
-              Koli {k}
-              {mrpOfKoli(k) && ` · ${mrpOfKoli(k)}`}
+              Koli {koliPickLabel(k, multiMrp)}
             </option>
           ))}
         </select>
