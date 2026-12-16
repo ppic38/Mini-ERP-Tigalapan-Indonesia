@@ -2462,7 +2462,11 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     return report;
   },
   reassignMaterialToSupplier: async (poId, warna, lengan, moveQty, newSupplier, reason) => {
-    await actions.reassignMaterialToSupplierAction(poId, warna, lengan, moveQty, newSupplier, reason);
+    try {
+      unwrapAction(await actions.reassignMaterialToSupplierAction(poId, warna, lengan, moveQty, newSupplier, reason));
+    } catch (err) {
+      notifyError("Gagal mengalihkan supplier. " + (err instanceof Error ? err.message : String(err)));
+    }
     backgroundRefresh();
   },
   setRollSafety: async (items, mode, opts) => {

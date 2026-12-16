@@ -4645,6 +4645,20 @@ async function writeAduanCut(db: SupabaseClient, cuts: AduanCut[], sign: 1 | -1)
   }
 }
 
+/** Roll yang boleh ditutup/dialihkan: paling banyak sisa warna yang belum diinvoice. Sisa 0 ditolak --
+ *  tampilan yang belum dimuat ulang tidak boleh memotong roll lagi (roll_count jadi minus). */
+function closableRolls(requested: number, remaining: number, warna: string, lengan: Lengan): number {
+  if (!(remaining > 0)) throw new Error(`Tidak ada sisa roll ${warna} · ${lengan} di PO ini (sudah ditutup atau sudah dibuatkan PV). Muat ulang halaman.`);
+  return Math.min(Math.max(1, requested), remaining);
+}
+
+/** Tulis roll warna hanya kalau belum berubah sejak dibaca, supaya dua proses bersamaan tidak memotong dua kali. */
+async function claimColorRolls(db: SupabaseClient, poId: string, warna: string, lengan: Lengan, from: number, to: number): Promise<void> {
+  const { data, error } = await db.from("material_po_color_breakdown").update({ roll_count: to }).eq("material_po_id", poId).eq("warna", warna).eq("lengan", lengan).eq("roll_count", from).select("id");
+  if (error) throw new Error(`Gagal memperbarui roll PO Material: ${error.message}`);
+  if (!data || data.length === 0) throw new Error("PO ini baru saja diubah. Muat ulang halaman lalu coba lagi.");
+}
+
 export async function closePoWithReasonAction(poId: string, reason: string, warna: string, lengan: Lengan, closeQty: number): Promise<ActionResult<void>> {
   return toActionResultKeepAuth(async () => {
     const closer = await requireInternalRoleWithActor("procurement", "update");
@@ -4658,7 +4672,7 @@ export async function closePoWithReasonAction(poId: string, reason: string, warn
     if (!colorEntry) return;
     const invoicedForColor = po.invoicedByColor[colorKey] ?? 0;
     const colorRemaining = colorEntry.rollCount - invoicedForColor;
-    const qty = Math.max(1, Math.min(closeQty, colorRemaining));
+    const qty = closableRolls(closeQty, colorRemaining, warna, lengan);
 
     const newColorBreakdown = po.colorBreakdown.map((c) => (c.warna === warna && c.lengan === lengan ? { ...c, rollCount: c.rollCount - qty } : c));
     const newRollCount = po.rollCount - qty;
@@ -4674,7 +4688,7 @@ export async function closePoWithReasonAction(poId: string, reason: string, warn
     const aduanCut = planAduanCut(await aduanCutRows(db, po.mrpId, po.vendorProduksi, warna, lengan, aduanRows), qty);
     const pcsRemoved = aduanCut.reduce((s, c) => s + c.pcs, 0);
 
-    await db.from("material_po_color_breakdown").update({ roll_count: newColorBreakdown.find((c) => c.warna === warna && c.lengan === lengan)!.rollCount }).eq("material_po_id", poId).eq("warna", warna).eq("lengan", lengan);
+    await claimColorRolls(db, poId, warna, lengan, colorEntry.rollCount, colorEntry.rollCount - qty);
     await db
       .from("material_pos")
       .update({ roll_count: newRollCount, amount: materialAmountForPo(hargaKain, hargaKainPks, po.supplier, newColorBreakdown), status: fullyClosed ? "CANCELLED" : po.status })
@@ -4869,63 +4883,65 @@ export async function reopenMaterialPoClosureAction(closureId: string): Promise<
   });
 }
 
-export async function reassignMaterialToSupplierAction(poId: string, warna: string, lengan: Lengan, moveQty: number, newSupplier: string, reason: string): Promise<void> {
-  const submitter = await requireInternalRoleWithActor("procurement", "update");
-  const db = supabaseServer();
-  const po = await fetchOneMaterialPo(db, poId);
-  if (!po) return;
-  const colorKey = `${warna}|${lengan}`;
-  const colorEntry = po.colorBreakdown.find((c) => c.warna === warna && c.lengan === lengan);
-  if (!colorEntry) return;
-  const invoicedForColor = po.invoicedByColor[colorKey] ?? 0;
-  const colorRemaining = colorEntry.rollCount - invoicedForColor;
-  const qty = Math.max(1, Math.min(moveQty, colorRemaining));
+export async function reassignMaterialToSupplierAction(poId: string, warna: string, lengan: Lengan, moveQty: number, newSupplier: string, reason: string): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    const submitter = await requireInternalRoleWithActor("procurement", "update");
+    const db = supabaseServer();
+    const po = await fetchOneMaterialPo(db, poId);
+    if (!po) return;
+    const colorKey = `${warna}|${lengan}`;
+    const colorEntry = po.colorBreakdown.find((c) => c.warna === warna && c.lengan === lengan);
+    if (!colorEntry) return;
+    const invoicedForColor = po.invoicedByColor[colorKey] ?? 0;
+    const colorRemaining = colorEntry.rollCount - invoicedForColor;
+    const qty = closableRolls(moveQty, colorRemaining, warna, lengan);
 
-  const newColorBreakdown = po.colorBreakdown.map((c) => (c.warna === warna && c.lengan === lengan ? { ...c, rollCount: c.rollCount - qty } : c));
-  const newRollCount = po.rollCount - qty;
-  const fullyClosed = newRollCount <= po.invoicedRolls;
+    const newColorBreakdown = po.colorBreakdown.map((c) => (c.warna === warna && c.lengan === lengan ? { ...c, rollCount: c.rollCount - qty } : c));
+    const newRollCount = po.rollCount - qty;
+    const fullyClosed = newRollCount <= po.invoicedRolls;
 
-  const { hargaKain, hargaKainPks } = await fetchHargaTables(db);
-  const newPoColorBreakdown = [{ warna, lengan, rollCount: qty, entitas: colorEntry.entitas ?? po.entity }];
-  const newPoId = await nextPoDisplayId("material_pos", "PO-SUP", [po.mrpId, po.vendorProduksi, newSupplier]);
-  const newPoAmount = materialAmountForPo(hargaKain, hargaKainPks, newSupplier, newPoColorBreakdown);
+    const { hargaKain, hargaKainPks } = await fetchHargaTables(db);
+    const newPoColorBreakdown = [{ warna, lengan, rollCount: qty, entitas: colorEntry.entitas ?? po.entity }];
+    const newPoId = await nextPoDisplayId("material_pos", "PO-SUP", [po.mrpId, po.vendorProduksi, newSupplier]);
+    const newPoAmount = materialAmountForPo(hargaKain, hargaKainPks, newSupplier, newPoColorBreakdown);
 
-  await db.from("material_po_color_breakdown").update({ roll_count: newColorBreakdown.find((c) => c.warna === warna && c.lengan === lengan)!.rollCount }).eq("material_po_id", poId).eq("warna", warna).eq("lengan", lengan);
-  await db
-    .from("material_pos")
-    .update({ roll_count: newRollCount, amount: materialAmountForPo(hargaKain, hargaKainPks, po.supplier, newColorBreakdown), status: fullyClosed ? "CANCELLED" : po.status })
-    .eq("id", poId);
+    await claimColorRolls(db, poId, warna, lengan, colorEntry.rollCount, colorEntry.rollCount - qty);
+    await db
+      .from("material_pos")
+      .update({ roll_count: newRollCount, amount: materialAmountForPo(hargaKain, hargaKainPks, po.supplier, newColorBreakdown), status: fullyClosed ? "CANCELLED" : po.status })
+      .eq("id", poId);
 
-  // PO pengganti supplier ikut Matriks Approval PO (migration 0055) -- pengajuan ulang oleh Procurement.
-  const newSupplierTotal = (await materialSupplierTotal(db, po.mrpId, newSupplier)) + newPoAmount;
-  const newPoApproval = initialApprovalFields(newPoAmount, new Date().toISOString(), submitter.actorName, newSupplierTotal);
-  await db.from("material_pos").insert({
-    id: newPoId,
-    mrp_id: po.mrpId,
-    vendor_produksi: po.vendorProduksi,
-    supplier: newSupplier,
-    warna,
-    lengan,
-    roll_count: qty,
-    available_rolls: qty,
-    invoiced_rolls: 0,
-    amount: newPoAmount,
-    entity: colorEntry.entitas ?? po.entity,
-    status: "WAITING_INVOICE",
-    approved: false,
-    days_since_po: 0,
-    approval_level: newPoApproval.approvalLevel,
-    approval_log: newPoApproval.approvalLog,
-    approval_submitted_at: newPoApproval.approvalSubmittedAt,
+    // PO pengganti supplier ikut Matriks Approval PO (migration 0055) -- pengajuan ulang oleh Procurement.
+    const newSupplierTotal = (await materialSupplierTotal(db, po.mrpId, newSupplier)) + newPoAmount;
+    const newPoApproval = initialApprovalFields(newPoAmount, new Date().toISOString(), submitter.actorName, newSupplierTotal);
+    await db.from("material_pos").insert({
+      id: newPoId,
+      mrp_id: po.mrpId,
+      vendor_produksi: po.vendorProduksi,
+      supplier: newSupplier,
+      warna,
+      lengan,
+      roll_count: qty,
+      available_rolls: qty,
+      invoiced_rolls: 0,
+      amount: newPoAmount,
+      entity: colorEntry.entitas ?? po.entity,
+      status: "WAITING_INVOICE",
+      approved: false,
+      days_since_po: 0,
+      approval_level: newPoApproval.approvalLevel,
+      approval_log: newPoApproval.approvalLog,
+      approval_submitted_at: newPoApproval.approvalSubmittedAt,
+    });
+    await db.from("material_po_color_breakdown").insert({ material_po_id: newPoId, warna, lengan, roll_count: qty, entitas: colorEntry.entitas ?? po.entity });
+    if (newPoApproval.approvalLevel === 1) await finalizeMaterialPo(db, newPoId);
+
+    await recordMaterialPoClosure(db, po, { warna, lengan, rolls: qty, reason, newSupplier, actor: submitter.actorName });
+
+    await insertNotification(
+      notif(`PO ${poId} (${warna} · ${lengan}, ${qty} roll) dialihkan dari supplier ${po.supplier} ke ${newSupplier} — alasan: ${reason}. PO material baru ${newPoId} menunggu approval (Level ${newPoApproval.approvalLevel}).`, ["procurement"])
+    );
   });
-  await db.from("material_po_color_breakdown").insert({ material_po_id: newPoId, warna, lengan, roll_count: qty, entitas: colorEntry.entitas ?? po.entity });
-  if (newPoApproval.approvalLevel === 1) await finalizeMaterialPo(db, newPoId);
-
-  await recordMaterialPoClosure(db, po, { warna, lengan, rolls: qty, reason, newSupplier, actor: submitter.actorName });
-
-  await insertNotification(
-    notif(`PO ${poId} (${warna} · ${lengan}, ${qty} roll) dialihkan dari supplier ${po.supplier} ke ${newSupplier} — alasan: ${reason}. PO material baru ${newPoId} menunggu approval (Level ${newPoApproval.approvalLevel}).`, ["procurement"])
-  );
 }
 
 export async function receiveRawMaterialAddBuyAction(invoiceId: string, addBuyId: string): Promise<void> {
