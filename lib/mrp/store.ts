@@ -23,6 +23,7 @@ import type {
   Usia,
   VendorDepositEntry,
   EkspedisiDepositEntry,
+  MaterialPoClosure,
   VendorInvoice,
   VendorInvoiceAdjustmentKind,
   WarehouseReceipt,
@@ -275,6 +276,8 @@ export type FlowState = {
   vendorDeposits: VendorDepositEntry[];
   /** Ledger saldo Deposit Ekspedisi (migration 0100), lihat EkspedisiDepositEntry di types.ts. */
   ekspedisiDeposits: EkspedisiDepositEntry[];
+  /** Riwayat PO Material ditutup / dialihkan (migration 0101). */
+  materialPoClosures: MaterialPoClosure[];
   /** Keyed by ProductionBatch.id — resolusi alert yield <99% (lihat productionYieldAlertsList di
    *  derive.ts), ditindaklanjuti dari portal internal Produksi (bukan Procurement). */
   productionYieldResolutions: Record<string, ProductionYieldResolution>;
@@ -693,6 +696,7 @@ const emptyState: FlowState = {
   materialClaimHistory: [],
   vendorDeposits: [],
   ekspedisiDeposits: [],
+  materialPoClosures: [],
   productionYieldResolutions: {},
   hargaMaklon: [],
   hargaKain: [],

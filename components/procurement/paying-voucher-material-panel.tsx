@@ -15,7 +15,7 @@ import { downpaymentForInvoice, formatDate, formatDateTime, formatRupiah, invoic
 import { pvStatusMaterial, type PvStatus } from "@/lib/mrp/flowStatus";
 import { useMrpStore } from "@/lib/mrp/store";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
-import type { MaterialPO, RawMaterialInvoice } from "@/lib/mrp/types";
+import type { MaterialPO, MaterialPoClosure, RawMaterialInvoice } from "@/lib/mrp/types";
 // Item 2.8: getInvoicePaymentProofAction dipanggil langsung (bukan lewat store), sama pola dengan
 // "Lampiran Invoice" di atas -- Procurement cuma BACA bukti ini untuk diserahkan ke vendor
 // material, tidak ada kontrol upload di sisi Procurement.
@@ -92,6 +92,7 @@ function viewPaymentProof(invoiceId: string) {
  *  terasa satu keluarga desain. */
 export function PayingVoucherMaterialPanel() {
   const materialPOs = useMrpStore((s) => s.materialPOs);
+  const materialPoClosures = useMrpStore((s) => s.materialPoClosures);
   const invoices = useMrpStore((s) => s.invoices);
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const bookInvoice = useMrpStore((s) => s.bookInvoice);
@@ -302,6 +303,38 @@ export function PayingVoucherMaterialPanel() {
     },
   ];
 
+  // Riwayat PO Material yang ditutup / dialihkan (owner 2026-12-16, migration 0101). Terbaru di atas; baris lama (dari notifikasi) tanpa tanggal.
+  const closures = [...materialPoClosures].sort(
+    (a, b) => (b.mrpId ?? "").localeCompare(a.mrpId ?? "", "id-ID", { numeric: true }) || (b.closedAt ?? "").localeCompare(a.closedAt ?? "") || a.materialPoId.localeCompare(b.materialPoId)
+  );
+  const closureVendor = (c: MaterialPoClosure) => (c.vendorProduksi ? vendorName(c.vendorProduksi) : "—");
+  const closureJenis = (c: MaterialPoClosure) => (c.newSupplier ? "Dialihkan" : "Ditutup");
+  const closurePoNo = (c: MaterialPoClosure) => poDisplayNo(c.materialPoId, materialPOs.find((p) => p.id === c.materialPoId)?.entity ?? "");
+  const closureFilters: FilterDef<MaterialPoClosure>[] = [
+    { label: "No. MRP", options: uniqSorted(closures.map((c) => c.mrpId ?? "")).reverse(), test: (c, v) => c.mrpId === v },
+    { label: "Supplier", options: uniqSorted(closures.map((c) => supplierOf(c.supplier ?? ""))), test: (c, v) => supplierOf(c.supplier ?? "") === v },
+    { label: "Vendor", options: uniqSorted(closures.map(closureVendor)), test: (c, v) => closureVendor(c) === v },
+    { label: "Jenis", options: ["Ditutup", "Dialihkan"], test: (c, v) => closureJenis(c) === v },
+  ];
+  const closureColumns: ColumnDef<MaterialPoClosure>[] = [
+    { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((c) => c.mrpId ?? "", "MRP"), render: (c) => <span className="font-mono">{c.mrpId ?? "—"}</span> },
+    { key: "supplier", label: "Supplier", default: true, sortValue: (c) => supplierOf(c.supplier ?? ""), aggregate: (rows) => countWord(rows.map((c) => supplierOf(c.supplier ?? "")), "Supplier"), render: (c) => supplierOf(c.supplier ?? "") },
+    { key: "vendor", label: "Vendor", default: true, sortValue: closureVendor, aggregate: (rows) => countWord(rows.map(closureVendor), "Vendor"), render: closureVendor },
+    { key: "warna", label: "Warna · lengan", default: true, sortValue: (c) => `${c.warna} ${c.lengan}`, render: (c) => `${c.warna} · ${c.lengan}` },
+    { key: "roll", label: "Roll ditutup", default: true, align: "right", aggregate: aggSum((c) => c.rolls, (n) => bold(fmtRoll(n))), render: (c) => <span className="font-mono">{fmtRoll(c.rolls)}</span> },
+    { key: "pcs", label: "Pcs terpotong", default: true, align: "right", aggregate: aggSum((c) => c.pcs ?? 0, (n) => bold(fmtRoll(n))), render: (c) => <span className="font-mono">{c.pcs == null ? "—" : fmtRoll(c.pcs)}</span> },
+    {
+      key: "jenis",
+      label: "Jenis",
+      default: true,
+      sortValue: closureJenis,
+      render: (c) => (c.newSupplier ? `Dialihkan ke ${c.newSupplier}` : "Ditutup"),
+    },
+    { key: "alasan", label: "Alasan", default: true, render: (c) => <span className="font-sans text-[11px]">{c.reason || "—"}</span> },
+    { key: "tanggal", label: "Tanggal", default: true, sortValue: (c) => c.closedAt ?? "", render: (c) => <span className="font-sans text-[11px]">{c.closedAt ? formatDateTime(c.closedAt) : "—"}</span> },
+    { key: "oleh", label: "Oleh", default: true, sortValue: (c) => c.closedBy ?? "", render: (c) => <span className="font-sans text-[11px]">{c.closedBy ?? "—"}</span> },
+  ];
+
   // Status Paying Voucher standar (lib/mrp/flowStatus.ts): Not Paid, Paid, Delivery Material, Receiving Material; label di panel ini lewat `pvLabel`.
   const invStatus = (inv: RawMaterialInvoice) => {
     const label = pvLabel(pvStatusMaterial(inv));
@@ -494,6 +527,23 @@ export function PayingVoucherMaterialPanel() {
           </div>
         </div>
       )}
+
+      <DataTable<MaterialPoClosure>
+        title="Riwayat PO Material ditutup"
+        tidy
+        whiteRows
+        gridScroll
+        nowrap
+        columns={closureColumns}
+        rows={closures}
+        keyOf={(c) => c.id}
+        firstColumnLabel="No PO"
+        firstColumnRender={(c) => <span className="font-mono font-medium" title={c.materialPoId}>{closurePoNo(c)}</span>}
+        filterDefs={closureFilters}
+        defaultGroupBy={["No. MRP", "Supplier"]}
+        search={{ placeholder: "Cari no PO, MRP, supplier, vendor, warna, alasan…", getText: (c) => `${c.materialPoId} ${c.mrpId ?? ""} ${c.supplier ?? ""} ${closureVendor(c)} ${c.warna} ${c.reason ?? ""} ${c.newSupplier ?? ""}` }}
+        emptyText="Belum ada PO material yang ditutup."
+      />
 
       <DataTable<RawMaterialInvoice>
         title="Riwayat Paying Voucher"

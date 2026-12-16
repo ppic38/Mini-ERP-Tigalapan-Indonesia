@@ -4533,8 +4533,37 @@ async function fetchHargaTables(db: SupabaseClient): Promise<{ hargaKain: HargaK
   return { hargaKain, hargaKainPks };
 }
 
+/** Catat riwayat PO Material ditutup / dialihkan (migration 0101). Penutupannya sendiri sudah tersimpan saat ini, jadi kegagalan mencatat (mis. tabel belum dibuat)
+ *  hanya ditulis ke log server, tidak membatalkan aksinya. */
+async function recordMaterialPoClosure(
+  db: ReturnType<typeof supabaseServer>,
+  po: { id: string; mrpId: string; vendorProduksi: string; supplier: string },
+  entry: { warna: string; lengan: Lengan; rolls: number; pcs?: number; reason: string; newSupplier?: string; actor: string }
+): Promise<void> {
+  try {
+    const { error } = await db.from("material_po_closures").insert({
+      id: await nextReadableId("PCL"),
+      material_po_id: po.id,
+      mrp_id: po.mrpId,
+      vendor_produksi: po.vendorProduksi,
+      supplier: po.supplier,
+      warna: entry.warna,
+      lengan: entry.lengan,
+      rolls: entry.rolls,
+      pcs: entry.pcs ?? null,
+      reason: entry.reason,
+      new_supplier: entry.newSupplier ?? null,
+      closed_by: entry.actor,
+      closed_at: new Date().toISOString(),
+    });
+    if (error) console.error("Gagal mencatat riwayat Close PO Material", error.message);
+  } catch (e) {
+    console.error("Gagal mencatat riwayat Close PO Material", e);
+  }
+}
+
 export async function closePoWithReasonAction(poId: string, reason: string, warna: string, lengan: Lengan, closeQty: number): Promise<void> {
-  await requireInternalRole(await requireSession(), "procurement", "update");
+  const closer = await requireInternalRoleWithActor("procurement", "update");
   const db = supabaseServer();
   const po = await fetchOneMaterialPo(db, poId);
   if (!po) return;
@@ -4579,6 +4608,8 @@ export async function closePoWithReasonAction(poId: string, reason: string, warn
       .eq("id", maklon.id);
     await db.from("maklon_po_cancelled_lines").insert({ maklon_po_id: maklon.id, note: reason, rolls: qty, warna, lengan, pcs: pcsRemoved, from_vendor: "Procurement", time: nowClock() });
   }
+
+  await recordMaterialPoClosure(db, po, { warna, lengan, rolls: qty, pcs: pcsRemoved, reason, actor: closer.actorName });
 
   await insertNotification(
     notif(
@@ -4640,6 +4671,8 @@ export async function reassignMaterialToSupplierAction(poId: string, warna: stri
   });
   await db.from("material_po_color_breakdown").insert({ material_po_id: newPoId, warna, lengan, roll_count: qty, entitas: colorEntry.entitas ?? po.entity });
   if (newPoApproval.approvalLevel === 1) await finalizeMaterialPo(db, newPoId);
+
+  await recordMaterialPoClosure(db, po, { warna, lengan, rolls: qty, reason, newSupplier, actor: submitter.actorName });
 
   await insertNotification(
     notif(`PO ${poId} (${warna} · ${lengan}, ${qty} roll) dialihkan dari supplier ${po.supplier} ke ${newSupplier} — alasan: ${reason}. PO material baru ${newPoId} menunggu approval (Level ${newPoApproval.approvalLevel}).`, ["procurement"])

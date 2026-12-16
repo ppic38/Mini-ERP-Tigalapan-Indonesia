@@ -596,6 +596,24 @@ export type EkspedisiOperan = {
   noNota?: string;
 };
 
+/** Satu baris "PO Material ditutup" oleh Procurement (migration 0101): sisa roll satu warna × lengan ditutup, atau dialihkan ke supplier lain (`newSupplier`).
+ *  Baris sebelum migration diisi dari notifikasi, tanpa `closedAt` / `closedBy`. */
+export type MaterialPoClosure = {
+  id: string;
+  materialPoId: string;
+  mrpId?: string;
+  vendorProduksi?: string;
+  supplier?: string;
+  warna: string;
+  lengan: Lengan;
+  rolls: number;
+  pcs?: number;
+  reason?: string;
+  newSupplier?: string;
+  closedBy?: string;
+  closedAt?: string;
+};
+
 export type EkspedisiInvoice = {
   status: EkspedisiInvoiceStatus;
   /** Terisi kalau invoice ini MENGGABUNGKAN lebih dari satu pengiriman (grup resi) vendor yang bernomor resi sama (satu resi fisik yang dicatat vendor beberapa kali).

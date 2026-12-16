@@ -25,6 +25,7 @@ import type {
   RollReceipt,
   VendorDepositEntry,
   EkspedisiDepositEntry,
+  MaterialPoClosure,
   VendorInvoice,
   VendorInvoiceAdjustment,
   VendorInvoiceLine,
@@ -82,6 +83,7 @@ type RawTables = Record<
   | "vendorInvoiceAdjustmentRows"
   | "vendorInvoiceMrpPaymentRows"
   | "ekspedisiDepositRows"
+  | "materialPoClosureRows"
   | "warehouseReceiptRows"
   | "warehouseReceiptKoliRows"
   | "warehouseReceiptItemRows"
@@ -160,6 +162,15 @@ const readEkspedisiDepositRows = async (db: SupabaseClient): Promise<TableResult
   throw new Error(`pembacaan tabel gagal (ekspedisiDepositRows): ${err.message}`);
 };
 
+// Migration 0101 (Riwayat PO Material ditutup): sama seperti deposit, tabel belum ada = kosong.
+const readMaterialPoClosureRows = async (db: SupabaseClient): Promise<TableResult> => {
+  const res = await paged((a, b) => db.from("material_po_closures").select("*").order("id").range(a, b));
+  const err = res.error as { code?: string; message: string } | null;
+  if (!err) return res;
+  if (err.code === "42P01" || err.code === "PGRST205" || /could not find the table|does not exist/i.test(err.message)) return { data: [], error: null };
+  throw new Error(`pembacaan tabel gagal (materialPoClosureRows): ${err.message}`);
+};
+
 async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Promise<RawTables> {
   const [
     mrpRows,
@@ -193,6 +204,7 @@ async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Prom
     vendorInvoiceAdjustmentRows,
     vendorInvoiceMrpPaymentRows,
     ekspedisiDepositRows,
+    materialPoClosureRows,
     warehouseReceiptRows,
     warehouseReceiptKoliRows,
     warehouseReceiptItemRows,
@@ -251,6 +263,7 @@ async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Prom
     paged((a, b) => db.from("vendor_invoice_adjustments").select("*").order("added_at").order("id").range(a, b)),
     readMrpPaymentRows(db),
     readEkspedisiDepositRows(db),
+    readMaterialPoClosureRows(db),
     // Migration 0031 (Portal Warehouse) -- tabel belum tentu ada di environment yang belum
     // di-migrate, `.data ?? []` di bawah gracefully jadi kosong sama seperti tabel opsional lain.
     paged((a, b) => db.from("warehouse_receipts").select("*").order("created_at").order("id").range(a, b)),
@@ -309,6 +322,7 @@ async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Prom
     vendorInvoiceAdjustmentRows,
     vendorInvoiceMrpPaymentRows,
     ekspedisiDepositRows,
+    materialPoClosureRows,
     warehouseReceiptRows,
     warehouseReceiptKoliRows,
     warehouseReceiptItemRows,
@@ -401,6 +415,7 @@ async function fetchFlowRowsFast(db: SupabaseClient, skipMaster: boolean): Promi
     vendorInvoiceAdjustmentRows: wrap("vendor_invoice_adjustments"),
     vendorInvoiceMrpPaymentRows: await readMrpPaymentRows(db),
     ekspedisiDepositRows: await readEkspedisiDepositRows(db),
+    materialPoClosureRows: await readMaterialPoClosureRows(db),
     warehouseReceiptRows: wrap("warehouse_receipts"),
     warehouseReceiptKoliRows: wrap("warehouse_receipt_kolis"),
     warehouseReceiptItemRows: wrap("warehouse_receipt_items"),
@@ -629,6 +644,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
     vendorInvoiceAdjustmentRows,
     vendorInvoiceMrpPaymentRows,
     ekspedisiDepositRows,
+    materialPoClosureRows,
     warehouseReceiptRows,
     warehouseReceiptKoliRows,
     warehouseReceiptItemRows,
@@ -1231,6 +1247,21 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
   }));
 
   // ---- Deposit Ekspedisi (migration 0100) ----
+  const materialPoClosures: MaterialPoClosure[] = (materialPoClosureRows.data ?? []).map((c) => ({
+    id: c.id,
+    materialPoId: c.material_po_id,
+    mrpId: c.mrp_id ?? undefined,
+    vendorProduksi: c.vendor_produksi ?? undefined,
+    supplier: c.supplier ?? undefined,
+    warna: c.warna,
+    lengan: c.lengan,
+    rolls: Number(c.rolls ?? 0),
+    pcs: c.pcs == null ? undefined : Number(c.pcs),
+    reason: c.reason ?? undefined,
+    newSupplier: c.new_supplier ?? undefined,
+    closedBy: c.closed_by ?? undefined,
+    closedAt: c.closed_at ?? undefined,
+  }));
   const ekspedisiDeposits: EkspedisiDepositEntry[] = (ekspedisiDepositRows.data ?? []).map((d) => ({
     id: d.id,
     ekspedisi: d.ekspedisi,
@@ -1385,6 +1416,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
     materialClaimHistory,
     vendorDeposits,
     ekspedisiDeposits,
+    materialPoClosures,
     vendorProduksiList,
     productionYieldResolutions,
     hargaMaklon,
