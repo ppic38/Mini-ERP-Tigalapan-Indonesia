@@ -129,8 +129,8 @@ export const NAV: Record<RoleKey, RoleNav> = {
     items: [
       { label: "PO Produksi Saya", href: "/vendor-maklon/po-produksi" },
       { label: "PO Material Saya", href: "/vendor-maklon/po-material" },
-      { label: "Good Receive", href: "/vendor-maklon/receiving" },
       { label: "Raw Material", href: "/vendor-maklon/raw-material" },
+      { label: "Good Receive", href: "/vendor-maklon/receiving" },
       { label: "Produksi", href: "/vendor-maklon/production" },
       { label: "Pengiriman", href: "/vendor-maklon/pengiriman" },
       { label: "Invoice & Payment", href: "/vendor-maklon/invoice-payment" },
