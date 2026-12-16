@@ -1032,7 +1032,8 @@ export function PaymentPanel() {
       ) : (
         <DataTable
           title="Riwayat Pembayaran"
-          columns={columns}
+          // Dikelompokkan per No MRP, jadi kolom No MRP disembunyikan bawaan (masih bisa dimunculkan lewat "Kolom").
+          columns={columns.map((c) => (c.key === "noMrp" ? { ...c, default: false } : c))}
           rows={historyRows}
           keyOf={(i) => i.id}
           firstColumnLabel="No Invoice (MRP)"
