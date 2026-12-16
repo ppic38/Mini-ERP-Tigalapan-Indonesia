@@ -32,6 +32,8 @@ from (
 ) x
 left join public.material_pos p on p.id = x.g[1]
 where x.g is not null
+  -- Jangan isi ulang kalau aplikasi sudah mencatat sendiri (baris bertanggal): notifikasinya akan terhitung dua kali.
+  and not exists (select 1 from public.material_po_closures c where c.closed_at is not null)
 on conflict (id) do nothing;
 
 -- Sama, untuk Close PO yang sisanya dialihkan ke supplier lain.
@@ -44,4 +46,6 @@ from (
 ) x
 left join public.material_pos p on p.id = x.g[1]
 where x.g is not null
+  -- Jangan isi ulang kalau aplikasi sudah mencatat sendiri (baris bertanggal): notifikasinya akan terhitung dua kali.
+  and not exists (select 1 from public.material_po_closures c where c.closed_at is not null)
 on conflict (id) do nothing;
