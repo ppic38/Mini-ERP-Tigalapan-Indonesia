@@ -9,7 +9,7 @@ import type { MaterialPO } from "@/lib/mrp/types";
 
 /** "Entitas PO tambahan warna sudah dibayar" di PO Approval Finance (owner 2026-12-10: hanya Finance yang boleh mengisi entitas).
  *  PO dari tambahan warna yang sudah dibayar (Perubahan MRP, migration 0099) langsung disetujui tanpa lewat Finance, jadi entitasnya kosong.
- *  Finance memilihnya di sini; sesudah itu Procurement bisa membuat PV + bukti bayar di Paying Voucher. Hanya tampil bila ada yang perlu dipilih. */
+ *  Sejak 2026-12-16 Procurement memilihnya sendiri di Paying Voucher; wadah ini tetap ada sebagai cadangan kalau Finance yang ingin mengisi. Hanya tampil bila ada yang perlu dipilih. */
 export function PaidAdditionEntitasSection() {
   const materialPOs = useMrpStore((s) => s.materialPOs);
   const entitasList = useMrpStore((s) => s.entitasList);
@@ -39,7 +39,7 @@ export function PaidAdditionEntitasSection() {
       <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle bg-warning-bg px-5 py-3">
         <span className="font-sans text-[13px] font-semibold text-warning-fg">Entitas PO tambahan warna sudah dibayar</span>
         <StatusPill tone="warning">{rows.length} PO belum ada entitas</StatusPill>
-        <span className="font-sans text-[11px] text-text-muted">PO ini langsung disetujui karena sudah dibayar di luar ERP. Procurement baru bisa membuat PV + bukti bayar setelah entitas dipilih.</span>
+        <span className="font-sans text-[11px] text-text-muted">PO ini langsung disetujui karena sudah dibayar di luar ERP. Procurement bisa memilihnya sendiri di Paying Voucher; Finance juga bisa dari sini.</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[760px] border-collapse font-sans text-xs text-[#31414F]">

@@ -9,7 +9,7 @@ import { alertDialog, confirmDialog } from "@/components/ui/confirm-dialog";
 import { PayingVoucherWizard } from "@/components/mrp/paying-voucher-wizard";
 import { useMrpStore } from "@/lib/mrp/store";
 import { unwrapAction } from "@/lib/mrp/action-result";
-import { bookPaidAdditionInvoiceAction, createPaidAdditionPoAction, listPaidAdditionsAction, payPaidAdditionInvoiceAction } from "@/lib/mrp/actions";
+import { bookPaidAdditionInvoiceAction, createPaidAdditionPoAction, listPaidAdditionsAction, payPaidAdditionInvoiceAction, setPaidAdditionPoEntityAction } from "@/lib/mrp/actions";
 import { formatDate, formatRupiah, materialSupplierNamesForWarna, poDisplayNo } from "@/lib/mrp/derive";
 import { readProofAsDataUrl } from "@/lib/mrp/clientFiles";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
@@ -33,8 +33,8 @@ async function readOneProof(files: File[]): Promise<Proof | null> {
 
 /** Wadah "Tambahan warna sudah dibayar" di halaman Paying Voucher (owner 2026-12-10, migration 0099).
  *  Tambah warna dari Perubahan MRP yang SUDAH dibayar ke supplier: PPIC mengunggah form (tanpa persetujuan), lalu Procurement di sini
- *  (1) memilih supplier per warna -> PO Material langsung disetujui, entitas kosong; Finance memilih entitas di PO Approval (hanya Finance yang
- *  boleh mengisi entitas), (2) membuat PV dengan wizard biasa + mengunggah bukti bayar -> PV langsung Paid.
+ *  (1) memilih supplier per warna -> PO Material langsung disetujui, entitas kosong; (2) memilih entitas PO (owner 2026-12-16: untuk alur ini Procurement,
+ *  bukan Finance) lalu membuat PV dengan wizard biasa + mengunggah bukti bayar -> PV langsung Paid.
  *  Sesudah itu alurnya biasa (Set Delivery, Good Receipt) lewat Riwayat Paying Voucher. PO-nya tidak tampil di tabel PO biasa supaya tidak tertukar. */
 export function PaidAdditionSection() {
   const refresh = useMrpStore((s) => s.refresh);
@@ -42,6 +42,7 @@ export function PaidAdditionSection() {
   const invoices = useMrpStore((s) => s.invoices);
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const hargaKain = useMrpStore((s) => s.hargaKain);
+  const entitasList = useMrpStore((s) => s.entitasList);
 
   const [requests, setRequests] = useState<PaidAdditionRequest[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -82,7 +83,7 @@ export function PaidAdditionSection() {
     if (missing.length > 0) return void alertDialog({ title: "Belum lengkap", message: `Pilih supplier untuk: ${missing.map((l) => `${l.warna} · ${l.lengan}`).join(", ")}.` });
     const ok = await confirmDialog({
       title: `Catat PO tambahan ${r.mrpId}?`,
-      message: "PO Material langsung disetujui (tanpa approval) karena tambahannya sudah dibayar. PO Produksi vendor ikut bertambah. Finance lalu memilih entitasnya di PO Approval; sesudah itu buat PV dan unggah bukti bayarnya.",
+      message: "PO Material langsung disetujui (tanpa approval) karena tambahannya sudah dibayar. PO Produksi vendor ikut bertambah. Sesudah itu pilih entitasnya, buat PV, dan unggah bukti bayarnya di wadah ini.",
       details: r.lines.map((l) => `${l.warna} · ${l.lengan}: ${fmtRoll(l.qtyRoll)} roll, supplier ${pickOf(l.materialRowId).supplier}`),
       detailsTitle: "PO yang dicatat",
       confirmLabel: "Catat PO",
@@ -93,9 +94,24 @@ export function PaidAdditionSection() {
       const report = unwrapAction(await createPaidAdditionPoAction(r.crId, r.lines.map((l) => ({ materialRowId: l.materialRowId, ...pickOf(l.materialRowId) }))));
       await refresh({ full: true });
       await reload();
-      void alertDialog({ title: "PO dicatat", message: [...report, "Lanjutkan: tunggu Finance memilih entitas, lalu Buat PV + bukti bayar di bagian bawah wadah ini."].join("\n") });
+      void alertDialog({ title: "PO dicatat", message: [...report, "Lanjutkan: pilih entitas, lalu Buat PV + bukti bayar di bagian bawah wadah ini."].join("\n") });
     } catch (e) {
       void alertDialog({ title: "Gagal mencatat PO", message: e instanceof Error ? e.message : String(e), tone: "danger" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function pilihEntitas(po: MaterialPO, entitas: string) {
+    if (!entitas || entitas === po.entity) return;
+    const ok = await confirmDialog({ title: `Pilih entitas ${entitas}?`, message: `Entitas PO ${po.id} (${po.supplier}) diisi ${entitas}. PV yang dibuat dari PO ini memakai entitas tersebut.`, confirmLabel: "Simpan" });
+    if (!ok) return;
+    setBusy("ent:" + po.id);
+    try {
+      unwrapAction(await setPaidAdditionPoEntityAction(po.id, entitas));
+      await refresh({ full: true });
+    } catch (e) {
+      void alertDialog({ title: "Gagal menyimpan entitas", message: e instanceof Error ? e.message : String(e), tone: "danger" });
     } finally {
       setBusy(null);
     }
@@ -125,7 +141,7 @@ export function PaidAdditionSection() {
       <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle bg-info-bg px-5 py-3">
         <span className="font-sans text-[13px] font-semibold text-info-fg">Tambahan warna sudah dibayar</span>
         <StatusPill tone="info">{requests.length + waitingPv.length + unpaidInvoices.length} perlu diproses</StatusPill>
-        <span className="font-sans text-[11px] text-text-muted">Dari Perubahan MRP (PPIC). Tanpa approval: catat PO (pilih supplier), Finance memilih entitas, lalu PV + bukti bayar. PV langsung berstatus Paid.</span>
+        <span className="font-sans text-[11px] text-text-muted">Dari Perubahan MRP (PPIC). Tanpa approval: catat PO (pilih supplier), pilih entitas, lalu PV + bukti bayar. PV langsung berstatus Paid.</span>
         <Button size="xs" variant="muted" className="ml-auto" onClick={() => void reload()}>
           Muat ulang
         </Button>
@@ -194,7 +210,7 @@ export function PaidAdditionSection() {
 
         {waitingPv.length > 0 && (
           <div className="flex flex-col gap-2">
-            <div className="font-semibold text-text-primary">2. Buat PV + unggah bukti bayar (setelah Finance memilih entitas)</div>
+            <div className="font-semibold text-text-primary">2. Pilih entitas, lalu buat PV + unggah bukti bayar</div>
             <div className="overflow-x-auto rounded-md border border-border-subtle">
               <table className="w-full min-w-[720px] border-collapse">
                 <thead>
@@ -218,7 +234,26 @@ export function PaidAdditionSection() {
                       <td className={td + " font-mono"}>{p.mrpId}</td>
                       <td className={td}>{p.supplier}</td>
                       <td className={td}>{vendorName(p.vendorProduksi)}</td>
-                      <td className={td}>{p.entity || <StatusPill tone="warning">Menunggu Finance</StatusPill>}</td>
+                      <td className={td}>
+                        {/* Bisa diganti selama PO belum punya PV. */}
+                        {p.invoicedRolls > 0 ? (
+                          p.entity
+                        ) : (
+                          <select
+                            value={p.entity || ""}
+                            disabled={busy === "ent:" + p.id}
+                            onChange={(e) => void pilihEntitas(p, e.target.value)}
+                            className={"rounded-md border px-2 py-1 " + (p.entity ? "border-[#DDE4EB]" : "border-warning")}
+                          >
+                            <option value="">{busy === "ent:" + p.id ? "Menyimpan…" : "— pilih entitas —"}</option>
+                            {entitasList.map((e) => (
+                              <option key={e.id} value={e.nama}>
+                                {e.nama}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
                       <td className={td + " text-right font-mono"}>{fmtRoll(p.rollCount - p.invoicedRolls)}</td>
                       <td className={td + " text-right font-mono"}>{formatRupiah(p.amount)}</td>
                       <td className={td + " text-right"}>
@@ -226,7 +261,7 @@ export function PaidAdditionSection() {
                           variant="primary"
                           size="xs"
                           disabled={!p.entity}
-                          title={!p.entity ? "Entitas belum dipilih Finance (PO Approval)" : undefined}
+                          title={!p.entity ? "Pilih entitasnya dulu" : undefined}
                           onClick={() => {
                             setPvProof(null);
                             setPvPoId(p.id);

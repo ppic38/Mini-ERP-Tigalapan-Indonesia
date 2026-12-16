@@ -2832,6 +2832,29 @@ export async function setMaterialPoEntityAction(poId: string, entitas: string): 
   await db.from("raw_material_invoices").update({ entity: entitas }).eq("po_id", poId);
 }
 
+/** Entitas PO "tambahan warna sudah dibayar" dipilih Procurement di Paying Voucher (owner 2026-12-16). Pengecualian dari aturan "entitas hanya Finance", KHUSUS PO yang
+ *  berasal dari tambahan warna sudah dibayar (`change_request_id`) dan belum punya PV; PO lain tetap hanya Finance. */
+export async function setPaidAdditionPoEntityAction(poId: string, entitas: string): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("procurement", "update");
+    const db = supabaseServer();
+    const name = (entitas ?? "").trim();
+    const { data: ent, error: entErr } = await db.from("entitas").select("nama").eq("nama", name).maybeSingle();
+    if (entErr) throw new Error(entErr.message);
+    if (!ent) throw new Error(`Entitas ${name || "(kosong)"} tidak ada di Master Data.`);
+    const { data: po, error: poErr } = await db.from("material_pos").select("id,status,change_request_id").eq("id", poId).maybeSingle();
+    if (poErr) throw new Error(missingColumn(poErr.message) ? PAID_ADDITION_COLUMN_MISSING : poErr.message);
+    if (!po || po.status === "CANCELLED") throw new Error("PO tidak ditemukan atau sudah dibatalkan.");
+    if (!po.change_request_id) throw new Error("Hanya PO tambahan warna sudah dibayar yang entitasnya bisa dipilih Procurement. PO lain dipilih Finance.");
+    const { data: pvs, error: pvErr } = await db.from("raw_material_invoices").select("id").eq("po_id", poId).limit(1);
+    if (pvErr) throw new Error(pvErr.message);
+    if ((pvs ?? []).length > 0) throw new Error("PO ini sudah punya PV, entitasnya tidak bisa diubah dari sini.");
+    mustWrite(await db.from("material_pos").update({ entity: name }).eq("id", poId), "Gagal menyimpan entitas PO");
+    mustWrite(await db.from("material_po_color_breakdown").update({ entitas: name }).eq("material_po_id", poId), "Gagal menyimpan entitas per warna");
+    await logInternalAction(actor, `Pilih entitas ${name} untuk PO tambahan warna sudah dibayar ${poId}`, "material_pos", poId);
+  });
+}
+
 /** Finance memilih entitas PV di halaman Payment (owner 2026-12-10): untuk PO Level 1-2 yang disetujui tanpa lewat Finance, entitasnya kosong
  *  dan harus dipilih sebelum dibayar. Hanya PV yang belum dibayar dan entitasnya masih kosong. Bila entitas PO-nya juga kosong, PO dan rincian
  *  warnanya ikut diisi supaya PV berikutnya dari PO yang sama memakai entitas yang sama. */
@@ -10833,7 +10856,7 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
     if (rows.length === 0) throw new Error("Tidak ada warna tambahan yang menunggu PO.");
 
     // --- Periksa pilihan Procurement.
-    // Entitas TIDAK dipilih Procurement (owner 2026-12-10): Finance memilihnya di PO Approval sebelum PV + bukti bayar bisa dibuat.
+    // Entitas tidak diisi saat PO dicatat: Procurement memilihnya di wadah yang sama sebelum membuat PV (owner 2026-12-16, lihat setPaidAdditionPoEntityAction).
     const pickOf = new Map(picks.map((p) => [p.materialRowId, { supplier: (p.supplier ?? "").trim() }]));
     const problems: string[] = [];
     for (const m of rows) {
@@ -10918,7 +10941,7 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
           await db.from("material_po_color_breakdown").insert(colorBreakdown.map((c) => ({ material_po_id: poIds[i], warna: c.warna, lengan: c.lengan, roll_count: c.rollCount, entitas: c.entitas ?? null }))),
           "Gagal menulis rincian warna PO Material"
         );
-        report.push(`PO Material ${poIds[i]} (${b.supplier} → ${VENDOR_PRODUKSI[b.vendor]?.name ?? b.vendor}): ${b.rolls.toLocaleString("id-ID")} roll, Rp ${Math.round(amount).toLocaleString("id-ID")}, langsung disetujui. Entitas menunggu Finance.`);
+        report.push(`PO Material ${poIds[i]} (${b.supplier} → ${VENDOR_PRODUKSI[b.vendor]?.name ?? b.vendor}): ${b.rolls.toLocaleString("id-ID")} roll, Rp ${Math.round(amount).toLocaleString("id-ID")}, langsung disetujui. Pilih entitasnya sebelum membuat PV.`);
       }
 
       // 3) PO Produksi: qty dan nilai vendor bertambah.
@@ -10966,8 +10989,8 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
     }
     await checkPoApproved(mrpId);
     await logInternalAction(actor, `Catat PO tambahan warna sudah dibayar ${crId} (${mrpId}): ${poIds.join(", ")}`, "material_pos", poIds[0]);
-    await insertNotification(notif(`PO tambahan warna sudah dibayar untuk ${mrpId} (${crId}) dicatat Procurement: ${poIds.join(", ")}. Finance: pilih entitasnya di PO Approval (Entitas PO tambahan warna sudah dibayar); sesudah itu Procurement membuat PV + bukti bayar.`, ["finance"]));
-    await insertNotification(notif(`PO tambahan warna sudah dibayar ${poIds.join(", ")} (${mrpId}) menunggu Finance memilih entitas sebelum PV + bukti bayar bisa dibuat.`, ["procurement"]));
+    await insertNotification(notif(`PO tambahan warna sudah dibayar untuk ${mrpId} (${crId}) dicatat Procurement: ${poIds.join(", ")}. Entitas dipilih Procurement di Paying Voucher sebelum PV + bukti bayar dibuat.`, ["finance"]));
+    await insertNotification(notif(`PO tambahan warna sudah dibayar ${poIds.join(", ")} (${mrpId}) menunggu Procurement memilih entitas sebelum PV + bukti bayar bisa dibuat.`, ["procurement"]));
     after(() => freezeMaterialPoHpp([mrpId], poIds));
     return report;
   });
@@ -10997,7 +11020,7 @@ export async function bookPaidAdditionInvoiceAction(poId: string, input: BookInv
     if (!proof?.dataUrl?.startsWith("data:")) throw new Error("Bukti bayar wajib diunggah untuk tambahan warna yang sudah dibayar.");
     const { data: poEnt, error: poEntErr } = await supabaseServer().from("material_pos").select("entity").eq("id", poId).maybeSingle();
     if (poEntErr) throw new Error(poEntErr.message);
-    if (!poEnt?.entity) throw new Error("Entitas PO ini belum dipilih Finance. Minta Finance memilihnya di PO Approval dulu.");
+    if (!poEnt?.entity) throw new Error("Entitas PO ini belum dipilih. Pilih dulu di wadah Tambahan warna sudah dibayar.");
     const invoiceId = await bookInvoiceImpl(poId, input, { paidAddition: true });
     try {
       await markPaidAdditionInvoicePaid(supabaseServer(), invoiceId, proof, actor.actorName);
