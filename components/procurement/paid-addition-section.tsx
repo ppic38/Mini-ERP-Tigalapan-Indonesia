@@ -9,7 +9,14 @@ import { alertDialog, confirmDialog } from "@/components/ui/confirm-dialog";
 import { PayingVoucherWizard } from "@/components/mrp/paying-voucher-wizard";
 import { useMrpStore } from "@/lib/mrp/store";
 import { unwrapAction } from "@/lib/mrp/action-result";
-import { bookPaidAdditionInvoiceAction, createPaidAdditionPoAction, listPaidAdditionsAction, payPaidAdditionInvoiceAction, setPaidAdditionPoEntityAction } from "@/lib/mrp/actions";
+import {
+  bookPaidAdditionInvoiceAction,
+  createPaidAdditionPoAction,
+  listPaidAdditionsAction,
+  mergePaidAdditionPosAction,
+  payPaidAdditionInvoiceAction,
+  setPaidAdditionPoEntityAction,
+} from "@/lib/mrp/actions";
 import { formatDate, formatRupiah, materialSupplierNamesForWarna, poDisplayNo } from "@/lib/mrp/derive";
 import { readProofAsDataUrl } from "@/lib/mrp/clientFiles";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
@@ -50,6 +57,7 @@ export function PaidAdditionSection() {
   const [busy, setBusy] = useState<string | null>(null);
   const [pvPoId, setPvPoId] = useState<string | null>(null);
   const [pvProof, setPvProof] = useState<Proof | null>(null);
+  const [mergeIds, setMergeIds] = useState<string[]>([]);
 
   const reload = useCallback(async () => {
     try {
@@ -112,6 +120,48 @@ export function PaidAdditionSection() {
       await refresh({ full: true });
     } catch (e) {
       void alertDialog({ title: "Gagal menyimpan entitas", message: e instanceof Error ? e.message : String(e), tone: "danger" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // Gabung PO: hanya yang belum punya PV, dan harus satu MRP + vendor + supplier.
+  const mergeKey = (p: MaterialPO) => `${p.mrpId}|${p.vendorProduksi}|${p.supplier}`;
+  const merging = waitingPv.filter((p) => mergeIds.includes(p.id));
+  const canMergeRow = (p: MaterialPO) => p.invoicedRolls === 0 && waitingPv.some((o) => o.id !== p.id && o.invoicedRolls === 0 && mergeKey(o) === mergeKey(p));
+  const anyMergeable = waitingPv.some(canMergeRow);
+  const mergeRolls = merging.reduce((s, p) => s + p.rollCount, 0);
+  const mergeProblem =
+    merging.length < 2
+      ? "Centang minimal 2 PO"
+      : new Set(merging.map(mergeKey)).size > 1
+        ? "PO yang digabung harus MRP, vendor, dan supplier yang sama"
+        : new Set(merging.map((p) => p.entity).filter(Boolean)).size > 1
+          ? "Entitas PO berbeda, samakan dulu"
+          : null;
+
+  async function gabungPo() {
+    if (mergeProblem) return;
+    const ok = await confirmDialog({
+      title: `Gabung ${merging.length} PO jadi satu?`,
+      message: `Total ${fmtRoll(mergeRolls)} roll. Cocokkan dengan jumlah roll di invoice supplier. Penggabungan tidak bisa dipisah lagi dari halaman ini.`,
+      details: merging.map((p) => `${poDisplayNo(p.id, p.entity)}: ${fmtRoll(p.rollCount)} roll, ${formatRupiah(p.amount)}`),
+      detailsTitle: "PO yang digabung",
+      confirmLabel: "Gabung PO",
+    });
+    if (!ok) return;
+    setBusy("merge");
+    try {
+      const targetId = unwrapAction(await mergePaidAdditionPosAction(merging.map((p) => p.id)));
+      await refresh({ full: true });
+      setMergeIds([]);
+      const target = useMrpStore.getState().materialPOs.find((p) => p.id === targetId);
+      void alertDialog({
+        title: "PO digabung",
+        message: `${fmtRoll(mergeRolls)} roll sekarang di satu PO (${targetId}). ${target?.entity ? "Lanjutkan dengan tombol Buat PV + bukti bayar." : "Pilih entitasnya, lalu buat PV."}`,
+      });
+    } catch (e) {
+      void alertDialog({ title: "Gagal menggabung PO", message: e instanceof Error ? e.message : String(e), tone: "danger" });
     } finally {
       setBusy(null);
     }
@@ -210,11 +260,22 @@ export function PaidAdditionSection() {
 
         {waitingPv.length > 0 && (
           <div className="flex flex-col gap-2">
-            <div className="font-semibold text-text-primary">2. Pilih entitas, lalu buat PV + unggah bukti bayar</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="font-semibold text-text-primary">2. Pilih entitas, lalu buat PV + unggah bukti bayar</div>
+              {anyMergeable && (
+                <>
+                  <span className="text-[11px] text-text-muted">Satu invoice supplier untuk beberapa PO? Centang lalu gabung.</span>
+                  <Button size="xs" variant="primary" className="ml-auto" disabled={!!mergeProblem || busy === "merge"} title={mergeProblem ?? undefined} onClick={() => void gabungPo()}>
+                    {busy === "merge" ? "Menggabung…" : merging.length >= 2 ? `Gabung ${merging.length} PO (${fmtRoll(mergeRolls)} roll)` : "Gabung PO"}
+                  </Button>
+                </>
+              )}
+            </div>
             <div className="overflow-x-auto rounded-md border border-border-subtle">
               <table className="w-full min-w-[720px] border-collapse">
                 <thead>
                   <tr>
+                    {anyMergeable && <th className={th + " w-8"} />}
                     <th className={th}>No PO</th>
                     <th className={th}>MRP</th>
                     <th className={th}>Supplier</th>
@@ -228,6 +289,18 @@ export function PaidAdditionSection() {
                 <tbody>
                   {waitingPv.map((p: MaterialPO) => (
                     <tr key={p.id} className="border-t border-[#F1F4F7]">
+                      {anyMergeable && (
+                        <td className={td}>
+                          {canMergeRow(p) && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Gabung ${p.id}`}
+                              checked={mergeIds.includes(p.id)}
+                              onChange={(e) => setMergeIds((ids) => (e.target.checked ? [...ids, p.id] : ids.filter((id) => id !== p.id)))}
+                            />
+                          )}
+                        </td>
+                      )}
                       <td className={td + " font-mono font-medium"} title={p.id}>
                         {poDisplayNo(p.id, p.entity)}
                       </td>

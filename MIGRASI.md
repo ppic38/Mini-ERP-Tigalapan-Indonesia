@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Tambahan warna sudah dibayar: gabung PO sebelum PV (2026-12-16, tanpa migration) [gabung-po-tambahan]
+Owner: PO terpisah per permintaan PPIC padahal invoice supplier satu. Di bagian 2 wadah, PO tanpa PV dengan MRP + vendor + supplier sama bisa dicentang lalu "Gabung PO". `mergePaidAdditionPosAction` (procurement "update"): rincian warna dipindah ke PO bernomor paling dasar (nilai dan HPP beku dihitung ulang), PO lain jadi CANCELLED bernilai 0 dengan catatan approval_log "Digabung ke ..." (tambahannya tetap dianggap sudah dicatat, tidak muncul lagi di langkah 1); PO Produksi tidak berubah; ada pemulihan bila gagal di tengah. Entitas berbeda ditolak. Diuji: tsc, eslint, tampilan di browser dengan data contoh; aksi gabung belum dicoba di database.
+
 ## Tambahan warna sudah dibayar: entitas dipilih Procurement (2026-12-16, tanpa migration) [entitas-tambahan-procurement]
 Owner: untuk PO dari tambahan warna yang sudah dibayar (dipilih PPIC), entitas dipilih Procurement. Ini pengecualian dari aturan "entitas hanya Finance" (2026-12-10), KHUSUS PO ber-`change_request_id`. Di wadah "Tambahan warna sudah dibayar" kolom Entitas jadi pilihan (bisa diganti selama PO belum punya PV); `setPaidAdditionPoEntityAction` (procurement "update") menolak PO biasa, PO batal, atau PO yang sudah punya PV. Wadah entitas di PO Approval Finance tetap ada sebagai cadangan; teks dan notifikasi disesuaikan. Belum ditangani: tambahan yang baru dibayar DP (PV tetap langsung Paid), menunggu keputusan owner. Diuji: tsc, eslint.
 

@@ -10786,6 +10786,10 @@ async function applyRasioChange(db: SupabaseClient, mrpId: string, p: RasioPaylo
 
 const PAID_ADDITION_COLUMN_MISSING = "Jalankan migration 0099 (kolom change_request_id) di Supabase dulu.";
 const missingColumn = (msg: string) => /change_request_id|does not exist|schema cache/i.test(msg);
+/** Penanda di approval_log PO yang dilebur ke PO lain (mergePaidAdditionPosAction). PO-nya CANCELLED, tetapi tambahannya tetap dianggap sudah dicatat. */
+const MERGED_PO_NOTE = "Digabung ke ";
+const countsAsRecorded = (p: { status: string; approval_log: unknown }) =>
+  p.status !== "CANCELLED" || ((p.approval_log ?? []) as PoApprovalEntry[]).some((e) => e.note?.startsWith(MERGED_PO_NOTE));
 
 /** Tambahan sudah dibayar yang sudah masuk MRP tetapi PO-nya belum dicatat Procurement. */
 export async function listPaidAdditionsAction(): Promise<ActionResult<PaidAdditionRequest[]>> {
@@ -10805,10 +10809,10 @@ export async function listPaidAdditionsAction(): Promise<ActionResult<PaidAdditi
     const crIds = crs.map((c) => c.id as string);
     const [matRes, poRes] = await Promise.all([
       db.from("material_rows").select("id,lengan_group_id,warna,lengan,qty_roll,change_request_id").in("change_request_id", crIds),
-      db.from("material_pos").select("change_request_id").in("change_request_id", crIds).neq("status", "CANCELLED"),
+      db.from("material_pos").select("change_request_id,status,approval_log").in("change_request_id", crIds),
     ]);
     for (const r of [matRes, poRes]) if (r.error) throw new Error(missingColumn(r.error.message) ? PAID_ADDITION_COLUMN_MISSING : r.error.message);
-    const done = new Set((poRes.data ?? []).map((p) => p.change_request_id as string));
+    const done = new Set((poRes.data ?? []).filter(countsAsRecorded).map((p) => p.change_request_id as string));
     const rows = (matRes.data ?? []).filter((m) => !done.has(m.change_request_id as string) && Number(m.qty_roll) > 0);
     if (rows.length === 0) return [];
     const { data: aduan, error: aduanErr } = await db.from("aduan_pola_rows").select("lengan_group_id,vendor,qty_roll").in("lengan_group_id", Array.from(new Set(rows.map((m) => m.lengan_group_id as string))));
@@ -10842,7 +10846,7 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
     const mrpId = cr.mrp_id as string;
     const [matRes, poTagRes, entitasRes, harga, hargaMaklonRes, maklonRes, allMatRes] = await Promise.all([
       db.from("material_rows").select("id,lengan_group_id,warna,lengan,qty_roll,supplier,entitas").eq("change_request_id", crId),
-      db.from("material_pos").select("id").eq("change_request_id", crId).neq("status", "CANCELLED"),
+      db.from("material_pos").select("id,status,approval_log").eq("change_request_id", crId),
       db.from("entitas").select("nama"),
       fetchHargaTables(db),
       db.from("harga_maklon").select("*"),
@@ -10851,7 +10855,7 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
     ]);
     for (const r of [matRes, poTagRes, allMatRes]) if (r.error) throw new Error(missingColumn(r.error.message) ? PAID_ADDITION_COLUMN_MISSING : r.error.message);
     for (const r of [entitasRes, hargaMaklonRes, maklonRes]) if (r.error) throw new Error(r.error.message);
-    if ((poTagRes.data ?? []).length > 0) throw new Error(`PO untuk tambahan ${crId} sudah dicatat.`);
+    if ((poTagRes.data ?? []).some(countsAsRecorded)) throw new Error(`PO untuk tambahan ${crId} sudah dicatat.`);
     const rows = (matRes.data ?? []).filter((m) => Number(m.qty_roll) > 0);
     if (rows.length === 0) throw new Error("Tidak ada warna tambahan yang menunggu PO.");
 
@@ -10993,6 +10997,97 @@ export async function createPaidAdditionPoAction(crId: string, picks: PaidAdditi
     await insertNotification(notif(`PO tambahan warna sudah dibayar ${poIds.join(", ")} (${mrpId}) menunggu Procurement memilih entitas sebelum PV + bukti bayar bisa dibuat.`, ["procurement"]));
     after(() => freezeMaterialPoHpp([mrpId], poIds));
     return report;
+  });
+}
+
+/** Gabungkan beberapa PO tambahan warna sudah dibayar jadi satu PO (owner 2026-12-16: supplier menagih satu invoice, sedangkan PO-nya terpisah per permintaan PPIC).
+ *  Hanya PO dengan MRP, vendor produksi, dan supplier yang sama serta belum punya PV. Rincian warna dipindah ke PO bernomor paling dasar; PO lainnya jadi CANCELLED
+ *  bernilai 0 bertanda "Digabung ke ...". PO Produksi tidak berubah (pcs-nya sudah ditambahkan saat PO dicatat). */
+export async function mergePaidAdditionPosAction(poIds: string[]): Promise<ActionResult<string>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("procurement", "update");
+    const db = supabaseServer();
+    const ids = Array.from(new Set(poIds));
+    if (ids.length < 2) throw new Error("Pilih minimal 2 PO untuk digabung.");
+    const [poRes, colorRes, pvRes] = await Promise.all([
+      db.from("material_pos").select("id,mrp_id,vendor_produksi,supplier,status,entity,warna,lengan,invoiced_rolls,roll_count,available_rolls,amount,change_request_id,approval_log").in("id", ids),
+      db.from("material_po_color_breakdown").select("material_po_id,warna,lengan,roll_count,entitas").in("material_po_id", ids),
+      db.from("raw_material_invoices").select("id,po_id").in("po_id", ids),
+    ]);
+    if (poRes.error) throw new Error(missingColumn(poRes.error.message) ? PAID_ADDITION_COLUMN_MISSING : poRes.error.message);
+    for (const r of [colorRes, pvRes]) if (r.error) throw new Error(r.error.message);
+    // Nomor paling dasar (tanpa akhiran -2, -3) yang dipertahankan.
+    const pos = (poRes.data ?? []).sort((a, b) => a.id.length - b.id.length || a.id.localeCompare(b.id));
+    if (pos.length !== ids.length) throw new Error("Ada PO yang tidak ditemukan. Muat ulang halaman.");
+    if (pos.some((p) => !p.change_request_id)) throw new Error("Hanya PO tambahan warna sudah dibayar yang bisa digabung di sini.");
+    if (pos.some((p) => p.status === "CANCELLED")) throw new Error("Ada PO yang sudah dibatalkan. Muat ulang halaman.");
+    if ((pvRes.data ?? []).length > 0 || pos.some((p) => Number(p.invoiced_rolls) > 0)) throw new Error("Ada PO yang sudah punya PV, jadi tidak bisa digabung.");
+    const [target, ...sources] = pos;
+    if (sources.some((p) => p.mrp_id !== target.mrp_id || p.vendor_produksi !== target.vendor_produksi || p.supplier !== target.supplier))
+      throw new Error("PO yang digabung harus MRP, vendor produksi, dan supplier yang sama.");
+    const entities = Array.from(new Set(pos.map((p) => p.entity).filter(Boolean))) as string[];
+    if (entities.length > 1) throw new Error(`Entitas PO berbeda (${entities.join(" dan ")}). Samakan dulu sebelum digabung.`);
+    const entity = entities[0] ?? null;
+
+    const combined = new Map<string, ColorBreakdown>();
+    for (const c of colorRes.data ?? []) {
+      if (!(Number(c.roll_count) > 0)) continue;
+      const key = `${c.warna}|${c.lengan}`;
+      const cur = combined.get(key) ?? { warna: c.warna as string, lengan: c.lengan as Lengan, rollCount: 0 };
+      cur.rollCount += Number(c.roll_count);
+      combined.set(key, cur);
+    }
+    const colors = Array.from(combined.values());
+    if (colors.length === 0) throw new Error("Tidak ada rincian warna untuk digabung.");
+    const rolls = colors.reduce((s, c) => s + c.rollCount, 0);
+    const { hargaKain, hargaKainPks } = await fetchHargaTables(db);
+    const amount = materialAmountForPo(hargaKain, hargaKainPks, target.supplier, colors);
+    const sourceIds = sources.map((p) => p.id);
+    const at = nowIso();
+
+    const undo: UndoStep[] = [];
+    try {
+      const originalTargetColors = (colorRes.data ?? []).filter((c) => c.material_po_id === target.id);
+      undo.push(async () => {
+        await db.from("material_po_color_breakdown").delete().eq("material_po_id", target.id);
+        if (originalTargetColors.length > 0) await db.from("material_po_color_breakdown").insert(originalTargetColors);
+      });
+      mustWrite(await db.from("material_po_color_breakdown").delete().eq("material_po_id", target.id), "Gagal menyusun ulang rincian warna");
+      mustWrite(
+        await db.from("material_po_color_breakdown").insert(colors.map((c) => ({ material_po_id: target.id, warna: c.warna, lengan: c.lengan, roll_count: c.rollCount, entitas: entity }))),
+        "Gagal menulis rincian warna gabungan"
+      );
+
+      undo.push(async () => {
+        await db.from("material_pos").update({ warna: target.warna, lengan: target.lengan, roll_count: target.roll_count, available_rolls: target.available_rolls, amount: target.amount, entity: target.entity }).eq("id", target.id);
+      });
+      mustWrite(
+        await db
+          .from("material_pos")
+          .update({ warna: colors.length === 1 ? colors[0].warna : colors.map((c) => c.warna).join(", "), lengan: colors[0].lengan, roll_count: rolls, available_rolls: rolls, amount, entity })
+          .eq("id", target.id),
+        "Gagal memperbarui PO gabungan"
+      );
+
+      for (const s of sources) {
+        undo.push(async () => {
+          await db.from("material_pos").update({ status: s.status, roll_count: s.roll_count, available_rolls: s.available_rolls, amount: s.amount, approval_log: s.approval_log }).eq("id", s.id);
+          for (const c of (colorRes.data ?? []).filter((x) => x.material_po_id === s.id))
+            await db.from("material_po_color_breakdown").update({ roll_count: c.roll_count }).eq("material_po_id", s.id).eq("warna", c.warna).eq("lengan", c.lengan);
+        });
+        const log = [...((s.approval_log ?? []) as PoApprovalEntry[]), { step: 2, role: "procurement", action: "APPROVED", at, note: `${MERGED_PO_NOTE}${target.id}`, actorName: actor.actorName }];
+        mustWrite(await db.from("material_pos").update({ status: "CANCELLED", roll_count: 0, available_rolls: 0, amount: 0, approval_log: log }).eq("id", s.id), `Gagal menutup PO ${s.id}`);
+        mustWrite(await db.from("material_po_color_breakdown").update({ roll_count: 0 }).eq("material_po_id", s.id), `Gagal memindahkan rincian warna ${s.id}`);
+      }
+    } catch (e) {
+      await runUndo(undo);
+      throw new Error(`PO TIDAK digabung (data dikembalikan): ${e instanceof Error ? e.message : String(e)}`);
+    }
+
+    await logInternalAction(actor, `Gabung PO tambahan warna sudah dibayar ${sourceIds.join(", ")} ke ${target.id} (${rolls} roll)`, "material_pos", target.id);
+    await insertNotification(notif(`PO ${sourceIds.join(", ")} digabung ke ${target.id} (${rolls} roll) oleh Procurement karena satu invoice supplier.`, ["finance"]));
+    after(() => freezeMaterialPoHpp([target.mrp_id], [target.id]));
+    return target.id;
   });
 }
 
