@@ -1035,15 +1035,17 @@ export function PaymentPanel() {
           columns={columns}
           rows={historyRows}
           keyOf={(i) => i.id}
-          firstColumnLabel=""
+          firstColumnLabel="No Invoice (MRP)"
           // Checkbox HANYA untuk status PAID (masih bisa "Batalkan Bayar"); status lain sudah tidak ada aksi.
-          firstColumnRender={(i) =>
-            i.status === "PAID" ? (
-              <span onClick={(e) => e.stopPropagation()}>
-                <Checkbox checked={selected.has(i.id)} onChange={() => toggle(i.id)} />
+          firstColumnRender={(i) => (
+            <span className="inline-flex items-center gap-2">
+              <span className="inline-flex w-4 flex-none" onClick={(e) => e.stopPropagation()}>
+                {i.status === "PAID" && <Checkbox checked={selected.has(i.id)} onChange={() => toggle(i.id)} />}
               </span>
-            ) : null
-          }
+              <span className="font-mono font-medium">{i.noInvoiceVendor || i.id}</span>
+            </span>
+          )}
+          firstColumnSortValue={(i) => i.noInvoiceVendor || i.id}
           defaultGroupBy={["No MRP", "Supplier"]}
           filterDefs={[
             { label: "No MRP", options: Array.from(new Set(historyRows.map((i) => i.mrpId))).sort((a, b) => b.localeCompare(a, "id-ID")), test: (i, v) => i.mrpId === v },
