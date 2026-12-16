@@ -565,6 +565,8 @@ type FlowActions = {
   approveMaterialPos: (mrpId: string, poIds: string[]) => Promise<void>;
   closePoWithReason: (poId: string, reason: string, warna: string, lengan: Lengan, closeQty: number) => Promise<void>;
   reassignMaterialToSupplier: (poId: string, warna: string, lengan: Lengan, moveQty: number, newSupplier: string, reason: string) => Promise<void>;
+  /** Batalkan satu penutupan PO Material: roll kembali bisa di-PV. */
+  reopenMaterialPoClosure: (closureId: string) => Promise<{ pcsRestored: number }>;
   transferMaterial: (items: { invoiceId: string; warna: string; lengan: Lengan; qty: number }[], toVendor: string, deliveryDate: string) => Promise<void>;
   /** Vendor produksi berhenti mid-produksi -- lihat withdrawVendorProductionAction di actions.ts. */
   withdrawVendorProduction: (mrpId: string, fromVendor: string, toVendor: string) => Promise<void>;
@@ -2443,6 +2445,17 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
   reassignMaterialToSupplier: async (poId, warna, lengan, moveQty, newSupplier, reason) => {
     await actions.reassignMaterialToSupplierAction(poId, warna, lengan, moveQty, newSupplier, reason);
     backgroundRefresh();
+  },
+  reopenMaterialPoClosure: async (closureId) => {
+    let result: { pcsRestored: number };
+    try {
+      result = unwrapAction(await actions.reopenMaterialPoClosureAction(closureId));
+    } catch (err) {
+      notifyError("Gagal membatalkan penutupan PO. " + (err instanceof Error ? err.message : String(err)));
+      throw err;
+    }
+    backgroundRefresh();
+    return result;
   },
   transferMaterial: async (items, toVendor, deliveryDate) => {
     await actions.transferMaterialAction(items, toVendor, deliveryDate);

@@ -12,6 +12,7 @@ import { PaidAdditionSection } from "@/components/procurement/paid-addition-sect
 import { PayingVoucherWizard } from "@/components/mrp/paying-voucher-wizard";
 import { SetDeliveryInvoiceModal } from "@/components/procurement/set-delivery-invoice-modal";
 import { Button } from "@/components/ui/button";
+import { alertDialog, confirmDialog } from "@/components/ui/confirm-dialog";
 import { StatusPill, type PillTone } from "@/components/ui/status-pill";
 import { downpaymentForInvoice, formatDate, formatDateTime, formatRupiah, invoiceAwaitingPayment, materialSupplierNamesForWarna, outstandingAmountForInvoice, poDisplayNo } from "@/lib/mrp/derive";
 import { pvStatusMaterial, type PvStatus } from "@/lib/mrp/flowStatus";
@@ -95,6 +96,8 @@ function viewPaymentProof(invoiceId: string) {
 export function PayingVoucherMaterialPanel() {
   const materialPOs = useMrpStore((s) => s.materialPOs);
   const materialPoClosures = useMrpStore((s) => s.materialPoClosures);
+  const reopenMaterialPoClosure = useMrpStore((s) => s.reopenMaterialPoClosure);
+  const [reopeningId, setReopeningId] = useState<string | null>(null);
   const invoices = useMrpStore((s) => s.invoices);
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const bookInvoice = useMrpStore((s) => s.bookInvoice);
@@ -312,32 +315,77 @@ export function PayingVoucherMaterialPanel() {
     (a, b) => (b.mrpId ?? "").localeCompare(a.mrpId ?? "", "id-ID", { numeric: true }) || (b.closedAt ?? "").localeCompare(a.closedAt ?? "") || a.materialPoId.localeCompare(b.materialPoId)
   );
   const closureVendor = (c: MaterialPoClosure) => (c.vendorProduksi ? vendorName(c.vendorProduksi) : "—");
-  const closureJenis = (c: MaterialPoClosure) => (c.newSupplier ? "Dialihkan" : "Ditutup");
+  const closureJenis = (c: MaterialPoClosure) => (c.reopenedAt ? "Dibatalkan" : c.newSupplier ? "Dialihkan" : "Ditutup");
   const closurePoNo = (c: MaterialPoClosure) => poDisplayNo(c.materialPoId, materialPOs.find((p) => p.id === c.materialPoId)?.entity ?? "");
   const closureFilters: FilterDef<MaterialPoClosure>[] = [
     { label: "No. MRP", options: uniqSorted(closures.map((c) => c.mrpId ?? "")).reverse(), test: (c, v) => c.mrpId === v },
     { label: "Supplier", options: uniqSorted(closures.map((c) => supplierOf(c.supplier ?? ""))), test: (c, v) => supplierOf(c.supplier ?? "") === v },
     { label: "Vendor", options: uniqSorted(closures.map(closureVendor)), test: (c, v) => closureVendor(c) === v },
-    { label: "Jenis", options: ["Ditutup", "Dialihkan"], test: (c, v) => closureJenis(c) === v },
+    { label: "Jenis", options: ["Ditutup", "Dialihkan", "Dibatalkan"], test: (c, v) => closureJenis(c) === v },
   ];
   const closureColumns: ColumnDef<MaterialPoClosure>[] = [
     { key: "mrp", label: "No. MRP", default: false, aggregate: aggDistinct((c) => c.mrpId ?? "", "MRP"), render: (c) => <span className="font-mono">{c.mrpId ?? "—"}</span> },
     { key: "supplier", label: "Supplier", default: true, sortValue: (c) => supplierOf(c.supplier ?? ""), aggregate: (rows) => countWord(rows.map((c) => supplierOf(c.supplier ?? "")), "Supplier"), render: (c) => supplierOf(c.supplier ?? "") },
     { key: "vendor", label: "Vendor", default: true, sortValue: closureVendor, aggregate: (rows) => countWord(rows.map(closureVendor), "Vendor"), render: closureVendor },
     { key: "warna", label: "Warna · lengan", default: true, sortValue: (c) => `${c.warna} ${c.lengan}`, render: (c) => `${c.warna} · ${c.lengan}` },
-    { key: "roll", label: "Roll ditutup", default: true, align: "right", aggregate: aggSum((c) => c.rolls, (n) => bold(fmtRoll(n))), render: (c) => <span className="font-mono">{fmtRoll(c.rolls)}</span> },
-    { key: "pcs", label: "Pcs terpotong", default: true, align: "right", aggregate: aggSum((c) => c.pcs ?? 0, (n) => bold(fmtRoll(n))), render: (c) => <span className="font-mono">{c.pcs == null ? "—" : fmtRoll(c.pcs)}</span> },
+    { key: "roll", label: "Roll ditutup", default: true, align: "right", aggregate: aggSum((c) => (c.reopenedAt ? 0 : c.rolls), (n) => bold(fmtRoll(n))), render: (c) => <span className="font-mono">{fmtRoll(c.rolls)}</span> },
+    { key: "pcs", label: "Pcs terpotong", default: true, align: "right", aggregate: aggSum((c) => (c.reopenedAt ? 0 : (c.pcs ?? 0)), (n) => bold(fmtRoll(n))), render: (c) => <span className="font-mono">{c.pcs == null ? "—" : fmtRoll(c.pcs)}</span> },
     {
       key: "jenis",
       label: "Jenis",
       default: true,
       sortValue: closureJenis,
-      render: (c) => (c.newSupplier ? `Dialihkan ke ${c.newSupplier}` : "Ditutup"),
+      render: (c) => (c.reopenedAt ? <StatusPill tone="neutral">Dibatalkan</StatusPill> : c.newSupplier ? `Dialihkan ke ${c.newSupplier}` : "Ditutup"),
     },
     { key: "alasan", label: "Alasan", default: true, render: (c) => <span className="font-sans text-[11px]">{c.reason || "—"}</span> },
     { key: "tanggal", label: "Tanggal", default: true, sortValue: (c) => c.closedAt ?? "", render: (c) => <span className="font-sans text-[11px]">{c.closedAt ? formatDateTime(c.closedAt) : "—"}</span> },
     { key: "oleh", label: "Oleh", default: true, sortValue: (c) => c.closedBy ?? "", render: (c) => <span className="font-sans text-[11px]">{c.closedBy ?? "—"}</span> },
+    {
+      key: "aksi",
+      label: "Aksi",
+      default: true,
+      render: (c) =>
+        c.reopenedAt ? (
+          <span className="font-sans text-[10.5px] text-text-muted">
+            {formatDateTime(c.reopenedAt)} · {c.reopenedBy ?? "-"}
+          </span>
+        ) : c.newSupplier ? (
+          <span className="text-text-muted" title="Sisa rollnya sudah menjadi PO baru ke supplier lain, jadi tidak bisa dibatalkan dari sini">
+            —
+          </span>
+        ) : (
+          <span onClick={(e) => e.stopPropagation()}>
+            <Button onClick={() => void batalkanPenutupan(c)} variant="muted" size="xs" disabled={reopeningId !== null} title="Kembalikan roll ini ke PO Material supaya bisa dibuat PV lagi">
+              {reopeningId === c.id ? "Memproses…" : "Batalkan"}
+            </Button>
+          </span>
+        ),
+    },
   ];
+
+  async function batalkanPenutupan(c: MaterialPoClosure) {
+    const ok = await confirmDialog({
+      title: "Batalkan penutupan PO?",
+      message: `${fmtRoll(c.rolls)} roll ${c.warna} · ${c.lengan} dikembalikan ke ${closurePoNo(c)}, sehingga bisa dibuat PV lagi.${c.pcs ? ` PO Vendor Produksi juga bertambah kembali ${fmtRoll(c.pcs)} pcs.` : ""}`,
+      confirmLabel: "Batalkan penutupan",
+    });
+    if (!ok) return;
+    setReopeningId(c.id);
+    try {
+      const r = await reopenMaterialPoClosure(c.id);
+      const kurang = (c.pcs ?? 0) > 0 && r.pcsRestored === 0;
+      await alertDialog({
+        title: "Penutupan dibatalkan",
+        message: `${fmtRoll(c.rolls)} roll sudah kembali ke ${closurePoNo(c)} dan muncul lagi di "PO Material belum invoice".${
+          kurang ? " Catatan potongan di PO Vendor Produksi tidak ditemukan, jadi qty PO Produksi TIDAK diubah. Periksa PO Produksinya." : ""
+        }`,
+      });
+    } catch {
+      // Pesan kegagalan sudah ditampilkan store.
+    } finally {
+      setReopeningId(null);
+    }
+  }
 
   // Status Paying Voucher standar (lib/mrp/flowStatus.ts): Not Paid, Paid, Delivery Material, Receiving Material; label di panel ini lewat `pvLabel`.
   const invStatus = (inv: RawMaterialInvoice) => {

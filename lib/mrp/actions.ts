@@ -4620,6 +4620,111 @@ export async function closePoWithReasonAction(poId: string, reason: string, warn
   );
 }
 
+/** Batalkan satu penutupan PO Material (owner 2026-12-16): roll warna × lengan itu dikembalikan ke PO Material (bisa di-PV lagi), dan potongan pcs di PO Vendor Produksi dikembalikan.
+ *  Kebalikan `closePoWithReasonAction`. Penutupan yang dialihkan ke supplier lain tidak ditangani di sini (sudah terbit PO baru). */
+export async function reopenMaterialPoClosureAction(closureId: string): Promise<ActionResult<{ pcsRestored: number }>> {
+  return toActionResult(async () => {
+    const actor = await requireInternalRoleWithActor("procurement", "update");
+    const db = supabaseServer();
+    const { data: row, error } = await db.from("material_po_closures").select("*").eq("id", closureId).maybeSingle();
+    if (error) throw new Error(`Gagal membaca riwayat penutupan: ${error.message}`);
+    if (!row) throw new Error("Riwayat penutupan tidak ditemukan.");
+    if (row.reopened_at) throw new Error("Penutupan ini sudah dibatalkan.");
+    if (row.new_supplier) throw new Error("Penutupan yang dialihkan ke supplier lain belum bisa dibatalkan dari sini.");
+    const po = await fetchOneMaterialPo(db, row.material_po_id);
+    if (!po) throw new Error("PO Material ini sudah tidak ada.");
+    const warna = row.warna as string;
+    const lengan = row.lengan as Lengan;
+    const rolls = Number(row.rolls);
+    const color = po.colorBreakdown.find((c) => c.warna === warna && c.lengan === lengan);
+    if (!color || !(rolls > 0)) throw new Error("Rincian warna PO Material tidak cocok dengan riwayat penutupan ini.");
+    // Close PO hanya membuat CANCELLED kalau seluruh sisa roll habis; CANCELLED dengan sisa roll berarti dibatalkan lewat jalur lain.
+    if (po.status === "CANCELLED" && po.rollCount > po.invoicedRolls) throw new Error("PO Material ini dibatalkan lewat jalur lain (bukan Close PO), jadi tidak bisa dibuka dari sini.");
+
+    // PO Vendor Produksi yang benar-benar dipotong = yang punya catatan cancel yang cocok.
+    const { data: maklons, error: maklonErr } = await db.from("maklon_pos").select("id,qty,amount,status,closed_at").eq("mrp_id", po.mrpId).eq("vendor_produksi", po.vendorProduksi);
+    if (maklonErr) throw new Error(`Gagal membaca PO Vendor Produksi: ${maklonErr.message}`);
+    const maklonIds = (maklons ?? []).map((m) => m.id);
+    const { data: lines, error: lineErr } =
+      maklonIds.length > 0
+        ? await db
+            .from("maklon_po_cancelled_lines")
+            .select("id,maklon_po_id,pcs")
+            .in("maklon_po_id", maklonIds)
+            .eq("from_vendor", "Procurement")
+            .eq("warna", warna)
+            .eq("lengan", lengan)
+            .eq("rolls", rolls)
+            .eq("note", row.reason ?? "")
+            .order("id", { ascending: false })
+            .limit(1)
+        : { data: [] as { id: number; maklon_po_id: string; pcs: number | null }[], error: null };
+    if (lineErr) throw new Error(`Gagal membaca catatan cancel: ${lineErr.message}`);
+    const line = lines?.[0];
+    const maklon = line ? (maklons ?? []).find((m) => m.id === line.maklon_po_id) : undefined;
+    if (maklon?.closed_at) throw new Error("PO Vendor Produksi pasangannya sudah ditutup (Close PO). Buka lagi PO Produksinya dulu.");
+
+    // Klaim dulu supaya dua kali klik tidak menambah roll dua kali.
+    const { data: claimed, error: claimErr } = await db
+      .from("material_po_closures")
+      .update({ reopened_at: new Date().toISOString(), reopened_by: actor.actorName })
+      .eq("id", closureId)
+      .is("reopened_at", null)
+      .select("id");
+    if (claimErr) throw new Error(/reopened_/.test(claimErr.message) ? "Jalankan migration 0102 (material_po_closure_reopen) di Supabase dulu." : `Gagal membatalkan penutupan: ${claimErr.message}`);
+    if (!claimed || claimed.length === 0) throw new Error("Penutupan ini sudah dibatalkan.");
+
+    const newColorBreakdown = po.colorBreakdown.map((c) => (c.warna === warna && c.lengan === lengan ? { ...c, rollCount: c.rollCount + rolls } : c));
+    const { hargaKain, hargaKainPks } = await fetchHargaTables(db);
+    const colorUpdate = await db.from("material_po_color_breakdown").update({ roll_count: color.rollCount + rolls }).eq("material_po_id", po.id).eq("warna", warna).eq("lengan", lengan);
+    if (colorUpdate.error) {
+      await db.from("material_po_closures").update({ reopened_at: null, reopened_by: null }).eq("id", closureId);
+      throw new Error(`Gagal mengembalikan roll: ${colorUpdate.error.message}`);
+    }
+    const poUpdate = await db
+      .from("material_pos")
+      .update({
+        roll_count: po.rollCount + rolls,
+        available_rolls: po.rollCount + rolls - po.invoicedRolls,
+        amount: materialAmountForPo(hargaKain, hargaKainPks, po.supplier, newColorBreakdown),
+        status: po.status === "CANCELLED" ? "WAITING_INVOICE" : po.status,
+      })
+      .eq("id", po.id);
+    if (poUpdate.error) throw new Error(`Roll per warna sudah dikembalikan, tetapi total PO Material gagal diperbarui: ${poUpdate.error.message}`);
+
+    let pcsRestored = 0;
+    if (line && maklon) {
+      pcsRestored = Number(line.pcs ?? 0);
+      const oldQty = Number(maklon.qty);
+      const newQty = oldQty + pcsRestored;
+      // Harga rata-rata PO dipertahankan (kebalikan cara Close PO memotong); kalau qty-nya sudah 0, dihitung ulang dari harga maklon.
+      const amount =
+        oldQty > 0
+          ? Math.round((Number(maklon.amount) / oldQty) * newQty)
+          : newQty > 0
+            ? maklonAmountForLenganBuckets((await getFlowSnapshot()).hargaMaklon, po.vendorProduksi, [{ lengan, qty: newQty }])
+            : 0;
+      let status = maklon.status as string;
+      if (status === "PARTIAL_WAITING_MATERIAL") {
+        const [others, received] = await Promise.all([
+          db.from("maklon_po_cancelled_lines").select("id").eq("maklon_po_id", maklon.id).neq("id", line.id).limit(1),
+          db.from("raw_material_invoices").select("id").eq("mrp_id", po.mrpId).eq("destination_vendor", po.vendorProduksi).not("received_at", "is", null).limit(1),
+        ]);
+        if (!others.error && !received.error && (others.data ?? []).length === 0 && (received.data ?? []).length === 0) status = "FULL_WAITING_MATERIAL";
+      }
+      const maklonUpdate = await db.from("maklon_pos").update({ qty: newQty, amount, status }).eq("id", maklon.id);
+      if (maklonUpdate.error) throw new Error(`PO Material sudah dikembalikan, tetapi PO Vendor Produksi gagal diperbarui: ${maklonUpdate.error.message}`);
+      await db.from("maklon_po_cancelled_lines").delete().eq("id", line.id);
+    }
+
+    await logInternalAction(actor, `Batalkan Close PO Material ${po.id}: ${warna} · ${lengan} +${rolls} roll, PO Produksi +${pcsRestored} pcs`, "material_po", po.id);
+    await insertNotification(
+      notif(`Penutupan PO ${po.id} (${warna} · ${lengan}, ${rolls} roll) dibatalkan Procurement. PO Vendor Produksi kembali bertambah ${pcsRestored} pcs.`, ["finance", "vendorMaklon"], po.vendorProduksi)
+    );
+    return { pcsRestored };
+  });
+}
+
 export async function reassignMaterialToSupplierAction(poId: string, warna: string, lengan: Lengan, moveQty: number, newSupplier: string, reason: string): Promise<void> {
   const submitter = await requireInternalRoleWithActor("procurement", "update");
   const db = supabaseServer();

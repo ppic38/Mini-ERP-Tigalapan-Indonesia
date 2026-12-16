@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Batalkan Close PO Material (2026-12-16, migration 0102) [batal-close-po]
+Owner: penutupan PO Material bisa dibatalkan supaya bisa dibuat PV lagi. **Migration `0102_material_po_closure_reopen.sql`** (kolom `reopened_at`, `reopened_by`) dijalankan owner. Tombol "Batalkan" per baris di sub halaman "PO Material ditutup". `reopenMaterialPoClosureAction` (procurement "update"): roll warna × lengan dikembalikan ke `material_po_color_breakdown` dan `material_pos` (nilai dihitung ulang; CANCELLED karena tutup penuh kembali WAITING_INVOICE); PO Vendor Produksi yang punya catatan cancel yang cocok mendapat pcs-nya kembali (nilai memakai harga rata-rata, status PARTIAL_WAITING_MATERIAL kembali FULL kalau tidak ada cancel lain dan belum ada bahan diterima) dan catatan cancel itu dihapus; baris riwayat tetap ada bertanda "Dibatalkan"; notifikasi Finance dan vendor. Ditolak: penutupan yang dialihkan ke supplier lain, PO yang dibatalkan lewat jalur lain, PO Produksi yang sudah ditutup. Diuji: tsc dan eslint bersih, tombol di browser dengan data contoh; aksi Batalkan BELUM dicoba di database.
+
 ## Invoice Material: riwayat PO ditutup jadi sub halaman (2026-12-16, tanpa migration) [subtab-po-ditutup]
 Owner: tabel "Riwayat PO Material ditutup" dipindah ke sub halaman sendiri. Di tab Invoice Material ada dua sub-tab: "Paying Voucher" (kartu, tambahan warna, PO belum invoice, riwayat PV, seperti sebelumnya) dan "PO Material ditutup" (tabel riwayat). Pindah sub-tab tidak mereset filter dan baris terbuka (`KeepAliveTab`). Diuji: tsc dan eslint bersih, dua sub-tab di browser dengan data contoh.
 

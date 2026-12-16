@@ -1261,6 +1261,8 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
     newSupplier: c.new_supplier ?? undefined,
     closedBy: c.closed_by ?? undefined,
     closedAt: c.closed_at ?? undefined,
+    reopenedAt: c.reopened_at ?? undefined,
+    reopenedBy: c.reopened_by ?? undefined,
   }));
   const ekspedisiDeposits: EkspedisiDepositEntry[] = (ekspedisiDepositRows.data ?? []).map((d) => ({
     id: d.id,

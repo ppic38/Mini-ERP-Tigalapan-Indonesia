@@ -612,6 +612,9 @@ export type MaterialPoClosure = {
   newSupplier?: string;
   closedBy?: string;
   closedAt?: string;
+  /** Terisi kalau penutupan ini dibatalkan (migration 0102): rollnya sudah dikembalikan ke PO Material. */
+  reopenedAt?: string;
+  reopenedBy?: string;
 };
 
 export type EkspedisiInvoice = {
