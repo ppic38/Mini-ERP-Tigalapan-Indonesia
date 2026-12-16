@@ -1935,7 +1935,8 @@ function bookedLenganByCode(invoices: RawMaterialInvoice[]): Map<string, Lengan>
       const key = c.warna + "|" + c.lengan;
       c.rolls.forEach((_, idx) => {
         const code = inv.rollReceipts[key]?.[idx]?.codeRoll ?? inv.rollArrivals[key]?.[idx]?.codeRoll;
-        if (code) map.set(inv.mrpId + "|" + inv.destinationVendor + "|" + code, c.lengan);
+        const owner = rollOwnerMrpId(inv, key, idx);
+        if (code && owner) map.set(owner + "|" + inv.destinationVendor + "|" + code, c.lengan);
       });
     }
   }
@@ -1965,8 +1966,10 @@ export function crossLenganRollShift(mrpId: string, vendorProduksi: string, warn
 export function totalRollCountForColor(mrpId: string, vendorProduksi: string, warna: string, lengan: Lengan, invoices: RawMaterialInvoice[], batches: ProductionBatch[]): number {
   let count = 0;
   for (const i of invoices) {
-    if (i.mrpId !== mrpId || i.destinationVendor !== vendorProduksi) continue;
-    count += i.colorEntries.filter((c) => c.warna === warna && c.lengan === lengan).reduce((a, c) => a + c.rolls.length, 0);
+    if (i.destinationVendor !== vendorProduksi) continue;
+    // Roll safety tidak dihitung di MRP pemesannya; yang disematkan dihitung di MRP tujuan.
+    if (i.mrpId !== mrpId && !i.rollSafety) continue;
+    count += i.colorEntries.filter((c) => c.warna === warna && c.lengan === lengan).reduce((a, c) => a + c.rolls.filter((_, idx) => rollOwnerMrpId(i, c.warna + "|" + c.lengan, idx) === mrpId).length, 0);
   }
   return count + crossLenganRollShift(mrpId, vendorProduksi, warna, lengan, invoices, batches);
 }
@@ -2072,7 +2075,25 @@ export type RestingCandidateRoll = {
   /** Roll dari Migrasi Data Awal -- selisih berat vs catatan awal BUKAN klaim ke supplier, jadi tidak
    *  boleh memblokir Resting. */
   isSynthetic: boolean;
+  /** Terisi kalau roll ini safety material dari MRP lain yang disematkan PPIC ke MRP ini. */
+  originMrpId?: string;
 };
+
+/** MRP tempat satu roll boleh diproduksi: MRP invoicenya, kecuali PPIC menahannya sebagai safety (null) atau menyematkannya ke MRP lain. */
+export function rollOwnerMrpId(inv: RawMaterialInvoice, colorKey: string, rollIndex: number): string | null {
+  const alloc = inv.rollSafety?.[colorKey]?.[rollIndex];
+  return alloc ? (alloc.targetMrpId ?? null) : inv.mrpId;
+}
+
+/** MRP (vendor ini) yang mendapat roll safety. Penyematan PPIC dianggap tanda produksi boleh jalan walau bahan MRP itu sendiri belum diterima. */
+export function mrpIdsWithAssignedSafety(vendorId: string, invoices: RawMaterialInvoice[]): Set<string> {
+  const out = new Set<string>();
+  for (const inv of invoices) {
+    if (inv.destinationVendor !== vendorId || !inv.rollSafety) continue;
+    for (const list of Object.values(inv.rollSafety)) for (const a of list) if (a?.targetMrpId) out.add(a.targetMrpId);
+  }
+  return out;
+}
 
 export function restingCandidateRolls(
   mrpId: string,
@@ -2085,10 +2106,14 @@ export function restingCandidateRolls(
   const activeClaimKeys = new Set(materialClaimsList(invoices).map((c) => c.key));
   const out: RestingCandidateRoll[] = [];
   for (const inv of invoices) {
-    if (inv.mrpId !== mrpId || inv.destinationVendor !== vendorId) continue;
+    if (inv.destinationVendor !== vendorId) continue;
+    // Invoice MRP lain hanya relevan kalau ada rollnya yang disematkan ke MRP ini (safety material).
+    const foreign = inv.mrpId !== mrpId;
+    if (foreign && !inv.rollSafety) continue;
     for (const c of inv.colorEntries) {
       // Mulai produksi per warna (2026-10-22): kalau daftar PO diberikan, hanya warna yang sudah dimulai yang boleh diresting.
-      if (maklonPOs && !colorProductionStarted(mrpId, vendorId, c.warna, c.lengan, maklonPOs)) continue;
+      // Roll safety yang disematkan PPIC tidak menunggu "Mulai Produksi".
+      const started = !maklonPOs || colorProductionStarted(mrpId, vendorId, c.warna, c.lengan, maklonPOs);
       const key = c.warna + "|" + c.lengan;
       const receipts = inv.rollReceipts[key] ?? [];
       const arrivals = inv.rollArrivals[key] ?? [];
@@ -2097,6 +2122,8 @@ export function restingCandidateRolls(
       c.rolls.forEach((grossKg, idx) => {
         const a = arrivals[idx];
         if (!a) return;
+        const alloc = inv.rollSafety?.[key]?.[idx];
+        if (alloc ? alloc.targetMrpId !== mrpId : foreign || !started) return;
         const receipt = receipts[idx];
         const code = receipt?.codeRoll ?? a.codeRoll;
         if (!code || used.has(code)) return;
@@ -2115,6 +2142,7 @@ export function restingCandidateRolls(
           isReplacement: activeClaimKeys.has(claimKey),
           claimKey,
           isSynthetic: isSyntheticSupplier(inv.supplier),
+          ...(alloc && foreign ? { originMrpId: inv.mrpId } : {}),
         });
       });
     }
@@ -2441,11 +2469,13 @@ export function pendingWeighRollsCount(
   // Cutting di lib/shell/badges.ts), tapi artinya sekarang "roll yang sudah diterima & siap dimasukkan
   // ke Resting" -- tidak ada lagi tahap timbang terpisah sebelum itu.
   const locked = lockedClaimKeys(invoices, claimDicts);
+  const assigned = mrpIdsWithAssignedSafety(vendorId, invoices);
   const mrpIds = new Set(invoices.filter((i) => i.destinationVendor === vendorId && (!mrpId || i.mrpId === mrpId)).map((i) => i.mrpId));
+  for (const id of assigned) if (!mrpId || id === mrpId) mrpIds.add(id);
   let count = 0;
   for (const id of mrpIds) {
-    // Kalau daftar PO Maklon diberikan, roll MRP yang produksinya BELUM dimulai tidak dihitung.
-    if (maklonPOs && !mrpProductionStarted(id, vendorId, maklonPOs)) continue;
+    // Kalau daftar PO Maklon diberikan, roll MRP yang produksinya BELUM dimulai tidak dihitung (kecuali ada roll safety yang disematkan).
+    if (maklonPOs && !assigned.has(id) && !mrpProductionStarted(id, vendorId, maklonPOs)) continue;
     count += restingCandidateRolls(id, vendorId, invoices, batches, locked, maklonPOs).length;
   }
   return count;

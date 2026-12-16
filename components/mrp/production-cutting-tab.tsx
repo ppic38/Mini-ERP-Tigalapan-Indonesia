@@ -32,6 +32,7 @@ import {
   materialReceivedForMaklon,
   mrpProductionStarted,
   restingCandidateRolls,
+  mrpIdsWithAssignedSafety,
   restingMinutes,
   restingSessionGroups,
   rollsInResi,
@@ -297,6 +298,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   // BUG FIX (2026-09-09): status PO maklon bisa auto-advance LEWAT "PRODUCTION", tapi kalau masih ada
   // roll yang belum di-resting / belum diisi hasil cutting-nya, MRP itu TETAP harus muncul di dropdown
   // ini -- terlepas dari status resmi PO-nya.
+  const assignedSafety = mrpIdsWithAssignedSafety(vendorId, invoices);
   const readyMrpIds = Array.from(
     new Set(
       maklonPOs
@@ -310,6 +312,8 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
             ((mrpProductionStarted(p.mrpId, vendorId, maklonPOs) &&
               ((activeStages.includes(p.status) && materialReceivedForMaklon(p.mrpId, vendorId, invoices)) ||
                 restingCandidateRolls(p.mrpId, vendorId, invoices, productionBatches, lockedKeys, maklonPOs).length > 0)) ||
+              // Roll safety yang disematkan PPIC bisa di-resting walau bahan MRP ini sendiri belum diterima.
+              (assignedSafety.has(p.mrpId) && restingCandidateRolls(p.mrpId, vendorId, invoices, productionBatches, lockedKeys, maklonPOs).length > 0) ||
               productionBatches.some((b) => b.mrpId === p.mrpId && b.vendorProduksi === vendorId && batchNeedsCuttingInput(b)))
         )
         .map((p) => p.mrpId)
@@ -833,6 +837,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                           <span className="mr-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#EEF2F7] px-1 font-mono text-[10px] text-text-muted md:hidden">{lineIndex + 1}</span>
                           {l.roll.warna}
                           {l.roll.isReplacement && <span className="ml-1.5 font-mono text-[10px] text-success-fg">(roll pengganti)</span>}
+                          {l.roll.originMrpId && <span className="ml-1.5 font-mono text-[10px] text-warning-fg">(safety dari {l.roll.originMrpId})</span>}
                         </span>
                         {l.roll.isReplacement ? (
                           <input
@@ -1721,7 +1726,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                           <span className="font-mono font-medium">{c.codeRoll}</span>
                           <span className="rounded bg-[#EEF3F8] px-1.5 py-px font-sans text-[10.5px] font-semibold text-info-fg">{c.warna}</span>
                           <span className="ml-auto font-mono text-[10.5px] text-text-muted">
-                            {formatDecimal(c.grossKg)} kg{c.isReplacement ? " · pengganti" : ""}
+                            {formatDecimal(c.grossKg)} kg{c.isReplacement ? " · pengganti" : ""}{c.originMrpId ? ` · safety ${c.originMrpId}` : ""}
                           </span>
                         </label>
                       );

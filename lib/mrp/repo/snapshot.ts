@@ -23,6 +23,7 @@ import type {
   RawMaterialInvoice,
   RollArrival,
   RollReceipt,
+  RollSafety,
   VendorDepositEntry,
   EkspedisiDepositEntry,
   MaterialPoClosure,
@@ -84,6 +85,7 @@ type RawTables = Record<
   | "vendorInvoiceMrpPaymentRows"
   | "ekspedisiDepositRows"
   | "materialPoClosureRows"
+  | "rollSafetyRows"
   | "warehouseReceiptRows"
   | "warehouseReceiptKoliRows"
   | "warehouseReceiptItemRows"
@@ -171,6 +173,15 @@ const readMaterialPoClosureRows = async (db: SupabaseClient): Promise<TableResul
   throw new Error(`pembacaan tabel gagal (materialPoClosureRows): ${err.message}`);
 };
 
+// Migration 0103 (safety material): tabel belum ada = belum ada roll yang diatur.
+const readRollSafetyRows = async (db: SupabaseClient): Promise<TableResult> => {
+  const res = await paged((a, b) => db.from("raw_material_roll_safety").select("*").order("invoice_id").order("warna").order("lengan").order("roll_index").range(a, b));
+  const err = res.error as { code?: string; message: string } | null;
+  if (!err) return res;
+  if (err.code === "42P01" || err.code === "PGRST205" || /could not find the table|does not exist/i.test(err.message)) return { data: [], error: null };
+  throw new Error(`pembacaan tabel gagal (rollSafetyRows): ${err.message}`);
+};
+
 async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Promise<RawTables> {
   const [
     mrpRows,
@@ -205,6 +216,7 @@ async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Prom
     vendorInvoiceMrpPaymentRows,
     ekspedisiDepositRows,
     materialPoClosureRows,
+    rollSafetyRows,
     warehouseReceiptRows,
     warehouseReceiptKoliRows,
     warehouseReceiptItemRows,
@@ -264,6 +276,7 @@ async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Prom
     readMrpPaymentRows(db),
     readEkspedisiDepositRows(db),
     readMaterialPoClosureRows(db),
+    readRollSafetyRows(db),
     // Migration 0031 (Portal Warehouse) -- tabel belum tentu ada di environment yang belum
     // di-migrate, `.data ?? []` di bawah gracefully jadi kosong sama seperti tabel opsional lain.
     paged((a, b) => db.from("warehouse_receipts").select("*").order("created_at").order("id").range(a, b)),
@@ -323,6 +336,7 @@ async function fetchFlowRowsLegacy(db: SupabaseClient, skipMaster = false): Prom
     vendorInvoiceMrpPaymentRows,
     ekspedisiDepositRows,
     materialPoClosureRows,
+    rollSafetyRows,
     warehouseReceiptRows,
     warehouseReceiptKoliRows,
     warehouseReceiptItemRows,
@@ -416,6 +430,7 @@ async function fetchFlowRowsFast(db: SupabaseClient, skipMaster: boolean): Promi
     vendorInvoiceMrpPaymentRows: await readMrpPaymentRows(db),
     ekspedisiDepositRows: await readEkspedisiDepositRows(db),
     materialPoClosureRows: await readMaterialPoClosureRows(db),
+    rollSafetyRows: await readRollSafetyRows(db),
     warehouseReceiptRows: wrap("warehouse_receipts"),
     warehouseReceiptKoliRows: wrap("warehouse_receipt_kolis"),
     warehouseReceiptItemRows: wrap("warehouse_receipt_items"),
@@ -645,6 +660,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
     vendorInvoiceMrpPaymentRows,
     ekspedisiDepositRows,
     materialPoClosureRows,
+    rollSafetyRows,
     warehouseReceiptRows,
     warehouseReceiptKoliRows,
     warehouseReceiptItemRows,
@@ -867,11 +883,15 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
   const materialClaimAcceptances: FlowState["materialClaimAcceptances"] = {};
   const materialClaimReplacements: FlowState["materialClaimReplacements"] = {};
 
+  const safetyByRoll = new Map<string, RollSafety>();
+  for (const r of rollSafetyRows.data ?? [])
+    safetyByRoll.set(`${r.invoice_id}|${r.warna}|${r.lengan}|${r.roll_index}`, { targetMrpId: r.target_mrp_id ?? undefined, reason: r.reason ?? undefined, by: r.updated_by ?? undefined, at: r.updated_at ?? undefined });
   const invoices: RawMaterialInvoice[] = (invoiceRows.data ?? []).map((inv) => {
     const colors = colorsByInvoice[inv.id] ?? [];
     const colorEntries: ColorEntry[] = [];
     const rollReceipts: Record<string, (RollReceipt | null)[]> = {};
     const rollArrivals: Record<string, (RollArrival | null)[]> = {};
+    const rollSafety: Record<string, (RollSafety | null)[]> = {};
     for (const c of colors) {
       const colorKey = `${c.warna}|${c.lengan}`;
       const rolls = (rollsByColor[c.id] ?? []).sort((a, b) => a.roll_index - b.roll_index);
@@ -890,6 +910,8 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
       // berarti "sudah ditimbang" (itu net_kg, sekarang diisi dari Cutting lewat
       // receiveRawMaterialRollAction). Satu roll bisa "arrived" (received_at ada) tapi belum
       // "receipt" (net_kg masih null) sambil menunggu ditimbang di Cutting.
+      if (safetyByRoll.size > 0 && rolls.some((r) => safetyByRoll.has(`${inv.id}|${colorKey}|${r.roll_index}`)))
+        rollSafety[colorKey] = rolls.map((r) => safetyByRoll.get(`${inv.id}|${colorKey}|${r.roll_index}`) ?? null);
       rollReceipts[colorKey] = rolls.map((r) =>
         r.net_kg == null
           ? null
@@ -965,6 +987,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
       productionEnd: inv.production_end ?? undefined,
       rollReceipts,
       rollArrivals,
+      ...(Object.keys(rollSafety).length > 0 ? { rollSafety } : {}),
       addBuyReceipts,
     };
   });

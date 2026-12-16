@@ -235,6 +235,10 @@ export type RollArrival = { arrivedAt: string; codeRoll?: string; codeLot?: stri
 
 export type AddBuyReceipt = { receivedAt: string };
 
+/** Pengaturan PPIC atas satu roll (safety material, migration 0103). `targetMrpId` kosong = ditahan sebagai safety (tidak boleh masuk produksi);
+ *  terisi = disematkan ke MRP itu. Roll tanpa pengaturan tetap milik MRP invoicenya. */
+export type RollSafety = { targetMrpId?: string; reason?: string; by?: string; at?: string };
+
 /** Arsip/histori 1 siklus klaim selisih berat, dari roll ditimbang di luar toleransi sampai
  *  selesai (auto lewat timbang ulang sesuai toleransi, atau ditutup manual) — lihat migration
  *  0011_material_claim_history.sql. Beda dari status klaim AKTIF di
@@ -384,6 +388,8 @@ export type RawMaterialInvoice = {
   /** Sejajar index dengan colorEntries[].rolls / rollReceipts — null berarti roll itu belum
    *  ditandai diterima di Good Receive. Diisi oleh markRollArrivedAction. */
   rollArrivals: Record<string, (RollArrival | null)[]>;
+  /** Sejajar dengan rolls per "warna|lengan"; hanya ada kalau invoice ini punya roll yang diatur PPIC (safety material). */
+  rollSafety?: Record<string, (RollSafety | null)[]>;
   addBuyReceipts: Record<string, AddBuyReceipt>;
 };
 

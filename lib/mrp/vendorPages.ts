@@ -18,6 +18,7 @@ export const VENDOR_MODULE_TREE: VendorModule[] = [
   { key: "/vendor-maklon/po-produksi", label: "PO Produksi Saya" },
   { key: "/vendor-maklon/po-material", label: "PO Material Saya" },
   { key: "/vendor-maklon/receiving", label: "Good Receive" },
+  { key: "/vendor-maklon/raw-material", label: "Raw Material (safety material)" },
   {
     key: "/vendor-maklon/production",
     label: "Produksi",

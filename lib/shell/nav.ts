@@ -15,6 +15,7 @@ export const NAV: Record<RoleKey, RoleNav> = {
     items: [
       { label: "Dashboard", href: "/dashboard/ppic" },
       { label: "MRP", href: "/mrp/ppic" },
+      { label: "Raw Material", href: "/mrp/ppic/raw-material" },
       { label: "Tracking Item", href: "/mrp/ppic/item-tracking" },
       { label: "Master Data", href: "/mrp/ppic/master-data" },
     ],
@@ -129,6 +130,7 @@ export const NAV: Record<RoleKey, RoleNav> = {
       { label: "PO Produksi Saya", href: "/vendor-maklon/po-produksi" },
       { label: "PO Material Saya", href: "/vendor-maklon/po-material" },
       { label: "Good Receive", href: "/vendor-maklon/receiving" },
+      { label: "Raw Material", href: "/vendor-maklon/raw-material" },
       { label: "Produksi", href: "/vendor-maklon/production" },
       { label: "Pengiriman", href: "/vendor-maklon/pengiriman" },
       { label: "Invoice & Payment", href: "/vendor-maklon/invoice-payment" },

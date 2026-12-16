@@ -8,6 +8,7 @@ import { useForceLightTheme } from "@/components/shell/theme-toggle";
 import { TopNavMenu } from "@/components/shell/top-nav";
 import { VendorBottomNav, VendorPoSwitch } from "@/components/shell/vendor-bottom-nav";
 import { NAV, PROFILE_HREF, SYSADMIN_GROUP_ORDER, sysadminNavGroups } from "@/lib/shell/nav";
+import { isSafetyStockVendor } from "@/lib/mrp/safetyStock";
 import { SysadminVendorSwitcher } from "@/components/sysadmin/vendor-switcher";
 import { useMrpStore } from "@/lib/mrp/store";
 import { isSysadminActive, useInternalAuthStore } from "@/lib/internal-auth-store";
@@ -365,7 +366,9 @@ export function AppShell({
   // Akun anggota tim vendor (migration 0057) -- sidebar disaring ke halaman yang diizinkan saja
   // (proteksi sesungguhnya tetap di proxy.ts; ini murni supaya menu yang ditutup tidak ditampilkan
   // sebagai link mati), dan nama topbar menyertakan nama anggota yang login.
-  const sidebarItems = role === "vendorMaklon" && vendorActor ? nav.items.filter((i) => !i.href || vendorHasPageAccess(vendorActor.allowedPages, i.href)) : nav.items;
+  // Halaman Raw Material (safety material) baru diaktifkan untuk vendor percobaan.
+  const navItems = role === "vendorMaklon" && !isSafetyStockVendor(vendorId) ? nav.items.filter((i) => i.href !== "/vendor-maklon/raw-material") : nav.items;
+  const sidebarItems = role === "vendorMaklon" && vendorActor ? navItems.filter((i) => !i.href || vendorHasPageAccess(vendorActor.allowedPages, i.href)) : navItems;
   // Akun anggota tim modul internal (migration 0060) -- tidak ada penyaringan sidebar (akses tetap
   // seutuhnya sama dengan akun utama modul itu, cuma soal atribusi "siapa PIC-nya"), topbar cukup
   // menambahkan nama orangnya.
