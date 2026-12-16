@@ -4705,15 +4705,18 @@ export async function closePoWithReasonAction(poId: string, reason: string, warn
   });
 }
 
-/** Penutupan PO lama (sebelum migration 0104) hanya memotong PO Produksi. `apply` false = pratinjau target MRP sebelum dan sesudah; true = potong rasionya. */
-export async function syncClosureAduanAction(apply: boolean): Promise<ActionResult<string[]>> {
+/** Penutupan PO lama (sebelum migration 0104) hanya memotong PO Produksi. `closureIds` = penutupan yang dipilih (per MRP, per PO, atau semua).
+ *  `apply` false = pratinjau target MRP sebelum dan sesudah; true = potong rasionya. MRP × vendor yang targetnya sudah tidak melebihi PO Produksi
+ *  tidak dipotong, hanya ditandai selesai. */
+export async function syncClosureAduanAction(apply: boolean, closureIds: string[]): Promise<ActionResult<string[]>> {
   return toActionResultKeepAuth(async () => {
     const actor = await requireInternalRoleWithActor("procurement", "update");
     const db = supabaseServer();
     const { data, error } = await db.from("material_po_closures").select("*").order("id");
     if (error) throw new Error(error.message);
     if ((data ?? []).length > 0 && !("aduan_cut" in data![0])) throw new Error(ADUAN_CUT_COLUMN_MISSING);
-    const pending = (data ?? []).filter((c) => c.aduan_cut == null && !c.reopened_at && !c.new_supplier && Number(c.pcs) > 0 && c.mrp_id && c.vendor_produksi);
+    const chosen = new Set(closureIds);
+    const pending = (data ?? []).filter((c) => chosen.has(c.id) && c.aduan_cut == null && !c.reopened_at && !c.new_supplier && Number(c.pcs) > 0 && c.mrp_id && c.vendor_produksi);
     if (pending.length === 0) throw new Error("Tidak ada penutupan lama yang perlu disesuaikan.");
 
     const groups = new Map<string, typeof pending>();
@@ -4724,6 +4727,16 @@ export async function syncClosureAduanAction(apply: boolean): Promise<ActionResu
       const [mrpId, vendorId] = key.split("|");
       const aduan = await fetchAduanRowsForMrp(db, mrpId);
       const before = aduan.filter((a) => a.vendor === vendorId).reduce((s, a) => s + a.qty, 0);
+      const { data: pos, error: poErr } = await db.from("maklon_pos").select("qty").eq("mrp_id", mrpId).eq("vendor_produksi", vendorId);
+      if (poErr) throw new Error(poErr.message);
+      const poQty = (pos ?? []).reduce((s, p) => s + Number(p.qty), 0);
+      const name = `${mrpId} · ${VENDOR_PRODUKSI[vendorId]?.name ?? vendorId}`;
+      if (before <= poQty) {
+        if (apply)
+          for (const c of closures) mustWrite(await db.from("material_po_closures").update({ aduan_cut: [] }).eq("id", c.id), "Gagal menandai riwayat penutupan");
+        report.push(`${name}: target MRP ${fmt(before)} pcs sudah tidak melebihi PO Produksi ${fmt(poQty)} pcs, tidak dipotong (hanya ditandai selesai)`);
+        continue;
+      }
       const state = new Map<string, AduanCutRow[]>();
       let removed = 0;
       for (const c of closures) {
@@ -4737,9 +4750,8 @@ export async function syncClosureAduanAction(apply: boolean): Promise<ActionResu
           mustWrite(await db.from("material_po_closures").update({ aduan_cut: cuts }).eq("id", c.id), "Gagal menandai riwayat penutupan");
         }
       }
-      const { data: pos } = await db.from("maklon_pos").select("qty").eq("mrp_id", mrpId).eq("vendor_produksi", vendorId);
-      const poQty = (pos ?? []).reduce((s, p) => s + Number(p.qty), 0);
-      report.push(`${mrpId} · ${VENDOR_PRODUKSI[vendorId]?.name ?? vendorId}: target MRP ${fmt(before)} menjadi ${fmt(before - removed)} pcs (PO Produksi ${fmt(poQty)} pcs)`);
+      const warning = before - removed < poQty - 5 ? " — PERHATIAN: target akan di bawah PO Produksi" : "";
+      report.push(`${name}: target MRP ${fmt(before)} menjadi ${fmt(before - removed)} pcs (PO Produksi ${fmt(poQty)} pcs)${warning}`);
     }
     if (apply) await logInternalAction(actor, `Sesuaikan rasio dengan penutupan PO lama: ${report.join("; ")}`, "material_po_closures", pending[0].id);
     return report;

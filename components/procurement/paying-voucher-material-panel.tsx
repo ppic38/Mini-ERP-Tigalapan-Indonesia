@@ -100,6 +100,7 @@ export function PayingVoucherMaterialPanel() {
   const [reopeningId, setReopeningId] = useState<string | null>(null);
   const syncClosureAduan = useMrpStore((s) => s.syncClosureAduan);
   const [syncing, setSyncing] = useState(false);
+  const [syncScope, setSyncScope] = useState("");
   const invoices = useMrpStore((s) => s.invoices);
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const bookInvoice = useMrpStore((s) => s.bookInvoice);
@@ -368,10 +369,17 @@ export function PayingVoucherMaterialPanel() {
   // Penutupan yang dicatat sebelum rasio ikut dipotong.
   const belumDisesuaikan = materialPoClosures.filter((c) => !c.aduanAdjusted && !c.reopenedAt && !c.newSupplier && (c.pcs ?? 0) > 0);
 
+  // Lingkup penyesuaian: satu MRP, satu PO Material, atau semuanya (owner 2026-12-16).
+  const syncMrps = Array.from(new Set(belumDisesuaikan.map((c) => c.mrpId ?? ""))).filter(Boolean).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true }));
+  const syncPos = Array.from(new Map(belumDisesuaikan.map((c) => [c.materialPoId, c])).values()).sort((a, b) => a.materialPoId.localeCompare(b.materialPoId, "id-ID", { numeric: true }));
+  const syncTargets = belumDisesuaikan.filter((c) => syncScope === "all" || syncScope === `mrp:${c.mrpId}` || syncScope === `po:${c.materialPoId}`);
+
   async function sesuaikanRasio() {
+    const ids = syncTargets.map((c) => c.id);
+    if (ids.length === 0) return;
     setSyncing(true);
     try {
-      const preview = await syncClosureAduan(false);
+      const preview = await syncClosureAduan(false, ids);
       const ok = await confirmDialog({
         title: "Sesuaikan rasio dengan penutupan lama?",
         message:
@@ -381,7 +389,8 @@ export function PayingVoucherMaterialPanel() {
         confirmLabel: "Sesuaikan",
       });
       if (!ok) return;
-      const done = await syncClosureAduan(true);
+      const done = await syncClosureAduan(true, ids);
+      setSyncScope("");
       await alertDialog({ title: "Rasio disesuaikan", message: done.join("\n") });
     } catch {
       // Pesan kegagalan sudah ditampilkan store.
@@ -674,7 +683,25 @@ export function PayingVoucherMaterialPanel() {
       {belumDisesuaikan.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-[#F0DFC2] bg-warning-bg px-4 py-2 font-sans text-xs text-warning-fg">
           <span>{belumDisesuaikan.length} penutupan lama belum memotong rasio (target MRP masih lebih besar dari PO Produksi).</span>
-          <Button size="xs" variant="primary" className="ml-auto" disabled={syncing} onClick={() => void sesuaikanRasio()}>
+          <select value={syncTargets.length > 0 ? syncScope : ""} onChange={(e) => setSyncScope(e.target.value)} className="ml-auto rounded-md border border-[#DDE4EB] bg-white px-2 py-1 text-text-primary">
+            <option value="">— pilih MRP atau PO —</option>
+            <optgroup label="Per MRP">
+              {syncMrps.map((m) => (
+                <option key={m} value={`mrp:${m}`}>
+                  {m} ({belumDisesuaikan.filter((c) => c.mrpId === m).length} penutupan)
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Per PO Material">
+              {syncPos.map((c) => (
+                <option key={c.materialPoId} value={`po:${c.materialPoId}`}>
+                  {closurePoNo(c)} ({belumDisesuaikan.filter((x) => x.materialPoId === c.materialPoId).length} penutupan)
+                </option>
+              ))}
+            </optgroup>
+            <option value="all">Semua ({belumDisesuaikan.length} penutupan)</option>
+          </select>
+          <Button size="xs" variant="primary" disabled={syncing || syncTargets.length === 0} onClick={() => void sesuaikanRasio()}>
             {syncing ? "Menghitung…" : "Sesuaikan rasio"}
           </Button>
         </div>

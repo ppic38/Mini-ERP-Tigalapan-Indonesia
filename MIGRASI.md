@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Sesuaikan rasio per MRP atau per PO (2026-12-16, tanpa migration) [rasio-per-po]
+Owner: penyesuaian penutupan lama bisa dipilih per MRP atau per PO Material (atau semua). MRP × vendor yang targetnya sudah tidak melebihi PO Produksi (kasus W37_MKS) tidak dipotong, hanya ditandai selesai; pratinjau memberi PERHATIAN kalau target akan turun di bawah PO Produksi. Diuji: tsc, eslint.
+
 ## Close PO Material ikut memotong rasio (2026-12-16, migration 0104) [rasio-close-po]
 Owner: PO material ditutup = rasio (aduan pola) untuk material itu juga berkurang (contoh W47 Makassar: PO Produksi 10.620 tetapi target MRP 12.220). **Migration `0104_material_po_closure_aduan.sql`** (kolom `aduan_cut`) dijalankan owner SEBELUM Close PO dipakai lagi. `planAduanCut` (lib/mrp/closeAduan.ts) membagi roll yang ditutup ke aduan warna×lengan sebanding roll yang belum di-resting, size dipotong sebanding; potongan PO Produksi sekarang = jumlah potongan rasio; "Batalkan" mengembalikannya. Penutupan lama: tombol "Sesuaikan rasio" (pratinjau lalu terapkan) di sub halaman PO Material ditutup. lengan_groups (kebutuhan awal MRP) tidak diubah. Diuji: tsc, eslint, hitungan potongan dengan data contoh; aksi belum dicoba di database.
 
