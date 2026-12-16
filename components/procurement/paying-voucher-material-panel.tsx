@@ -98,6 +98,8 @@ export function PayingVoucherMaterialPanel() {
   const materialPoClosures = useMrpStore((s) => s.materialPoClosures);
   const reopenMaterialPoClosure = useMrpStore((s) => s.reopenMaterialPoClosure);
   const [reopeningId, setReopeningId] = useState<string | null>(null);
+  const syncClosureAduan = useMrpStore((s) => s.syncClosureAduan);
+  const [syncing, setSyncing] = useState(false);
   const invoices = useMrpStore((s) => s.invoices);
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const bookInvoice = useMrpStore((s) => s.bookInvoice);
@@ -362,6 +364,31 @@ export function PayingVoucherMaterialPanel() {
         ),
     },
   ];
+
+  // Penutupan yang dicatat sebelum rasio ikut dipotong.
+  const belumDisesuaikan = materialPoClosures.filter((c) => !c.aduanAdjusted && !c.reopenedAt && !c.newSupplier && (c.pcs ?? 0) > 0);
+
+  async function sesuaikanRasio() {
+    setSyncing(true);
+    try {
+      const preview = await syncClosureAduan(false);
+      const ok = await confirmDialog({
+        title: "Sesuaikan rasio dengan penutupan lama?",
+        message:
+          "Target MRP (aduan pola) dipotong sesuai roll yang sudah ditutup. PO Produksi tidak diubah lagi. Periksa dulu angkanya: kalau target sesudahnya jauh berbeda dari PO Produksi, batalkan dan tanyakan penyebabnya.",
+        details: preview,
+        detailsTitle: "Perubahan target",
+        confirmLabel: "Sesuaikan",
+      });
+      if (!ok) return;
+      const done = await syncClosureAduan(true);
+      await alertDialog({ title: "Rasio disesuaikan", message: done.join("\n") });
+    } catch {
+      // Pesan kegagalan sudah ditampilkan store.
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   async function batalkanPenutupan(c: MaterialPoClosure) {
     const ok = await confirmDialog({
@@ -644,6 +671,14 @@ export function PayingVoucherMaterialPanel() {
       </KeepAliveTab>
 
       <KeepAliveTab active={subTab === "ditutup"}>
+      {belumDisesuaikan.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-[#F0DFC2] bg-warning-bg px-4 py-2 font-sans text-xs text-warning-fg">
+          <span>{belumDisesuaikan.length} penutupan lama belum memotong rasio (target MRP masih lebih besar dari PO Produksi).</span>
+          <Button size="xs" variant="primary" className="ml-auto" disabled={syncing} onClick={() => void sesuaikanRasio()}>
+            {syncing ? "Menghitung…" : "Sesuaikan rasio"}
+          </Button>
+        </div>
+      )}
       <DataTable<MaterialPoClosure>
         title="Riwayat PO Material ditutup"
         tidy

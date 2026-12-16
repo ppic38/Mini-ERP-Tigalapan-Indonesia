@@ -142,6 +142,7 @@ import {
 } from "./poApproval";
 import { MIGRASI_SUPPLIER, MIGRASI_VENDOR_ID, type MigrationImportSummary, type MigrationLine, type MigrationMrp, type MigrationRoll } from "./migrationTypes";
 import type { ParsedMrpImport } from "./parseImport";
+import { applyAduanCutToRows, planAduanCut, type AduanCut, type AduanCutRow } from "./closeAduan";
 import { isSafetyStockVendor, safetyQuotaLeft } from "./safetyStock";
 import type { FlowState, MrpDetail } from "./store";
 import { diffSlices, type SliceTokens } from "./sliceSync";
@@ -4569,7 +4570,7 @@ async function fetchHargaTables(db: SupabaseClient): Promise<{ hargaKain: HargaK
 async function recordMaterialPoClosure(
   db: ReturnType<typeof supabaseServer>,
   po: { id: string; mrpId: string; vendorProduksi: string; supplier: string },
-  entry: { warna: string; lengan: Lengan; rolls: number; pcs?: number; reason: string; newSupplier?: string; actor: string }
+  entry: { warna: string; lengan: Lengan; rolls: number; pcs?: number; reason: string; newSupplier?: string; actor: string; aduanCut?: AduanCut[] }
 ): Promise<void> {
   try {
     const { error } = await db.from("material_po_closures").insert({
@@ -4584,6 +4585,7 @@ async function recordMaterialPoClosure(
       pcs: entry.pcs ?? null,
       reason: entry.reason,
       new_supplier: entry.newSupplier ?? null,
+      ...(entry.aduanCut ? { aduan_cut: entry.aduanCut } : {}),
       closed_by: entry.actor,
       closed_at: new Date().toISOString(),
     });
@@ -4593,62 +4595,155 @@ async function recordMaterialPoClosure(
   }
 }
 
-export async function closePoWithReasonAction(poId: string, reason: string, warna: string, lengan: Lengan, closeQty: number): Promise<void> {
-  const closer = await requireInternalRoleWithActor("procurement", "update");
-  const db = supabaseServer();
-  const po = await fetchOneMaterialPo(db, poId);
-  if (!po) return;
-  const colorKey = `${warna}|${lengan}`;
-  const colorEntry = po.colorBreakdown.find((c) => c.warna === warna && c.lengan === lengan);
-  if (!colorEntry) return;
-  const invoicedForColor = po.invoicedByColor[colorKey] ?? 0;
-  const colorRemaining = colorEntry.rollCount - invoicedForColor;
-  const qty = Math.max(1, Math.min(closeQty, colorRemaining));
+const ADUAN_CUT_COLUMN_MISSING = "Jalankan migration 0104 (material_po_closure_aduan) di Supabase dulu.";
 
-  const newColorBreakdown = po.colorBreakdown.map((c) => (c.warna === warna && c.lengan === lengan ? { ...c, rollCount: c.rollCount - qty } : c));
-  const newRollCount = po.rollCount - qty;
-  const fullyClosed = newRollCount <= po.invoicedRolls;
+/** Baris aduan satu warna·lengan milik vendor, beserta roll yang sudah di-resting. */
+async function aduanCutRows(db: SupabaseClient, mrpId: string, vendorId: string, warna: string, lengan: Lengan, aduan?: AduanPolaRow[]): Promise<AduanCutRow[]> {
+  const all = aduan ?? (await fetchAduanRowsForMrp(db, mrpId));
+  const rows = all.filter((a) => a.vendor === vendorId && a.warna === warna && a.lengan === lengan);
+  if (rows.length === 0) return [];
+  const { data, error } = await db.from("production_batches").select("aduan_row_id,qty_roll").in("aduan_row_id", rows.map((r) => r.id));
+  if (error) throw new Error(`Gagal membaca roll yang sudah di-resting: ${error.message}`);
+  return rows.map((r) => ({
+    id: r.id,
+    qtyRoll: r.qtyRoll,
+    qty: r.qty,
+    sizes: r.sizes,
+    rib: r.ribAllocatedRoll,
+    rested: (data ?? []).filter((b) => b.aduan_row_id === r.id).reduce((s, b) => s + (Number(b.qty_roll) || 0), 0),
+  }));
+}
 
-  const [aduanRows, { hargaKain, hargaKainPks }, maklonRes] = await Promise.all([
-    fetchAduanRowsForMrp(db, po.mrpId),
-    fetchHargaTables(db),
-    db.from("maklon_pos").select("id,qty,amount,status").eq("mrp_id", po.mrpId).eq("vendor_produksi", po.vendorProduksi).maybeSingle(),
-  ]);
-  let pcsRemoved = 0;
-  const colorAduanRows = aduanRows.filter((a) => a.vendor === po.vendorProduksi && a.warna === warna && a.lengan === lengan);
-  const colorTotalRolls = colorAduanRows.reduce((s, a) => s + a.qtyRoll, 0);
-  const colorTotalQty = colorAduanRows.reduce((s, a) => s + a.qty, 0);
-  if (colorTotalRolls > 0) pcsRemoved = Math.round(colorTotalQty * (qty / colorTotalRolls));
-
-  await db.from("material_po_color_breakdown").update({ roll_count: newColorBreakdown.find((c) => c.warna === warna && c.lengan === lengan)!.rollCount }).eq("material_po_id", poId).eq("warna", warna).eq("lengan", lengan);
-  await db
-    .from("material_pos")
-    .update({ roll_count: newRollCount, amount: materialAmountForPo(hargaKain, hargaKainPks, po.supplier, newColorBreakdown), status: fullyClosed ? "CANCELLED" : po.status })
-    .eq("id", poId);
-
-  const maklon = maklonRes.data;
-  if (maklon) {
-    const newQty = Math.max(0, maklon.qty - pcsRemoved);
-    await db
-      .from("maklon_pos")
-      .update({
-        qty: newQty,
-        amount: maklon.qty > 0 ? Math.round((maklon.amount / maklon.qty) * newQty) : 0,
-        status: pcsRemoved > 0 && maklon.status === "FULL_WAITING_MATERIAL" ? "PARTIAL_WAITING_MATERIAL" : maklon.status,
-      })
-      .eq("id", maklon.id);
-    await db.from("maklon_po_cancelled_lines").insert({ maklon_po_id: maklon.id, note: reason, rolls: qty, warna, lengan, pcs: pcsRemoved, from_vendor: "Procurement", time: nowClock() });
+/** Tulis potongan rasio ke database (`sign` -1 = potong, +1 = kembalikan). Baris yang sudah tidak ada dilewati. */
+async function writeAduanCut(db: SupabaseClient, cuts: AduanCut[], sign: 1 | -1): Promise<void> {
+  const round3 = (n: number) => Math.round(n * 1000) / 1000;
+  for (const cut of cuts) {
+    const { data: row, error } = await db.from("aduan_pola_rows").select("qty_roll,qty,rib_allocated_roll,aduan_pola_sizes(id,size,qty)").eq("id", cut.id).maybeSingle();
+    if (error) throw new Error(`Gagal membaca aduan pola: ${error.message}`);
+    if (!row) continue;
+    mustWrite(
+      await db
+        .from("aduan_pola_rows")
+        .update({
+          qty_roll: round3(Math.max(0, Number(row.qty_roll) + sign * cut.rolls)),
+          qty: Math.max(0, Number(row.qty) + sign * cut.pcs),
+          ...(row.rib_allocated_roll == null ? {} : { rib_allocated_roll: round3(Math.max(0, Number(row.rib_allocated_roll) + sign * cut.rib)) }),
+        })
+        .eq("id", cut.id),
+      "Gagal memperbarui aduan pola"
+    );
+    const sizes = (row.aduan_pola_sizes ?? []) as { id: number; size: string; qty: number }[];
+    for (const s of cut.sizes) {
+      if (s.qty === 0) continue;
+      const cur = sizes.find((x) => x.size === s.size);
+      if (cur) mustWrite(await db.from("aduan_pola_sizes").update({ qty: Math.max(0, Number(cur.qty) + sign * s.qty) }).eq("id", cur.id), "Gagal memperbarui rasio size");
+      else if (sign > 0) mustWrite(await db.from("aduan_pola_sizes").insert({ aduan_row_id: cut.id, size: s.size, qty: s.qty }), "Gagal mengembalikan rasio size");
+    }
   }
+}
 
-  await recordMaterialPoClosure(db, po, { warna, lengan, rolls: qty, pcs: pcsRemoved, reason, actor: closer.actorName });
+export async function closePoWithReasonAction(poId: string, reason: string, warna: string, lengan: Lengan, closeQty: number): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    const closer = await requireInternalRoleWithActor("procurement", "update");
+    const db = supabaseServer();
+    const probe = await db.from("material_po_closures").select("aduan_cut").limit(1);
+    if (probe.error) throw new Error(ADUAN_CUT_COLUMN_MISSING);
+    const po = await fetchOneMaterialPo(db, poId);
+    if (!po) return;
+    const colorKey = `${warna}|${lengan}`;
+    const colorEntry = po.colorBreakdown.find((c) => c.warna === warna && c.lengan === lengan);
+    if (!colorEntry) return;
+    const invoicedForColor = po.invoicedByColor[colorKey] ?? 0;
+    const colorRemaining = colorEntry.rollCount - invoicedForColor;
+    const qty = Math.max(1, Math.min(closeQty, colorRemaining));
 
-  await insertNotification(
-    notif(
-      `PO ${poId} (${warna} · ${lengan}) ditutup ${fullyClosed ? "penuh" : "sebagian"} (${qty} roll) — alasan: ${reason}. PO Vendor Produksi ikut terpotong ${pcsRemoved} pcs.`,
-      ["finance", "vendorMaklon"],
-      po.vendorProduksi
-    )
-  );
+    const newColorBreakdown = po.colorBreakdown.map((c) => (c.warna === warna && c.lengan === lengan ? { ...c, rollCount: c.rollCount - qty } : c));
+    const newRollCount = po.rollCount - qty;
+    const fullyClosed = newRollCount <= po.invoicedRolls;
+
+    const [aduanRows, { hargaKain, hargaKainPks }, maklonRes] = await Promise.all([
+      fetchAduanRowsForMrp(db, po.mrpId),
+      fetchHargaTables(db),
+      // PO awal + susulan: potong dari PO Produksi dengan qty terbesar.
+      db.from("maklon_pos").select("id,qty,amount,status").eq("mrp_id", po.mrpId).eq("vendor_produksi", po.vendorProduksi).order("qty", { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    // Target MRP (rasio) dan PO Produksi dipotong dengan angka yang sama.
+    const aduanCut = planAduanCut(await aduanCutRows(db, po.mrpId, po.vendorProduksi, warna, lengan, aduanRows), qty);
+    const pcsRemoved = aduanCut.reduce((s, c) => s + c.pcs, 0);
+
+    await db.from("material_po_color_breakdown").update({ roll_count: newColorBreakdown.find((c) => c.warna === warna && c.lengan === lengan)!.rollCount }).eq("material_po_id", poId).eq("warna", warna).eq("lengan", lengan);
+    await db
+      .from("material_pos")
+      .update({ roll_count: newRollCount, amount: materialAmountForPo(hargaKain, hargaKainPks, po.supplier, newColorBreakdown), status: fullyClosed ? "CANCELLED" : po.status })
+      .eq("id", poId);
+
+    await writeAduanCut(db, aduanCut, -1);
+
+    const maklon = maklonRes.data;
+    if (maklon) {
+      const newQty = Math.max(0, maklon.qty - pcsRemoved);
+      await db
+        .from("maklon_pos")
+        .update({
+          qty: newQty,
+          amount: maklon.qty > 0 ? Math.round((maklon.amount / maklon.qty) * newQty) : 0,
+          status: pcsRemoved > 0 && maklon.status === "FULL_WAITING_MATERIAL" ? "PARTIAL_WAITING_MATERIAL" : maklon.status,
+        })
+        .eq("id", maklon.id);
+      await db.from("maklon_po_cancelled_lines").insert({ maklon_po_id: maklon.id, note: reason, rolls: qty, warna, lengan, pcs: pcsRemoved, from_vendor: "Procurement", time: nowClock() });
+    }
+
+    await recordMaterialPoClosure(db, po, { warna, lengan, rolls: qty, pcs: pcsRemoved, reason, actor: closer.actorName, aduanCut });
+
+    await insertNotification(
+      notif(
+        `PO ${poId} (${warna} · ${lengan}) ditutup ${fullyClosed ? "penuh" : "sebagian"} (${qty} roll) — alasan: ${reason}. PO Vendor Produksi ikut terpotong ${pcsRemoved} pcs.`,
+        ["finance", "vendorMaklon"],
+        po.vendorProduksi
+      )
+    );
+  });
+}
+
+/** Penutupan PO lama (sebelum migration 0104) hanya memotong PO Produksi. `apply` false = pratinjau target MRP sebelum dan sesudah; true = potong rasionya. */
+export async function syncClosureAduanAction(apply: boolean): Promise<ActionResult<string[]>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("procurement", "update");
+    const db = supabaseServer();
+    const { data, error } = await db.from("material_po_closures").select("*").order("id");
+    if (error) throw new Error(error.message);
+    if ((data ?? []).length > 0 && !("aduan_cut" in data![0])) throw new Error(ADUAN_CUT_COLUMN_MISSING);
+    const pending = (data ?? []).filter((c) => c.aduan_cut == null && !c.reopened_at && !c.new_supplier && Number(c.pcs) > 0 && c.mrp_id && c.vendor_produksi);
+    if (pending.length === 0) throw new Error("Tidak ada penutupan lama yang perlu disesuaikan.");
+
+    const groups = new Map<string, typeof pending>();
+    for (const c of pending) groups.set(`${c.mrp_id}|${c.vendor_produksi}`, [...(groups.get(`${c.mrp_id}|${c.vendor_produksi}`) ?? []), c]);
+    const report: string[] = [];
+    const fmt = (n: number) => Math.round(n).toLocaleString("id-ID");
+    for (const [key, closures] of groups) {
+      const [mrpId, vendorId] = key.split("|");
+      const aduan = await fetchAduanRowsForMrp(db, mrpId);
+      const before = aduan.filter((a) => a.vendor === vendorId).reduce((s, a) => s + a.qty, 0);
+      const state = new Map<string, AduanCutRow[]>();
+      let removed = 0;
+      for (const c of closures) {
+        const colorKey = `${c.warna}|${c.lengan}`;
+        const rows = state.get(colorKey) ?? (await aduanCutRows(db, mrpId, vendorId, c.warna, c.lengan as Lengan, aduan));
+        const cuts = planAduanCut(rows, Number(c.rolls));
+        state.set(colorKey, applyAduanCutToRows(rows, cuts));
+        removed += cuts.reduce((s, x) => s + x.pcs, 0);
+        if (apply) {
+          await writeAduanCut(db, cuts, -1);
+          mustWrite(await db.from("material_po_closures").update({ aduan_cut: cuts }).eq("id", c.id), "Gagal menandai riwayat penutupan");
+        }
+      }
+      const { data: pos } = await db.from("maklon_pos").select("qty").eq("mrp_id", mrpId).eq("vendor_produksi", vendorId);
+      const poQty = (pos ?? []).reduce((s, p) => s + Number(p.qty), 0);
+      report.push(`${mrpId} · ${VENDOR_PRODUKSI[vendorId]?.name ?? vendorId}: target MRP ${fmt(before)} menjadi ${fmt(before - removed)} pcs (PO Produksi ${fmt(poQty)} pcs)`);
+    }
+    if (apply) await logInternalAction(actor, `Sesuaikan rasio dengan penutupan PO lama: ${report.join("; ")}`, "material_po_closures", pending[0].id);
+    return report;
+  });
 }
 
 /** Batalkan satu penutupan PO Material (owner 2026-12-16): roll warna × lengan itu dikembalikan ke PO Material (bisa di-PV lagi), dan potongan pcs di PO Vendor Produksi dikembalikan.
@@ -4722,6 +4817,9 @@ export async function reopenMaterialPoClosureAction(closureId: string): Promise<
       })
       .eq("id", po.id);
     if (poUpdate.error) throw new Error(`Roll per warna sudah dikembalikan, tetapi total PO Material gagal diperbarui: ${poUpdate.error.message}`);
+
+    // Rasio yang dipotong saat penutupan dikembalikan (penutupan lama yang belum disesuaikan tidak punya catatan potongan).
+    if (Array.isArray(row.aduan_cut)) await writeAduanCut(db, row.aduan_cut as AduanCut[], 1);
 
     let pcsRestored = 0;
     if (line && maklon) {

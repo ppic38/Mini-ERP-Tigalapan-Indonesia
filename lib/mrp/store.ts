@@ -568,6 +568,8 @@ type FlowActions = {
   /** Batalkan satu penutupan PO Material: roll kembali bisa di-PV. */
   reopenMaterialPoClosure: (closureId: string) => Promise<{ pcsRestored: number }>;
   /** Safety material (PPIC): tahan, sematkan ke MRP, atau lepas roll. */
+  /** Penutupan PO lama: pratinjau (`apply` false) atau terapkan potongan rasionya. */
+  syncClosureAduan: (apply: boolean) => Promise<string[]>;
   setRollSafety: (items: SafetyRollRef[], mode: "HOLD" | "ASSIGN" | "RELEASE", opts?: { targetMrpId?: string; reason?: string }) => Promise<number>;
   transferMaterial: (items: { invoiceId: string; warna: string; lengan: Lengan; qty: number }[], toVendor: string, deliveryDate: string) => Promise<void>;
   /** Vendor produksi berhenti mid-produksi -- lihat withdrawVendorProductionAction di actions.ts. */
@@ -2441,8 +2443,23 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     backgroundRefresh();
   },
   closePoWithReason: async (poId, reason, warna, lengan, closeQty) => {
-    await actions.closePoWithReasonAction(poId, reason, warna, lengan, closeQty);
+    try {
+      unwrapAction(await actions.closePoWithReasonAction(poId, reason, warna, lengan, closeQty));
+    } catch (err) {
+      notifyError("Gagal menutup PO. " + (err instanceof Error ? err.message : String(err)));
+    }
     backgroundRefresh();
+  },
+  syncClosureAduan: async (apply) => {
+    let report: string[];
+    try {
+      report = unwrapAction(await actions.syncClosureAduanAction(apply));
+    } catch (err) {
+      notifyError("Gagal menyesuaikan rasio. " + (err instanceof Error ? err.message : String(err)));
+      throw err;
+    }
+    if (apply) await get().refresh({ full: true });
+    return report;
   },
   reassignMaterialToSupplier: async (poId, warna, lengan, moveQty, newSupplier, reason) => {
     await actions.reassignMaterialToSupplierAction(poId, warna, lengan, moveQty, newSupplier, reason);

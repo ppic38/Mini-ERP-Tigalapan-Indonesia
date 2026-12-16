@@ -621,6 +621,8 @@ export type MaterialPoClosure = {
   /** Terisi kalau penutupan ini dibatalkan (migration 0102): rollnya sudah dikembalikan ke PO Material. */
   reopenedAt?: string;
   reopenedBy?: string;
+  /** True kalau potongan rasio (aduan pola) penutupan ini sudah diterapkan (migration 0104). */
+  aduanAdjusted?: boolean;
 };
 
 export type EkspedisiInvoice = {
