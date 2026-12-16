@@ -7,15 +7,16 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { alertDialog, confirmDialog } from "@/components/ui/confirm-dialog";
 import { DataTable, aggSum, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
 import { useMrpStore } from "@/lib/mrp/store";
-import { formatDateTime, poDisplayNo } from "@/lib/mrp/derive";
+import { SIZE_ORDER, formatDateTime, poDisplayNo } from "@/lib/mrp/derive";
+import type { Lengan } from "@/lib/mrp/types";
 import { orderedRollRows, safetyRollRows, safetyTargetMrps, type OrderedRow, type SafetyRollRow } from "@/lib/mrp/safetyStock";
 
 const num = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
 const uniq = (xs: string[]) => Array.from(new Set(xs.filter(Boolean))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true }));
 const bold = (s: string) => <span className="font-semibold">{s}</span>;
-const statusLabel = (r: SafetyRollRow) => (r.status === "Safety" ? "Safety (ditahan)" : r.status === "Disematkan" ? `Untuk ${r.targetMrpId}` : "Milik MRP");
+const statusLabel = (r: SafetyRollRow) => (r.status === "Safety" ? "Stok (ditahan)" : r.status === "Disematkan" ? `Untuk ${r.targetMrpId}` : "Milik MRP");
 
-/** Raw Material / safety material (owner 2026-12-16): roll yang belum di-resting. `admin` = PPIC (bisa menahan, menyematkan, melepas);
+/** Raw Material / stok roll (owner 2026-12-16): roll yang belum di-resting. `admin` = PPIC (bisa menjadikan stok, menambahkan ke MRP, mengembalikan);
  *  tanpa `admin` = portal vendor, hanya melihat. */
 export function SafetyStockPanel({ vendorId, admin = false }: { vendorId: string; admin?: boolean }) {
   const invoices = useMrpStore((s) => s.invoices);
@@ -33,12 +34,40 @@ export function SafetyStockPanel({ vendorId, admin = false }: { vendorId: string
   const [shownKeys, setShownKeys] = useState<string[]>([]);
   const [target, setTarget] = useState("");
   const [reason, setReason] = useState("");
+  const [lengan, setLengan] = useState<Lengan>("PENDEK");
+  const [ratio, setRatio] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
   // Pilihan yang barisnya sudah hilang (mis. baru di-resting vendor) otomatis gugur.
   const selected = rows.filter((r) => picked.has(r.key));
-  const targets = admin ? safetyTargetMrps(vendorId, selected, mrpDetails, maklonPOs, batches, invoices) : [];
-  const targetOk = targets.some((t) => t.mrpId === target) ? target : "";
+  const targets = admin ? safetyTargetMrps(vendorId, maklonPOs) : [];
+  const targetOk = targets.includes(target) ? target : "";
+
+  // Rasio baru (pcs per roll per size) untuk roll yang ditambahkan ke MRP tujuan.
+  const targetRows = (mrpDetails.find((d) => d.mrp.id === targetOk)?.aduanRows ?? []).filter((a) => a.vendor === vendorId);
+  const rank = (s: string) => (SIZE_ORDER.indexOf(s) >= 0 ? SIZE_ORDER.indexOf(s) : SIZE_ORDER.length);
+  const sizes = Array.from(new Set([...SIZE_ORDER, ...targetRows.flatMap((a) => a.sizes.map((s) => s.size))])).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "id-ID", { numeric: true }));
+  const perRoll = sizes.map((size) => ({ size, qty: Math.max(0, Math.round(Number(ratio[size]) || 0)) })).filter((x) => x.qty > 0);
+  const pcsPerRoll = perRoll.reduce((s, x) => s + x.qty, 0);
+
+  // Isi awal dari rasio MRP tujuan: warna yang sama didahulukan, kalau tidak ada pakai semua warna di lengan itu.
+  function salinRasio() {
+    const sameLengan = targetRows.filter((a) => a.lengan === lengan && a.qtyRoll > 0);
+    const warna = new Set(selected.map((r) => r.warna));
+    const sameWarna = sameLengan.filter((a) => warna.has(a.warna));
+    const from = sameWarna.length > 0 ? sameWarna : sameLengan;
+    const rolls = from.reduce((s, a) => s + a.qtyRoll, 0);
+    if (rolls <= 0) {
+      void alertDialog({ title: "Belum ada rasio", message: `${targetOk} belum punya aduan pola lengan ${lengan}. Isi manual.` });
+      return;
+    }
+    const next: Record<string, string> = {};
+    for (const size of sizes) {
+      const qty = Math.round(from.reduce((s, a) => s + (a.sizes.find((x) => x.size === size)?.qty ?? 0), 0) / rolls);
+      if (qty > 0) next[size] = String(qty);
+    }
+    setRatio(next);
+  }
 
   const of = (status: SafetyRollRow["status"]) => rows.filter((r) => r.status === status);
   const toggle = (key: string, on: boolean) =>
@@ -52,25 +81,26 @@ export function SafetyStockPanel({ vendorId, admin = false }: { vendorId: string
 
   async function apply(mode: "HOLD" | "ASSIGN" | "RELEASE") {
     const perWarna = Array.from(selected.reduce((m, r) => m.set(r.warna, (m.get(r.warna) ?? 0) + 1), new Map<string, number>()), ([w, n]) => `${w}: ${n} roll`);
-    const title = mode === "HOLD" ? `Tahan ${selected.length} roll sebagai safety?` : mode === "ASSIGN" ? `Sematkan ${selected.length} roll ke ${targetOk}?` : `Lepas ${selected.length} roll?`;
+    const title = mode === "HOLD" ? `Jadikan ${selected.length} roll sebagai stok?` : mode === "ASSIGN" ? `Tambahkan ${selected.length} roll ke ${targetOk}?` : `Kembalikan ${selected.length} roll ke MRP asal?`;
     const message =
       mode === "HOLD"
-        ? "Vendor tidak bisa memasukkan roll ini ke produksi sampai Anda menyematkan atau melepasnya."
+        ? "Rasio, target pcs, dan PO Produksi MRP asal ikut turun. Vendor tidak bisa memproduksi roll ini sampai Anda menambahkannya ke MRP atau mengembalikannya."
         : mode === "ASSIGN"
-          ? `Roll ini hanya bisa di-resting untuk ${targetOk}. Biaya bahannya ikut ke ${targetOk}.`
-          : "Roll kembali menjadi milik MRP pemesannya dan boleh diproduksi.";
+          ? `${targetOk} bertambah ${selected.length} roll lengan ${lengan} (${pcsPerRoll} pcs per roll, total ${num(pcsPerRoll * selected.length)} pcs). PO Produksinya ikut naik; pesanan bahan tidak berubah.`
+          : "Rasio, target pcs, dan PO Produksi MRP asal dikembalikan. Kalau roll sedang ditambahkan ke MRP lain, tambahannya dicabut.";
     if (!(await confirmDialog({ title, message, details: perWarna, detailsTitle: "Roll per warna", confirmLabel: "Simpan" }))) return;
     setBusy(true);
     try {
-      const n = await setRollSafety(
+      const done = await setRollSafety(
         selected.map((r) => ({ invoiceId: r.invoiceId, warna: r.warna, lengan: r.lengan, rollIndex: r.rollIndex })),
         mode,
-        { targetMrpId: targetOk || undefined, reason: reason.trim() || undefined }
+        { targetMrpId: targetOk || undefined, reason: reason.trim() || undefined, lengan, perRoll }
       );
       setPicked(new Set());
       setReason("");
       setTarget("");
-      void alertDialog({ title: "Tersimpan", message: `${n} roll diperbarui.` });
+      setRatio({});
+      void alertDialog({ title: "Tersimpan", message: done });
     } catch {
       // Pesan kegagalan sudah ditampilkan store.
     } finally {
@@ -102,10 +132,16 @@ export function SafetyStockPanel({ vendorId, admin = false }: { vendorId: string
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiCard label="Roll belum resting" value={rows.length} sub={`${num(rows.reduce((s, r) => s + r.beratKg, 0))} kg`} />
-        <KpiCard label="Safety (ditahan)" value={of("Safety").length} sub="tidak boleh diproduksi" />
-        <KpiCard label="Disematkan ke MRP lain" value={of("Disematkan").length} sub="roll" />
+        <KpiCard label="Stok (ditahan)" value={of("Safety").length} sub="tidak boleh diproduksi" />
+        <KpiCard label="Ditambahkan ke MRP" value={of("Disematkan").length} sub="roll" />
         <KpiCard label="Masih pesanan" value={num(ordered.reduce((s, r) => s + r.rolls, 0))} sub="belum ada PV" />
       </div>
+
+      {admin && rows.some((r) => r.status !== "MRP" && !r.originCut) && (
+        <div className="rounded-md border border-[#F0DFC2] bg-warning-bg px-4 py-2 font-sans text-xs text-warning-fg">
+          {rows.filter((r) => r.status !== "MRP" && !r.originCut).length} roll stok belum memotong MRP asal. Pilih roll itu, isi alasan, lalu klik &quot;Jadikan stok&quot; sekali lagi.
+        </div>
+      )}
 
       {admin && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface-card px-4 py-3 font-sans text-xs">
@@ -115,22 +151,45 @@ export function SafetyStockPanel({ vendorId, admin = false }: { vendorId: string
           </Button>
           <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Alasan, mis. stok PO urgent" className="min-w-[220px] flex-1 rounded-md border border-[#DDE4EB] px-2 py-1" />
           <Button size="xs" variant="primary" disabled={busy || selected.length === 0 || !reason.trim()} title={!reason.trim() ? "Isi alasannya dulu" : undefined} onClick={() => void apply("HOLD")}>
-            Tahan sebagai safety
+            Jadikan stok
           </Button>
           <select value={targetOk} onChange={(e) => setTarget(e.target.value)} disabled={selected.length === 0} className="rounded-md border border-[#DDE4EB] px-2 py-1">
-            <option value="">{selected.length > 0 && targets.length === 0 ? "— tidak ada MRP dengan jatah cukup —" : "— sematkan ke MRP —"}</option>
+            <option value="">{targets.length === 0 ? "— tidak ada MRP aktif —" : "— tambahkan ke MRP —"}</option>
             {targets.map((t) => (
-              <option key={t.mrpId} value={t.mrpId}>
-                {t.label}
+              <option key={t} value={t}>
+                {t}
               </option>
             ))}
           </select>
-          <Button size="xs" variant="primary" disabled={busy || !targetOk} onClick={() => void apply("ASSIGN")}>
-            Sematkan
-          </Button>
           <Button size="xs" variant="muted" disabled={busy || selected.every((r) => r.status === "MRP")} onClick={() => void apply("RELEASE")}>
-            Lepas
+            Kembalikan ke MRP asal
           </Button>
+          {targetOk && (
+            <div className="flex w-full flex-wrap items-end gap-2 border-t border-border-subtle pt-2">
+              <label className="flex flex-col gap-0.5 text-text-muted">
+                Lengan
+                <select value={lengan} onChange={(e) => setLengan(e.target.value as Lengan)} className="rounded-md border border-[#DDE4EB] px-2 py-1 text-text-primary">
+                  <option value="PENDEK">PENDEK</option>
+                  <option value="PANJANG">PANJANG</option>
+                </select>
+              </label>
+              {sizes.map((size) => (
+                <label key={size} className="flex w-14 flex-col gap-0.5 text-text-muted">
+                  {size}
+                  <input inputMode="numeric" value={ratio[size] ?? ""} onChange={(e) => setRatio((r) => ({ ...r, [size]: e.target.value.replace(/\D/g, "") }))} className="rounded-md border border-[#DDE4EB] px-2 py-1 text-text-primary" />
+                </label>
+              ))}
+              <span className="pb-1 text-text-primary">
+                <b>{num(pcsPerRoll)}</b> pcs per roll · total <b>{num(pcsPerRoll * selected.length)}</b> pcs
+              </span>
+              <Button size="xs" variant="muted" onClick={salinRasio}>
+                Salin rasio {targetOk}
+              </Button>
+              <Button size="xs" variant="primary" className="ml-auto" disabled={busy || selected.length === 0 || pcsPerRoll <= 0} onClick={() => void apply("ASSIGN")}>
+                Tambahkan ke {targetOk}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

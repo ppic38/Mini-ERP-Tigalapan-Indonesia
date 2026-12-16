@@ -885,7 +885,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
 
   const safetyByRoll = new Map<string, RollSafety>();
   for (const r of rollSafetyRows.data ?? [])
-    safetyByRoll.set(`${r.invoice_id}|${r.warna}|${r.lengan}|${r.roll_index}`, { targetMrpId: r.target_mrp_id ?? undefined, reason: r.reason ?? undefined, by: r.updated_by ?? undefined, at: r.updated_at ?? undefined });
+    safetyByRoll.set(`${r.invoice_id}|${r.warna}|${r.lengan}|${r.roll_index}`, { targetMrpId: r.target_mrp_id ?? undefined, reason: r.reason ?? undefined, by: r.updated_by ?? undefined, at: r.updated_at ?? undefined, originCut: !!(r.effect as { origin?: unknown } | null)?.origin });
   const invoices: RawMaterialInvoice[] = (invoiceRows.data ?? []).map((inv) => {
     const colors = colorsByInvoice[inv.id] ?? [];
     const colorEntries: ColorEntry[] = [];

@@ -237,7 +237,7 @@ export type AddBuyReceipt = { receivedAt: string };
 
 /** Pengaturan PPIC atas satu roll (safety material, migration 0103). `targetMrpId` kosong = ditahan sebagai safety (tidak boleh masuk produksi);
  *  terisi = disematkan ke MRP itu. Roll tanpa pengaturan tetap milik MRP invoicenya. */
-export type RollSafety = { targetMrpId?: string; reason?: string; by?: string; at?: string };
+export type RollSafety = { targetMrpId?: string; reason?: string; by?: string; at?: string; originCut?: boolean };
 
 /** Arsip/histori 1 siklus klaim selisih berat, dari roll ditimbang di luar toleransi sampai
  *  selesai (auto lewat timbang ulang sesuai toleransi, atau ditutup manual) — lihat migration

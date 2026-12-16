@@ -1,5 +1,3 @@
-import { rollOwnerMrpId } from "./derive";
-import type { MrpDetail } from "./store";
 import type { Lengan, MaklonPO, MaterialClaimHistory, MaterialPO, ProductionBatch, RawMaterialInvoice } from "./types";
 
 /** Safety material (owner 2026-12-16): percobaan di Konveksi Makassar dulu. */
@@ -24,6 +22,8 @@ export type SafetyRollRow = {
   stage: SafetyStage;
   status: SafetyStatus;
   targetMrpId?: string;
+  /** True kalau roll ini sudah dikeluarkan dari rasio MRP asal. */
+  originCut: boolean;
   reason?: string;
   by?: string;
   at?: string;
@@ -72,6 +72,7 @@ export function safetyRollRows(vendorId: string, invoices: RawMaterialInvoice[],
           stage: arrival ? "Diterima" : inv.status === "INVOICED" || inv.status === "PAID" ? "Belum dikirim" : "Dikirim",
           status: !alloc ? "MRP" : alloc.targetMrpId ? "Disematkan" : "Safety",
           targetMrpId: alloc?.targetMrpId,
+          originCut: !!alloc?.originCut,
           reason: alloc?.reason,
           by: alloc?.by,
           at: alloc?.at,
@@ -97,48 +98,8 @@ export function orderedRollRows(vendorId: string, materialPOs: MaterialPO[]): Or
   return out;
 }
 
-/** Sisa jatah roll satu warna di aduan pola MRP tujuan = roll aduan - sudah di-resting - roll safety yang sudah disematkan tetapi belum di-resting. */
-export function safetyQuotaLeft(vendorId: string, mrpId: string, warna: string, mrpDetails: MrpDetail[], batches: ProductionBatch[], invoices: RawMaterialInvoice[]): number {
-  const detail = mrpDetails.find((d) => d.mrp.id === mrpId);
-  if (!detail) return 0;
-  const need = detail.aduanRows.filter((a) => a.vendor === vendorId && a.warna === warna).reduce((s, a) => s + Math.ceil(a.qtyRoll), 0);
-  if (need <= 0) return 0;
-  const mine = batches.filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendorId && b.warna === warna);
-  const rested = mine.reduce((s, b) => s + b.qtyRoll, 0);
-  const codes = new Set(mine.map((b) => b.codeRoll).filter(Boolean));
-  let waiting = 0;
-  for (const inv of invoices) {
-    if (inv.destinationVendor !== vendorId || !inv.rollSafety) continue;
-    for (const c of inv.colorEntries) {
-      if (c.warna !== warna) continue;
-      const colorKey = c.warna + "|" + c.lengan;
-      c.rolls.forEach((_, idx) => {
-        if (!inv.rollSafety?.[colorKey]?.[idx] || rollOwnerMrpId(inv, colorKey, idx) !== mrpId) return;
-        const code = inv.rollReceipts[colorKey]?.[idx]?.codeRoll ?? inv.rollArrivals[colorKey]?.[idx]?.codeRoll;
-        if (!code || !codes.has(code)) waiting++;
-      });
-    }
-  }
-  return Math.max(0, need - rested - waiting);
-}
-
-/** MRP yang bisa menerima roll safety terpilih: PO Produksi vendor itu disetujui dan belum ditutup, dan sisa jatah tiap warna cukup. */
-export function safetyTargetMrps(
-  vendorId: string,
-  selected: SafetyRollRow[],
-  mrpDetails: MrpDetail[],
-  maklonPOs: MaklonPO[],
-  batches: ProductionBatch[],
-  invoices: RawMaterialInvoice[]
-): { mrpId: string; label: string }[] {
-  if (selected.length === 0) return [];
-  const perWarna = new Map<string, number>();
-  for (const r of selected) perWarna.set(r.warna, (perWarna.get(r.warna) ?? 0) + 1);
-  const open = new Set(maklonPOs.filter((p) => p.vendorProduksi === vendorId && (p.approved || p.earlyRelease) && !p.closedAt).map((p) => p.mrpId));
-  const out: { mrpId: string; label: string }[] = [];
-  for (const mrpId of open) {
-    const quotas = Array.from(perWarna, ([warna, n]) => ({ warna, n, left: safetyQuotaLeft(vendorId, mrpId, warna, mrpDetails, batches, invoices) }));
-    if (quotas.every((q) => q.left >= q.n)) out.push({ mrpId, label: `${mrpId} (${quotas.map((q) => `${q.warna}: sisa jatah ${q.left}`).join(", ")})` });
-  }
-  return out.sort((a, b) => a.mrpId.localeCompare(b.mrpId, "id-ID", { numeric: true }));
+/** MRP tujuan roll stok: PO Produksi vendor itu disetujui dan belum ditutup. Roll stok adalah TAMBAHAN, jadi tidak perlu sisa jatah. */
+export function safetyTargetMrps(vendorId: string, maklonPOs: MaklonPO[]): string[] {
+  const open = maklonPOs.filter((p) => p.vendorProduksi === vendorId && !p.isFob && (p.approved || p.earlyRelease) && !p.closedAt).map((p) => p.mrpId);
+  return Array.from(new Set(open)).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true }));
 }

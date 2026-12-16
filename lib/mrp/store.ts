@@ -40,7 +40,7 @@ function notifyError(message: string): void {
 import * as rawActions from "./actions";
 import { isSplitInvoice, parsePartKey, patchMrpPayments, vendorInvoiceMrpIds } from "./vendorInvoiceParts";
 import { poApprovalState, type ApprovalRole, type PoApprovalEntry } from "./poApproval";
-import type { SkuImportInputRow, SkuImportSummary, WarnaAliasImportInputRow, HargaKainImportInputRow, SavePaymentProposalInput, SafetyRollRef } from "./actions";
+import type { SkuImportInputRow, SkuImportSummary, WarnaAliasImportInputRow, HargaKainImportInputRow, SavePaymentProposalInput, SafetyRollRef, SafetyOpts } from "./actions";
 import { unwrapAction } from "./action-result";
 
 // Setiap Server Action di lib/mrp/actions.ts lempar Error("Unauthorized: ...") / Error("Forbidden:
@@ -570,7 +570,7 @@ type FlowActions = {
   /** Safety material (PPIC): tahan, sematkan ke MRP, atau lepas roll. */
   /** Penutupan PO lama yang dipilih: pratinjau (`apply` false) atau terapkan potongan rasionya. */
   syncClosureAduan: (apply: boolean, closureIds: string[]) => Promise<string[]>;
-  setRollSafety: (items: SafetyRollRef[], mode: "HOLD" | "ASSIGN" | "RELEASE", opts?: { targetMrpId?: string; reason?: string }) => Promise<number>;
+  setRollSafety: (items: SafetyRollRef[], mode: "HOLD" | "ASSIGN" | "RELEASE", opts?: SafetyOpts) => Promise<string>;
   transferMaterial: (items: { invoiceId: string; warna: string; lengan: Lengan; qty: number }[], toVendor: string, deliveryDate: string) => Promise<void>;
   /** Vendor produksi berhenti mid-produksi -- lihat withdrawVendorProductionAction di actions.ts. */
   withdrawVendorProduction: (mrpId: string, fromVendor: string, toVendor: string) => Promise<void>;
@@ -2466,15 +2466,15 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     backgroundRefresh();
   },
   setRollSafety: async (items, mode, opts) => {
-    let count: number;
+    let message: string;
     try {
-      count = unwrapAction(await actions.setRollSafetyAction(items, mode, opts));
+      message = unwrapAction(await actions.setRollSafetyAction(items, mode, opts));
     } catch (err) {
       notifyError("Gagal mengatur safety material. " + (err instanceof Error ? err.message : String(err)));
       throw err;
     }
     await get().refresh({ full: true });
-    return count;
+    return message;
   },
   reopenMaterialPoClosure: async (closureId) => {
     let result: { pcsRestored: number };

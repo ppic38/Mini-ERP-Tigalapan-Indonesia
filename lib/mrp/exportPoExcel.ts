@@ -673,7 +673,7 @@ export function rasioSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[],
   ws.getRow(hr).height = 30;
 
   const groups = (detail?.lenganGroups ?? []).filter(
-    (g) => g.totalQty > 0 && (g.vendorDefault === po.vendorProduksi || (detail?.aduanRows ?? []).some((a) => a.lenganGroupId === g.id && a.vendor === po.vendorProduksi))
+    (g) => (g.totalQty > 0 || (detail?.aduanRows ?? []).some((a) => a.lenganGroupId === g.id && a.qty > 0)) && (g.vendorDefault === po.vendorProduksi || (detail?.aduanRows ?? []).some((a) => a.lenganGroupId === g.id && a.vendor === po.vendorProduksi))
   );
   const warnaOrder: string[] = [];
   for (const g of groups) if (!warnaOrder.includes(g.warna)) warnaOrder.push(g.warna);

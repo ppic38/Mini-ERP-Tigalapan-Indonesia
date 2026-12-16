@@ -1,5 +1,8 @@
 # Migrasi Project — Status & Riwayat
 
+## Stok roll: MRP asal turun, tambahan ke MRP lain dengan rasio baru (2026-12-16, migration 0105) [stok-roll]
+Owner: roll yang dijadikan stok keluar dari MRP asal (aduan pola, kebutuhan warna, dan PO Produksi turun); saat ditambahkan ke MRP lain jadi TAMBAHAN (mis. 40 + 20 = 60 roll) dengan rasio baru, boleh beda lengan; pesanan bahan tidak berubah; PO Produksi langsung naik dan ada notifikasi ke vendor + Procurement. PPIC yang memulai. **Migration `0105_roll_safety_effect.sql`** (kolom `effect`) dijalankan owner. Tambahan memakai baris aduan baru berkode STOK-n; "Kembalikan ke MRP asal" membalikkan semuanya. Baris STOK tidak ikut dipotong Close PO Material. Rib/aksesoris tidak disesuaikan otomatis. Roll yang sudah diatur sebelum migration ini perlu "Jadikan stok" sekali lagi. Diuji: tsc, eslint, hitungan dengan data contoh; aksi belum dicoba di database.
+
 ## Sesuaikan rasio per MRP atau per PO (2026-12-16, tanpa migration) [rasio-per-po]
 Owner: penyesuaian penutupan lama bisa dipilih per MRP atau per PO Material (atau semua). MRP × vendor yang targetnya sudah tidak melebihi PO Produksi (kasus W37_MKS) tidak dipotong, hanya ditandai selesai; pratinjau memberi PERHATIAN kalau target akan turun di bawah PO Produksi. Diuji: tsc, eslint.
 

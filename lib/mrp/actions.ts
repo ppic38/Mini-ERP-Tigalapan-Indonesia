@@ -83,6 +83,7 @@ import {
   localDateString,
   maklonAmountForLenganBuckets,
   maklonAmountForVendor,
+  hargaMaklonRate,
   materialAmountForPo,
   materialClaimsList,
   materialPoFullStatus,
@@ -143,7 +144,8 @@ import {
 import { MIGRASI_SUPPLIER, MIGRASI_VENDOR_ID, type MigrationImportSummary, type MigrationLine, type MigrationMrp, type MigrationRoll } from "./migrationTypes";
 import type { ParsedMrpImport } from "./parseImport";
 import { applyAduanCutToRows, planAduanCut, type AduanCut, type AduanCutRow } from "./closeAduan";
-import { isSafetyStockVendor, safetyQuotaLeft } from "./safetyStock";
+import { isSafetyStockVendor } from "./safetyStock";
+import { isStockKode, mergeCuts, nextStockKode, planRollCut, type StockEffect } from "./stockRoll";
 import type { FlowState, MrpDetail } from "./store";
 import { diffSlices, type SliceTokens } from "./sliceSync";
 import type {
@@ -4600,7 +4602,8 @@ const ADUAN_CUT_COLUMN_MISSING = "Jalankan migration 0104 (material_po_closure_a
 /** Baris aduan satu warna·lengan milik vendor, beserta roll yang sudah di-resting. */
 async function aduanCutRows(db: SupabaseClient, mrpId: string, vendorId: string, warna: string, lengan: Lengan, aduan?: AduanPolaRow[]): Promise<AduanCutRow[]> {
   const all = aduan ?? (await fetchAduanRowsForMrp(db, mrpId));
-  const rows = all.filter((a) => a.vendor === vendorId && a.warna === warna && a.lengan === lengan);
+  // Baris STOK (tambahan dari stok roll) tidak ikut dipotong: bahannya bukan bagian pesanan MRP ini.
+  const rows = all.filter((a) => a.vendor === vendorId && a.warna === warna && a.lengan === lengan && !isStockKode(a.kode));
   if (rows.length === 0) return [];
   const { data, error } = await db.from("production_batches").select("aduan_row_id,qty_roll").in("aduan_row_id", rows.map((r) => r.id));
   if (error) throw new Error(`Gagal membaca roll yang sudah di-resting: ${error.message}`);
@@ -5149,21 +5152,65 @@ async function assertRollSafetyAllows(db: SupabaseClient, codes: string[], mrpId
 }
 
 export type SafetyRollRef = { invoiceId: string; warna: string; lengan: Lengan; rollIndex: number };
+export type SafetyOpts = { targetMrpId?: string; reason?: string; lengan?: Lengan; perRoll?: { size: string; qty: number }[] };
 
-/** PPIC mengatur safety material: HOLD = tahan (tidak boleh masuk produksi), ASSIGN = sematkan ke satu MRP, RELEASE = kembalikan ke MRP pemesannya.
- *  Hanya roll yang belum di-resting, dan hanya untuk vendor percobaan (SAFETY_STOCK_VENDORS). */
-export async function setRollSafetyAction(items: SafetyRollRef[], mode: "HOLD" | "ASSIGN" | "RELEASE", opts: { targetMrpId?: string; reason?: string } = {}): Promise<ActionResult<number>> {
+const SAFETY_MIGRATION_MISSING = "Jalankan migration 0103 (raw_material_roll_safety) dan 0105 (roll_safety_effect) di Supabase dulu.";
+
+/** Naik/turunkan kebutuhan satu grup warna·lengan MRP (total, roll, dan per size). */
+async function adjustLenganGroup(db: SupabaseClient, groupId: string, rolls: number, sizes: Map<string, number>, undo: UndoStep[]): Promise<void> {
+  const { data: group, error } = await db.from("lengan_groups").select("total_qty,roll_estimate").eq("id", groupId).maybeSingle();
+  if (error) throw new Error(`Gagal membaca kebutuhan warna: ${error.message}`);
+  if (!group) return;
+  const pcs = Array.from(sizes.values()).reduce((a, q) => a + q, 0);
+  mustWrite(
+    await db.from("lengan_groups").update({ total_qty: Math.max(0, Number(group.total_qty) + pcs), roll_estimate: Math.max(0, Math.round((Number(group.roll_estimate) + rolls) * 1000) / 1000) }).eq("id", groupId),
+    "Gagal memperbarui kebutuhan warna"
+  );
+  undo.push(async () => {
+    await db.from("lengan_groups").update({ total_qty: group.total_qty, roll_estimate: group.roll_estimate }).eq("id", groupId);
+  });
+  const { data: rows, error: sizeErr } = await db.from("lengan_group_sizes").select("id,size,qty").eq("lengan_group_id", groupId);
+  if (sizeErr) throw new Error(`Gagal membaca size warna: ${sizeErr.message}`);
+  for (const [size, delta] of sizes) {
+    let left = delta;
+    const mine = (rows ?? []).filter((r) => r.size === size);
+    for (const r of mine) {
+      if (left === 0) break;
+      const next = Math.max(0, Number(r.qty) + left);
+      left -= next - Number(r.qty);
+      mustWrite(await db.from("lengan_group_sizes").update({ qty: next }).eq("id", r.id), "Gagal memperbarui size warna");
+      undo.push(async () => {
+        await db.from("lengan_group_sizes").update({ qty: r.qty }).eq("id", r.id);
+      });
+    }
+    if (mine.length === 0 && left > 0) {
+      mustWrite(await db.from("lengan_group_sizes").insert({ lengan_group_id: groupId, size, qty: left }), "Gagal menambah size warna");
+      undo.push(async () => {
+        await db.from("lengan_group_sizes").delete().eq("lengan_group_id", groupId).eq("size", size);
+      });
+    }
+  }
+}
+
+/** Safety material / stok roll (owner 2026-12-16). HOLD = jadikan stok: rasio, target, dan PO Produksi MRP asal turun. ASSIGN = tambahkan ke MRP tujuan
+ *  dengan rasio baru (target dan PO Produksi tujuan naik; pesanan bahan tidak berubah). RELEASE = kembalikan ke MRP asal. */
+export async function setRollSafetyAction(items: SafetyRollRef[], mode: "HOLD" | "ASSIGN" | "RELEASE", opts: SafetyOpts = {}): Promise<ActionResult<string>> {
   return toActionResultKeepAuth(async () => {
     const actor = await requireInternalRoleWithActor("ppic", "update");
     const db = supabaseServer();
     if (items.length === 0) throw new Error("Belum ada roll yang dipilih.");
     const target = (opts.targetMrpId ?? "").trim();
     const reason = (opts.reason ?? "").trim();
-    if (mode === "HOLD" && !reason) throw new Error("Isi alasan penahanan.");
-    if (mode === "ASSIGN" && !target) throw new Error("Pilih MRP tujuan.");
+    const lengan = opts.lengan;
+    const perRoll = (opts.perRoll ?? []).map((x) => ({ size: x.size, qty: Math.round(Number(x.qty) || 0) })).filter((x) => x.qty > 0);
+    if (mode === "HOLD" && !reason) throw new Error("Isi alasannya.");
+    if (mode === "ASSIGN" && (!target || (lengan !== "PENDEK" && lengan !== "PANJANG"))) throw new Error("Pilih MRP tujuan dan lengannya.");
+    if (mode === "ASSIGN" && perRoll.length === 0) throw new Error("Isi rasio (pcs per roll per size).");
+    const probe = await db.from("raw_material_roll_safety").select("effect").limit(1);
+    if (probe.error) throw new Error(SAFETY_MIGRATION_MISSING);
 
     const snap = await getFlowSnapshot();
-    const rows = items.map((it) => {
+    const rolls = items.map((it) => {
       const inv = snap.invoices.find((i) => i.id === it.invoiceId);
       const colorKey = `${it.warna}|${it.lengan}`;
       const c = inv?.colorEntries.find((x) => x.warna === it.warna && x.lengan === it.lengan);
@@ -5174,51 +5221,230 @@ export async function setRollSafetyAction(items: SafetyRollRef[], mode: "HOLD" |
         throw new Error(`Roll ${codeRoll} sudah di-resting, tidak bisa diatur lagi.`);
       return { it, inv };
     });
-    const vendorId = rows[0].inv.destinationVendor;
-    if (rows.some((r) => r.inv.destinationVendor !== vendorId)) throw new Error("Pilih roll dari satu vendor saja.");
+    const vendorId = rolls[0].inv.destinationVendor;
+    if (rolls.some((r) => r.inv.destinationVendor !== vendorId)) throw new Error("Pilih roll dari satu vendor saja.");
 
+    const keyOf = (invoiceId: string, warna: string, len: string, idx: number) => `${invoiceId}|${warna}|${len}|${idx}`;
+    const stored = await db.from("raw_material_roll_safety").select("*").in("invoice_id", Array.from(new Set(rolls.map((r) => r.inv.id))));
+    if (stored.error) throw new Error(stored.error.message);
+    const storedOf = new Map((stored.data ?? []).map((s) => [keyOf(s.invoice_id, s.warna, s.lengan, s.roll_index), s]));
+
+    const poOf = (mrpId: string) =>
+      snap.maklonPOs.filter((p) => p.mrpId === mrpId && p.vendorProduksi === vendorId && !p.isFob).sort((a, b) => b.qty - a.qty)[0];
     if (mode === "ASSIGN") {
-      const po = snap.maklonPOs.find((p) => p.mrpId === target && p.vendorProduksi === vendorId && (p.approved || p.earlyRelease) && !p.closedAt);
-      if (!po) throw new Error(`${target} tidak punya PO Produksi aktif di vendor ini.`);
-      // Roll yang dipindah dari tujuan yang sama tidak dihitung dua kali: hanya yang belum mengarah ke MRP tujuan yang menambah jatah.
-      const perWarna = new Map<string, number>();
-      for (const r of rows) {
-        if (r.inv.rollSafety?.[`${r.it.warna}|${r.it.lengan}`]?.[r.it.rollIndex]?.targetMrpId === target) continue;
-        if (r.inv.mrpId === target) continue;
-        perWarna.set(r.it.warna, (perWarna.get(r.it.warna) ?? 0) + 1);
-      }
-      for (const [warna, n] of perWarna) {
-        const left = safetyQuotaLeft(vendorId, target, warna, snap.mrpDetails, snap.productionBatches, snap.invoices);
-        if (n > left) throw new Error(`Sisa jatah ${warna} di aduan ${target} hanya ${left} roll, dipilih ${n}.`);
-      }
-    }
-
-    const at = new Date().toISOString();
-    const keyOf = (r: (typeof rows)[number]) => ({ invoice_id: r.it.invoiceId, warna: r.it.warna, lengan: r.it.lengan, roll_index: r.it.rollIndex });
-    // Disematkan ke MRP pemesannya sendiri sama dengan dilepas.
-    const release = rows.filter((r) => mode === "RELEASE" || (mode === "ASSIGN" && r.inv.mrpId === target));
-    const upsert = rows.filter((r) => !release.includes(r));
-    const tableError = (m: string) => (/raw_material_roll_safety/.test(m) && /find|exist|schema cache/i.test(m) ? "Jalankan migration 0103 (raw_material_roll_safety) di Supabase dulu." : m);
-    if (upsert.length > 0) {
-      const res = await db.from("raw_material_roll_safety").upsert(
-        upsert.map((r) => ({ ...keyOf(r), target_mrp_id: mode === "ASSIGN" ? target : null, reason: reason || null, updated_by: actor.actorName, updated_at: at })),
-        { onConflict: "invoice_id,warna,lengan,roll_index" }
+      const po = poOf(target);
+      if (!po || !(po.approved || po.earlyRelease) || po.closedAt) throw new Error(`${target} tidak punya PO Produksi aktif di vendor ini.`);
+      const done = snap.productionGroupMeta.find(
+        (g) => g.mrpId === target && g.vendorProduksi === vendorId && g.lengan === lengan && (g.doneAt || g.fgConfirmedAt) && rolls.some((r) => r.it.warna === g.warna)
       );
-      if (res.error) throw new Error(tableError(res.error.message));
-    }
-    for (const r of release) {
-      const res = await db.from("raw_material_roll_safety").delete().match(keyOf(r));
-      if (res.error) throw new Error(tableError(res.error.message));
+      if (done) throw new Error(`${done.warna} · ${done.lengan} di ${target} sudah "Selesai Produksi", tidak bisa ditambah roll.`);
     }
 
-    const summary = Array.from(rows.reduce((m, r) => m.set(r.it.warna, (m.get(r.it.warna) ?? 0) + 1), new Map<string, number>()), ([w, n]) => `${w} ${n} roll`).join(", ");
-    const text =
-      mode === "HOLD" ? `PPIC menahan roll sebagai safety material (jangan diproduksi): ${summary}. Alasan: ${reason}.`
-      : mode === "ASSIGN" ? `PPIC menyematkan roll safety ke ${target}: ${summary}.`
-      : `PPIC melepas tahanan safety material: ${summary}.`;
-    await logInternalAction(actor, text, "raw_material_roll_safety", target || rows[0].it.invoiceId);
-    await insertNotification(notif(text, ["vendorMaklon"], vendorId));
-    return rows.length;
+    // Aduan pola semua MRP yang terlibat, beserta roll yang sudah di-resting.
+    const mrpIds = new Set<string>(rolls.map((r) => r.inv.mrpId));
+    for (const s of stored.data ?? []) {
+      const t = (s.effect as StockEffect | null)?.target;
+      if (t) mrpIds.add(t.mrpId);
+    }
+    if (mode === "ASSIGN") mrpIds.add(target);
+    const aduan = (await Promise.all(Array.from(mrpIds).map(async (id) => (await fetchAduanRowsForMrp(db, id)).map((a) => ({ ...a, mrpId: id }))))).flat();
+    const rested = await db.from("production_batches").select("aduan_row_id,qty_roll").in("aduan_row_id", aduan.map((a) => a.id));
+    if (rested.error) throw new Error(rested.error.message);
+    const state = new Map<string, AduanCutRow>(
+      aduan.map((a) => [
+        a.id,
+        { id: a.id, qtyRoll: a.qtyRoll, qty: a.qty, sizes: a.sizes, rib: a.ribAllocatedRoll, rested: (rested.data ?? []).filter((b) => b.aduan_row_id === a.id).reduce((s, b) => s + (Number(b.qty_roll) || 0), 0) },
+      ])
+    );
+    const stateOf = (list: typeof aduan) => list.map((a) => state.get(a.id)!);
+    const applyCuts = (cuts: AduanCut[]) => {
+      for (const c of cuts) state.set(c.id, applyAduanCutToRows([state.get(c.id)!], [c])[0]);
+    };
+    const groupIdOf = (rowId: string) => aduan.find((a) => a.id === rowId)!.lenganGroupId;
+
+    const cutsOut: AduanCut[] = [];
+    const cutsBack: AduanCut[] = [];
+    const groupDelta = new Map<string, { rolls: number; sizes: Map<string, number> }>();
+    const addGroup = (groupId: string, sign: 1 | -1, n: number, sizes: { size: string; qty: number }[]) => {
+      const g = groupDelta.get(groupId) ?? { rolls: 0, sizes: new Map<string, number>() };
+      g.rolls += sign * n;
+      for (const x of sizes) g.sizes.set(x.size, (g.sizes.get(x.size) ?? 0) + sign * x.qty);
+      groupDelta.set(groupId, g);
+    };
+    const poDelta = new Map<string, { pcs: number; amount: number }>();
+    const mrpDelta = new Map<string, number>();
+    const addPo = (mrpId: string, poId: string | undefined, pcs: number, amount: number) => {
+      mrpDelta.set(mrpId, (mrpDelta.get(mrpId) ?? 0) + pcs);
+      if (!poId) return;
+      const d = poDelta.get(poId) ?? { pcs: 0, amount: 0 };
+      poDelta.set(poId, { pcs: d.pcs + pcs, amount: d.amount + amount });
+    };
+
+    const effects = new Map<string, StockEffect>();
+    for (const { it, inv } of rolls) {
+      const key = keyOf(it.invoiceId, it.warna, it.lengan, it.rollIndex);
+      const effect: StockEffect = { ...((storedOf.get(key)?.effect as StockEffect | null) ?? {}) };
+
+      // 1. Cabut dari MRP tujuan lama (dikembalikan, ditahan lagi, atau dipindah).
+      if (effect.target) {
+        const t = effect.target;
+        const sameWarna = aduan.filter((a) => a.mrpId === t.mrpId && a.vendor === vendorId && a.warna === it.warna);
+        const order = [...sameWarna.filter((a) => a.id === t.aduanRowId), ...sameWarna.filter((a) => a.id !== t.aduanRowId && isStockKode(a.kode))];
+        const cuts = planRollCut(stateOf(order), stateOf(sameWarna.filter((a) => !order.includes(a))));
+        if (cuts.reduce((s, c) => s + c.rolls, 0) < 1 - 1e-6) throw new Error(`Jatah ${it.warna} di ${t.mrpId} sudah terpakai semua oleh resting, roll tidak bisa dicabut.`);
+        applyCuts(cuts);
+        cutsOut.push(...cuts);
+        for (const c of cuts) addGroup(groupIdOf(c.id), -1, c.rolls, c.sizes);
+        const pcs = cuts.reduce((s, c) => s + c.pcs, 0);
+        addPo(t.mrpId, t.poId, -pcs, -Math.round(pcs * t.rate));
+        delete effect.target;
+      }
+
+      // 2. Keluarkan dari MRP asal (sekali saja), atau kembalikan.
+      if (mode !== "RELEASE" && !effect.origin) {
+        const mine = aduan.filter((a) => a.mrpId === inv.mrpId && a.vendor === vendorId && a.warna === it.warna && !isStockKode(a.kode));
+        const cuts = planRollCut(stateOf(mine.filter((a) => a.lengan === it.lengan)), stateOf(mine.filter((a) => a.lengan !== it.lengan)));
+        applyCuts(cuts);
+        cutsOut.push(...cuts);
+        const withGroup = cuts.map((c) => ({ ...c, groupId: groupIdOf(c.id) }));
+        for (const c of withGroup) addGroup(c.groupId, -1, c.rolls, c.sizes);
+        const po = poOf(inv.mrpId);
+        const pcs = cuts.reduce((s, c) => s + c.pcs, 0);
+        const amount = po && po.qty > 0 ? Math.round((po.amount / po.qty) * pcs) : 0;
+        addPo(inv.mrpId, po?.id, -pcs, -amount);
+        effect.origin = { cuts: withGroup, poId: po?.id, pcs, amount };
+      } else if (mode === "RELEASE" && effect.origin) {
+        const o = effect.origin;
+        cutsBack.push(...o.cuts);
+        for (const c of o.cuts) addGroup(c.groupId, 1, c.rolls, c.sizes);
+        addPo(inv.mrpId, o.poId, o.pcs, o.amount);
+        delete effect.origin;
+      }
+      effects.set(key, effect);
+    }
+
+    // 3. Tambahkan ke MRP tujuan: satu baris aduan STOK per warna dengan rasio baru.
+    const newRows: { id: string; groupId: string; warna: string; kode: string; n: number; sizes: { size: string; qty: number }[]; createGroup: boolean }[] = [];
+    const targetDetail = mode === "ASSIGN" ? snap.mrpDetails.find((d) => d.mrp.id === target) : undefined;
+    if (mode === "ASSIGN") {
+      const po = poOf(target)!;
+      const { data: hm, error: hmErr } = await db.from("harga_maklon").select("*");
+      if (hmErr) throw new Error(hmErr.message);
+      const hargaMaklon: HargaMaklonRow[] = (hm ?? []).map((r) => ({
+        id: r.id, kodeVendor: r.kode_vendor, namaVendor: r.nama_vendor, tipeLengan: r.tipe_lengan, jenisHarga: r.jenis_harga,
+        kapasitasMin: r.kapasitas_min ?? undefined, kapasitasMax: r.kapasitas_max ?? undefined, harga: Number(r.harga),
+      }));
+      const kodes = aduan.filter((a) => a.mrpId === target).map((a) => a.kode);
+      for (const warna of Array.from(new Set(rolls.map((r) => r.it.warna)))) {
+        const mine = rolls.filter((r) => r.it.warna === warna);
+        const n = mine.length;
+        const sizes = perRoll.map((x) => ({ size: x.size, qty: x.qty * n }));
+        const id = await nextReadableId("AD");
+        const group = targetDetail?.lenganGroups.find((g) => g.warna === warna && g.lengan === lengan);
+        const groupId = group?.id ?? `${target}-stok-${id}`;
+        const kode = nextStockKode(kodes);
+        kodes.push(kode);
+        newRows.push({ id, groupId, warna, kode, n, sizes, createGroup: !group });
+        addGroup(groupId, 1, n, sizes);
+        const pcs = sizes.reduce((s, x) => s + x.qty, 0);
+        const rate = hargaMaklonRate(hargaMaklon, vendorId, lengan!, po.qty + pcs) || (po.qty > 0 ? po.amount / po.qty : 0);
+        addPo(target, po.id, pcs, Math.round(pcs * rate));
+        for (const r of mine) {
+          const key = keyOf(r.it.invoiceId, r.it.warna, r.it.lengan, r.it.rollIndex);
+          effects.set(key, { ...effects.get(key), target: { mrpId: target, aduanRowId: id, poId: po.id, rate } });
+        }
+      }
+    }
+
+    const undo: UndoStep[] = [];
+    try {
+      for (const row of newRows) {
+        if (row.createGroup) {
+          const kategori = targetDetail?.lenganGroups.find((g) => g.warna === row.warna)?.kategori || targetDetail?.lenganGroups[0]?.kategori || targetDetail?.mrp.kategori || null;
+          mustWrite(
+            await db.from("lengan_groups").insert({ id: row.groupId, mrp_id: target, warna: row.warna, lengan, total_qty: 0, rib_kg: 0, kerah_kg: 0, manset_kg: 0, roll_estimate: 0, vendor_default: vendorId, kategori, sent_to_po_at: new Date().toISOString() }),
+            "Gagal membuat warna di MRP tujuan"
+          );
+          undo.push(async () => {
+            await db.from("lengan_groups").delete().eq("id", row.groupId);
+          });
+        }
+        mustWrite(
+          await db.from("aduan_pola_rows").insert({ id: row.id, lengan_group_id: row.groupId, mrp_id: target, warna: row.warna, lengan, kode: row.kode, qty_roll: row.n, qty: row.sizes.reduce((s, x) => s + x.qty, 0), vendor: vendorId, rib_allocated_roll: row.n }),
+          "Gagal membuat aduan stok"
+        );
+        undo.push(async () => {
+          await db.from("aduan_pola_sizes").delete().eq("aduan_row_id", row.id);
+          await db.from("aduan_pola_rows").delete().eq("id", row.id);
+        });
+        mustWrite(await db.from("aduan_pola_sizes").insert(row.sizes.map((s) => ({ aduan_row_id: row.id, size: s.size, qty: s.qty }))), "Gagal menulis rasio stok");
+      }
+      const back = mergeCuts(cutsBack);
+      await writeAduanCut(db, back, 1);
+      undo.push(() => writeAduanCut(db, back, -1));
+      const out = mergeCuts(cutsOut);
+      await writeAduanCut(db, out, -1);
+      undo.push(() => writeAduanCut(db, out, 1));
+      for (const [groupId, d] of groupDelta) await adjustLenganGroup(db, groupId, d.rolls, d.sizes, undo);
+      for (const [poId, d] of poDelta) {
+        const { data: po, error } = await db.from("maklon_pos").select("qty,amount").eq("id", poId).maybeSingle();
+        if (error) throw new Error(`Gagal membaca PO Produksi: ${error.message}`);
+        if (!po) continue;
+        mustWrite(await db.from("maklon_pos").update({ qty: Math.max(0, Number(po.qty) + d.pcs), amount: Math.max(0, Math.round(Number(po.amount) + d.amount)) }).eq("id", poId), "Gagal memperbarui PO Produksi");
+        undo.push(async () => {
+          await db.from("maklon_pos").update({ qty: po.qty, amount: po.amount }).eq("id", poId);
+        });
+      }
+
+      const at = new Date().toISOString();
+      for (const { it } of rolls) {
+        const key = keyOf(it.invoiceId, it.warna, it.lengan, it.rollIndex);
+        const match = { invoice_id: it.invoiceId, warna: it.warna, lengan: it.lengan, roll_index: it.rollIndex };
+        const before = storedOf.get(key);
+        if (mode === "RELEASE") mustWrite(await db.from("raw_material_roll_safety").delete().match(match), "Gagal mengembalikan roll");
+        else
+          mustWrite(
+            await db.from("raw_material_roll_safety").upsert(
+              { ...match, target_mrp_id: mode === "ASSIGN" ? target : null, reason: reason || before?.reason || null, updated_by: actor.actorName, updated_at: at, effect: effects.get(key) ?? {} },
+              { onConflict: "invoice_id,warna,lengan,roll_index" }
+            ),
+            "Gagal menyimpan stok roll"
+          );
+        undo.push(async () => {
+          if (before) await db.from("raw_material_roll_safety").upsert(before, { onConflict: "invoice_id,warna,lengan,roll_index" });
+          else await db.from("raw_material_roll_safety").delete().match(match);
+        });
+      }
+    } catch (e) {
+      await runUndo(undo);
+      throw new Error(`Perubahan stok TIDAK disimpan (data dikembalikan): ${e instanceof Error ? e.message : String(e)}`);
+    }
+
+    // Baris STOK yang sudah kosong dibuang supaya tidak tampil sebagai aduan 0 roll.
+    const emptied = aduan.filter((a) => isStockKode(a.kode) && (state.get(a.id)?.qtyRoll ?? 1) <= 0 && !(rested.data ?? []).some((b) => b.aduan_row_id === a.id));
+    for (const a of emptied) {
+      await db.from("aduan_pola_sizes").delete().eq("aduan_row_id", a.id);
+      await db.from("aduan_pola_rows").delete().eq("id", a.id);
+      if (a.lenganGroupId.includes("-stok-")) {
+        const { count } = await db.from("aduan_pola_rows").select("id", { count: "exact", head: true }).eq("lengan_group_id", a.lenganGroupId);
+        if (!count) {
+          await db.from("lengan_group_sizes").delete().eq("lengan_group_id", a.lenganGroupId);
+          await db.from("lengan_groups").delete().eq("id", a.lenganGroupId);
+        }
+      }
+    }
+
+    const fmt = (n: number) => Math.abs(Math.round(n)).toLocaleString("id-ID");
+    const perMrp = Array.from(mrpDelta, ([mrpId, pcs]) => (pcs === 0 ? `${mrpId} tetap` : `${mrpId} ${pcs > 0 ? "naik" : "turun"} ${fmt(pcs)} pcs`)).join(", ");
+    const summary = Array.from(rolls.reduce((m, r) => m.set(r.it.warna, (m.get(r.it.warna) ?? 0) + 1), new Map<string, number>()), ([w, n]) => `${w} ${n} roll`).join(", ");
+    const head =
+      mode === "HOLD" ? `PPIC menjadikan roll sebagai stok (jangan diproduksi): ${summary}. Alasan: ${reason}.`
+      : mode === "ASSIGN" ? `PPIC menambahkan roll stok ke ${target} (${lengan}): ${summary}.`
+      : `PPIC mengembalikan roll stok ke MRP asal: ${summary}.`;
+    const text = perMrp ? `${head} Target dan PO Produksi: ${perMrp}.` : head;
+    await logInternalAction(actor, text, "raw_material_roll_safety", target || rolls[0].it.invoiceId);
+    await insertNotification(notif(text, ["vendorMaklon", "procurement"], vendorId));
+    return text;
   });
 }
 
