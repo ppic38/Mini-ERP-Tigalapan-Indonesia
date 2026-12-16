@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { DataTable, aggDistinct, aggSum, type ColumnDef, type FilterDef } from "@/components/mrp/data-table";
 import { SidePanel } from "@/components/ui/side-panel";
+import { Tabs } from "@/components/ui/tabs";
+import { KeepAliveTab } from "@/components/ui/keep-alive-tab";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { ClosePoReasonModal } from "@/components/mrp/close-po-reason-modal";
 import { PilihPoBuatPvModal } from "@/components/procurement/pilih-po-buat-pv-modal";
@@ -101,6 +103,8 @@ export function PayingVoucherMaterialPanel() {
   const hargaKain = useMrpStore((s) => s.hargaKain);
   const vendorDeposits = useMrpStore((s) => s.vendorDeposits);
 
+  // Sub halaman (owner 2026-12-16): riwayat PO Material ditutup dipisah dari pekerjaan Paying Voucher.
+  const [subTab, setSubTab] = useState<"pv" | "ditutup">("pv");
   const [selectedPoId, setSelectedPoId] = useState<string | null>(null);
   const [afterSubmitPoId, setAfterSubmitPoId] = useState<string | null>(null);
   const [closingPoId, setClosingPoId] = useState<string | null>(null);
@@ -476,6 +480,16 @@ export function PayingVoucherMaterialPanel() {
 
   return (
     <>
+      <Tabs
+        items={[
+          { key: "pv", label: "Paying Voucher" },
+          { key: "ditutup", label: "PO Material ditutup" },
+        ]}
+        active={subTab}
+        onChange={(k) => setSubTab(k as "pv" | "ditutup")}
+      />
+
+      <KeepAliveTab active={subTab === "pv"}>
       <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
         <KpiCard label="PO belum invoice" value={shownOpen.length} sub="PO Material yang tampil" accent="orange" />
         <KpiCard label="Roll belum di-PV" value={fmtRoll(shownOpen.reduce((s, p) => s + p.rollCount - p.invoicedRolls, 0))} sub="roll" accent="purple" />
@@ -528,23 +542,6 @@ export function PayingVoucherMaterialPanel() {
         </div>
       )}
 
-      <DataTable<MaterialPoClosure>
-        title="Riwayat PO Material ditutup"
-        tidy
-        whiteRows
-        gridScroll
-        nowrap
-        columns={closureColumns}
-        rows={closures}
-        keyOf={(c) => c.id}
-        firstColumnLabel="No PO"
-        firstColumnRender={(c) => <span className="font-mono font-medium" title={c.materialPoId}>{closurePoNo(c)}</span>}
-        filterDefs={closureFilters}
-        defaultGroupBy={["No. MRP", "Supplier"]}
-        search={{ placeholder: "Cari no PO, MRP, supplier, vendor, warna, alasan…", getText: (c) => `${c.materialPoId} ${c.mrpId ?? ""} ${c.supplier ?? ""} ${closureVendor(c)} ${c.warna} ${c.reason ?? ""} ${c.newSupplier ?? ""}` }}
-        emptyText="Belum ada PO material yang ditutup."
-      />
-
       <DataTable<RawMaterialInvoice>
         title="Riwayat Paying Voucher"
         gridScroll
@@ -596,6 +593,26 @@ export function PayingVoucherMaterialPanel() {
         </a>
         .
       </div>
+      </KeepAliveTab>
+
+      <KeepAliveTab active={subTab === "ditutup"}>
+      <DataTable<MaterialPoClosure>
+        title="Riwayat PO Material ditutup"
+        tidy
+        whiteRows
+        gridScroll
+        nowrap
+        columns={closureColumns}
+        rows={closures}
+        keyOf={(c) => c.id}
+        firstColumnLabel="No PO"
+        firstColumnRender={(c) => <span className="font-mono font-medium" title={c.materialPoId}>{closurePoNo(c)}</span>}
+        filterDefs={closureFilters}
+        defaultGroupBy={["No. MRP", "Supplier"]}
+        search={{ placeholder: "Cari no PO, MRP, supplier, vendor, warna, alasan…", getText: (c) => `${c.materialPoId} ${c.mrpId ?? ""} ${c.supplier ?? ""} ${closureVendor(c)} ${c.warna} ${c.reason ?? ""} ${c.newSupplier ?? ""}` }}
+        emptyText="Belum ada PO material yang ditutup."
+      />
+      </KeepAliveTab>
 
       {/* Wizard Buat PV di panel samping (pola PPIC: form besar di panel). Isi wizard dan alurnya tidak berubah. */}
       <SidePanel
