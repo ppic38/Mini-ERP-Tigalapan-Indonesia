@@ -164,6 +164,9 @@ export function parseFabrikuInvoice(text: string, fileName = ""): ParsedInvoice 
   return inv;
 }
 
+/** Selisih (rupiah) antara jumlah baris - diskon dan TOTAL tercetak yang masih dianggap pembulatan. */
+export const FABRIKU_ROUNDING_TOLERANCE = 100;
+
 const BLOCKING_WARNING = /tidak sesuai format|tidak dikenal|tidak terbaca utuh|tidak ada baris|kode roll ganda/i;
 
 export function validateFabrikuInvoice(inv: ParsedInvoice): InvoiceCheck[] {
@@ -175,7 +178,9 @@ export function validateFabrikuInvoice(inv: ParsedInvoice): InvoiceCheck[] {
 
   const t = inv.totals;
   if (Number.isFinite(t.subtotal) && Number.isFinite(t.totalBayar)) {
-    add("bayar", "Jumlah baris − Diskon = TOTAL invoice", t.subtotal - t.diskon === t.totalBayar, `${fmtNum(t.subtotal - t.diskon)} vs ${fmtNum(t.totalBayar)}`);
+    // Toleransi pembulatan Fabriku (owner 2026-12-17): selisih sampai Rp 100 lolos (mis. nota A017: baris - diskon 34.510.400 vs TOTAL 34.510.440). Nilai PV tetap TOTAL tercetak.
+    const selisih = Math.abs(t.subtotal - t.diskon - t.totalBayar);
+    add("bayar", "Jumlah baris − Diskon = TOTAL invoice", selisih <= FABRIKU_ROUNDING_TOLERANCE, `${fmtNum(t.subtotal - t.diskon)} vs ${fmtNum(t.totalBayar)}${selisih > 0 && selisih <= FABRIKU_ROUNDING_TOLERANCE ? ` (selisih Rp ${fmtNum(selisih)}, pembulatan)` : ""}`);
   } else {
     add("bayar", "TOTAL invoice terbaca", false, "TOTAL / baris barang tidak terbaca");
   }
