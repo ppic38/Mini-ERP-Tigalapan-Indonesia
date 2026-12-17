@@ -24,6 +24,8 @@ export type SafetyRollRow = {
   targetMrpId?: string;
   /** True kalau roll ini sudah dikeluarkan dari rasio MRP asal. */
   originCut: boolean;
+  /** Terisi selama jatah warna ini belum penuh: vendor boleh memilih roll ini atau roll lain sewarna sebanyak jatah tersebut. */
+  openQuota?: number;
   reason?: string;
   by?: string;
   at?: string;
@@ -80,6 +82,12 @@ export function safetyRollRows(vendorId: string, invoices: RawMaterialInvoice[],
       });
     }
   }
+  // Safety "mengambang": selama masih ada roll tak bertanda di warna itu, code roll bertanda belum pasti jadi safety.
+  const groupOf = (r: SafetyRollRow) => r.mrpId + "|" + r.warna;
+  const open = new Map<string, number>();
+  for (const r of out) if (r.status === "MRP") open.set(groupOf(r), (open.get(groupOf(r)) ?? 0) + 1);
+  const held = new Set(out.filter((r) => r.status === "Safety").map(groupOf));
+  for (const r of out) if (r.status !== "Disematkan" && held.has(groupOf(r))) r.openQuota = open.get(groupOf(r));
   return out;
 }
 

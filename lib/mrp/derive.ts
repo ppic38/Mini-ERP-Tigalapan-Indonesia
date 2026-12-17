@@ -2077,7 +2077,41 @@ export type RestingCandidateRoll = {
   isSynthetic: boolean;
   /** Terisi kalau roll ini safety material dari MRP lain yang disematkan PPIC ke MRP ini. */
   originMrpId?: string;
+  /** Roll yang dipatok PPIC ke MRP ini (tidak dihitung dalam jatah roll MRP sendiri). */
+  pinned?: boolean;
+  /** Roll bertanda safety yang masih boleh dipilih karena jatah warnanya belum penuh; tandanya pindah ke roll lain sesudah di-resting. */
+  floating?: boolean;
 };
+
+/** Safety "mengambang" (owner 2026-12-17): jumlah roll stok tetap, code rollnya tidak dikunci. Jatah roll yang masih boleh di-resting per warna =
+ *  roll MRP itu yang tidak bertanda dan belum di-resting (sudah diterima atau belum). Begitu 0, sisa roll bertanda itulah safety. */
+export function openRollQuotaByColor(mrpId: string, vendorId: string, invoices: RawMaterialInvoice[], batches: ProductionBatch[]): Map<string, number> {
+  const mine = batches.filter((b) => b.vendorProduksi === vendorId);
+  const used = new Set(mine.filter((b) => b.codeRoll).map((b) => b.warna + "|" + b.codeRoll));
+  const out = new Map<string, number>();
+  for (const inv of invoices) {
+    if (inv.destinationVendor !== vendorId || inv.mrpId !== mrpId) continue;
+    for (const c of inv.colorEntries) {
+      const key = c.warna + "|" + c.lengan;
+      c.rolls.forEach((_, idx) => {
+        if (inv.rollSafety?.[key]?.[idx]) return;
+        const code = inv.rollReceipts[key]?.[idx]?.codeRoll ?? inv.rollArrivals[key]?.[idx]?.codeRoll ?? c.codeRolls?.[idx];
+        if (code && used.has(c.warna + "|" + code)) return;
+        out.set(c.warna, (out.get(c.warna) ?? 0) + 1);
+      });
+    }
+  }
+  // Sesi resting lama tanpa code roll tidak bisa ditelusuri ke roll tertentu: dikurangkan sebagai jumlah.
+  for (const b of mine) if (b.mrpId === mrpId && !b.codeRoll) out.set(b.warna, Math.max(0, (out.get(b.warna) ?? 0) - b.qtyRoll));
+  return out;
+}
+
+/** Banyak roll satu warna yang benar-benar bisa di-resting dari daftar pilihan: kalau ada roll bertanda, pilihannya lebih banyak daripada jatahnya. */
+function restableCount(ofColor: RestingCandidateRoll[], quota: number, untraced = 0): number {
+  if (!ofColor.some((r) => r.floating)) return Math.max(0, ofColor.length - untraced);
+  const pinned = ofColor.filter((r) => r.pinned).length;
+  return Math.min(Math.max(0, ofColor.length - pinned - untraced), quota) + pinned;
+}
 
 /** MRP tempat satu roll boleh diproduksi: MRP invoicenya, kecuali PPIC menahannya sebagai safety (null) atau menyematkannya ke MRP lain. */
 export function rollOwnerMrpId(inv: RawMaterialInvoice, colorKey: string, rollIndex: number): string | null {
@@ -2104,6 +2138,7 @@ export function restingCandidateRolls(
   maklonPOs?: MaklonPO[]
 ): RestingCandidateRoll[] {
   const activeClaimKeys = new Set(materialClaimsList(invoices).map((c) => c.key));
+  const openQuota = openRollQuotaByColor(mrpId, vendorId, invoices, batches);
   const out: RestingCandidateRoll[] = [];
   for (const inv of invoices) {
     if (inv.destinationVendor !== vendorId) continue;
@@ -2123,7 +2158,10 @@ export function restingCandidateRolls(
         const a = arrivals[idx];
         if (!a) return;
         const alloc = inv.rollSafety?.[key]?.[idx];
-        if (alloc ? alloc.targetMrpId !== mrpId : foreign || !started) return;
+        const pinned = alloc?.targetMrpId;
+        const floating = !!alloc && !pinned;
+        if (pinned ? pinned !== mrpId : foreign || !started) return;
+        if (floating && !((openQuota.get(c.warna) ?? 0) > 0)) return;
         const receipt = receipts[idx];
         const code = receipt?.codeRoll ?? a.codeRoll;
         if (!code || used.has(code)) return;
@@ -2143,6 +2181,8 @@ export function restingCandidateRolls(
           claimKey,
           isSynthetic: isSyntheticSupplier(inv.supplier),
           ...(alloc && foreign ? { originMrpId: inv.mrpId } : {}),
+          ...(pinned ? { pinned: true } : {}),
+          ...(floating ? { floating: true } : {}),
         });
       });
     }
@@ -2476,7 +2516,9 @@ export function pendingWeighRollsCount(
   for (const id of mrpIds) {
     // Kalau daftar PO Maklon diberikan, roll MRP yang produksinya BELUM dimulai tidak dihitung (kecuali ada roll safety yang disematkan).
     if (maklonPOs && !assigned.has(id) && !mrpProductionStarted(id, vendorId, maklonPOs)) continue;
-    count += restingCandidateRolls(id, vendorId, invoices, batches, locked, maklonPOs).length;
+    const free = restingCandidateRolls(id, vendorId, invoices, batches, locked, maklonPOs);
+    const openQuota = openRollQuotaByColor(id, vendorId, invoices, batches);
+    for (const warna of new Set(free.map((r) => r.warna))) count += restableCount(free.filter((r) => r.warna === warna), openQuota.get(warna) ?? 0);
   }
   return count;
 }
@@ -2510,7 +2552,8 @@ export function restingRollPoolByColor(
       const tanpaCode = batches
         .filter((b) => b.mrpId === mrpId && b.vendorProduksi === vendor && b.warna === row.warna && !b.codeRoll)
         .reduce((sum, b) => sum + b.qtyRoll, 0);
-      pool.set(key, Math.max(0, free.filter((r) => r.warna === row.warna).length - tanpaCode));
+      const openQuota = openRollQuotaByColor(mrpId, vendor, invoices, batches).get(row.warna) ?? 0;
+      pool.set(key, restableCount(free.filter((r) => r.warna === row.warna), openQuota, tanpaCode));
     }
   }
   return pool;

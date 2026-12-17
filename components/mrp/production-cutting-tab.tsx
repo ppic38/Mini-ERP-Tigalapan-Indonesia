@@ -470,7 +470,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
         // mengambil roll lengan lain selama masih ada yang selengan.
         const cands = candidates
           .filter((c) => c.warna === w && !visibleLines.some((l) => l.id === c.claimKey))
-          .sort((a, b) => Number(a.lengan !== selectedGroup.lengan) - Number(b.lengan !== selectedGroup.lengan));
+          .sort((a, b) => Number(a.lengan !== selectedGroup.lengan) - Number(b.lengan !== selectedGroup.lengan) || Number(!!a.floating) - Number(!!b.floating));
         const quota = Math.max(0, Math.min(cands.length, available - visibleLines.filter((l) => l.roll.warna === w).length));
         return [{ warna: w, cands, quota }];
       })

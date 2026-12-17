@@ -16,7 +16,7 @@ export default function VendorRawMaterialPage() {
           activeHref="/vendor-maklon/raw-material"
           breadcrumb={["Dashboard", "Raw Material"]}
           title="Raw Material"
-          subtitle="Roll yang belum masuk resting. Roll berstatus Safety tidak boleh diproduksi."
+          subtitle="Roll yang belum masuk resting. Pilih code roll mana saja sampai jatah warnanya penuh; sisanya menjadi stok."
           roleOverride={VENDOR_PRODUKSI[vendorId]?.name ?? vendorId}
           entityOverride="Vendor Produksi"
         >

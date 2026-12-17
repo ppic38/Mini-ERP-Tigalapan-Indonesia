@@ -14,7 +14,8 @@ import { orderedRollRows, safetyRollRows, safetyTargetMrps, type OrderedRow, typ
 const num = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
 const uniq = (xs: string[]) => Array.from(new Set(xs.filter(Boolean))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true }));
 const bold = (s: string) => <span className="font-semibold">{s}</span>;
-const statusLabel = (r: SafetyRollRow) => (r.status === "Safety" ? "Stok (ditahan)" : r.status === "Disematkan" ? `Untuk ${r.targetMrpId}` : "Milik MRP");
+const statusLabel = (r: SafetyRollRow, admin?: boolean) =>
+  !admin && r.openQuota ? "Bisa dipakai" : r.status === "Safety" ? "Stok (ditahan)" : r.status === "Disematkan" ? `Untuk ${r.targetMrpId}` : "Milik MRP";
 
 /** Raw Material / stok roll (owner 2026-12-16): roll yang belum di-resting. `admin` = PPIC (bisa menjadikan stok, menambahkan ke MRP, mengembalikan);
  *  tanpa `admin` = portal vendor, hanya melihat. */
@@ -84,7 +85,7 @@ export function SafetyStockPanel({ vendorId, admin = false }: { vendorId: string
     const title = mode === "HOLD" ? `Jadikan ${selected.length} roll sebagai stok?` : mode === "ASSIGN" ? `Tambahkan ${selected.length} roll ke ${targetOk}?` : `Kembalikan ${selected.length} roll ke MRP asal?`;
     const message =
       mode === "HOLD"
-        ? "Rasio, target pcs, dan PO Produksi MRP asal ikut turun. Vendor tidak bisa memproduksi roll ini sampai Anda menambahkannya ke MRP atau mengembalikannya."
+        ? "Rasio, target pcs, dan PO Produksi MRP asal ikut turun sebanyak roll ini. Vendor bebas memilih code roll warna itu sampai jatahnya penuh; sisanya menjadi stok."
         : mode === "ASSIGN"
           ? `${targetOk} bertambah ${selected.length} roll lengan ${lengan} (${pcsPerRoll} pcs per roll, total ${num(pcsPerRoll * selected.length)} pcs). PO Produksinya ikut naik; pesanan bahan tidak berubah.`
           : "Rasio, target pcs, dan PO Produksi MRP asal dikembalikan. Kalau roll sedang ditambahkan ke MRP lain, tambahannya dicabut.";
@@ -114,7 +115,7 @@ export function SafetyStockPanel({ vendorId, admin = false }: { vendorId: string
     { key: "roll", label: "Roll", default: true, align: "right", sortValue: () => 1, aggregate: aggSum(() => 1, (n) => bold(num(n))), render: () => "1" },
     { key: "berat", label: "Berat (kg)", default: true, align: "right", sortValue: (r) => r.beratKg, aggregate: aggSum((r) => r.beratKg, (n) => bold(num(n))), render: (r) => num(r.beratKg) },
     { key: "tahap", label: "Tahap", default: true, sortValue: (r) => r.stage, render: (r) => <StatusPill tone={r.stage === "Diterima" ? "success" : r.stage === "Dikirim" ? "warning" : "neutral"}>{r.stage}</StatusPill> },
-    { key: "status", label: "Pemakaian", default: true, sortValue: (r) => statusLabel(r), render: (r) => <StatusPill tone={r.status === "Safety" ? "danger" : r.status === "Disematkan" ? "info" : "neutral"}>{statusLabel(r)}</StatusPill> },
+    { key: "status", label: "Pemakaian", default: true, sortValue: (r) => statusLabel(r, admin), render: (r) => <StatusPill tone={!admin && r.openQuota ? "success" : r.status === "Safety" ? "danger" : r.status === "Disematkan" ? "info" : "neutral"}>{!admin && r.openQuota ? `Bisa dipakai · jatah ${r.openQuota} roll` : statusLabel(r, admin)}</StatusPill> },
     { key: "alasan", label: "Alasan", default: true, sortValue: (r) => r.reason ?? "", render: (r) => <span className="font-sans text-[11px]">{r.reason || "—"}</span> },
     { key: "supplier", label: "Supplier", default: false, sortValue: (r) => r.supplier, render: (r) => r.supplier },
     { key: "invoice", label: "No invoice", default: false, sortValue: (r) => r.noInvoice, render: (r) => <span className="font-mono">{r.noInvoice}</span> },
@@ -125,14 +126,14 @@ export function SafetyStockPanel({ vendorId, admin = false }: { vendorId: string
     { label: "No. MRP", options: uniq(rows.map((r) => r.mrpId)), test: (r, v) => r.mrpId === v },
     { label: "Warna", options: uniq(rows.map((r) => r.warna)), test: (r, v) => r.warna === v },
     { label: "Tahap", options: uniq(rows.map((r) => r.stage)), test: (r, v) => r.stage === v },
-    { label: "Pemakaian", options: uniq(rows.map(statusLabel)), test: (r, v) => statusLabel(r) === v },
+    { label: "Pemakaian", options: uniq(rows.map((r) => statusLabel(r, admin))), test: (r, v) => statusLabel(r, admin) === v },
   ];
 
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiCard label="Roll belum resting" value={rows.length} sub={`${num(rows.reduce((s, r) => s + r.beratKg, 0))} kg`} />
-        <KpiCard label="Stok (ditahan)" value={of("Safety").length} sub="tidak boleh diproduksi" />
+        <KpiCard label="Stok (ditahan)" value={of("Safety").length} sub={admin ? "jumlah yang tidak boleh diproduksi" : "sisa setelah jatah terpenuhi"} />
         <KpiCard label="Ditambahkan ke MRP" value={of("Disematkan").length} sub="roll" />
         <KpiCard label="Masih pesanan" value={num(ordered.reduce((s, r) => s + r.rolls, 0))} sub="belum ada PV" />
       </div>

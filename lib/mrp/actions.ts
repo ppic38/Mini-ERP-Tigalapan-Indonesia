@@ -5128,7 +5128,7 @@ export async function undoProductionGroupDoneAction(groupKey: string): Promise<v
 // =========================================================================
 
 /** Safety material: tolak roll yang ditahan PPIC atau disematkan ke MRP lain. Mengembalikan true kalau ada roll safety yang dipakai MRP ini. */
-async function assertRollSafetyAllows(db: SupabaseClient, codes: string[], mrpId: string, vendorId: string): Promise<boolean> {
+async function assertRollSafetyAllows(db: SupabaseClient, codes: string[], mrpId: string, vendorId: string, allowHeld = false): Promise<boolean> {
   if (!isSafetyStockVendor(vendorId) || codes.length === 0) return false;
   const { data: rolls, error } = await db.from("raw_material_invoice_rolls").select("code_roll,invoice_color_id,roll_index").in("code_roll", codes);
   if (error) throw new Error(error.message);
@@ -5155,9 +5155,11 @@ async function assertRollSafetyAllows(db: SupabaseClient, codes: string[], mrpId
       const inv = c && invOf.get(c.invoice_id as string);
       if (!c || !inv || inv.destination_vendor !== vendorId) continue;
       const s = safetyOf.get(`${c.invoice_id}|${c.warna}|${c.lengan}|${r.roll_index}`);
-      if (s ? s.target_mrp_id === mrpId : inv.mrp_id === mrpId) {
+      // Roll bertanda safety yang tidak dipatok PPIC boleh dipilih MRP-nya sendiri (jumlahnya dijaga jatah aduan).
+      const floating = !!s && !s.target_mrp_id && allowHeld && inv.mrp_id === mrpId;
+      if (floating || (s ? s.target_mrp_id === mrpId : inv.mrp_id === mrpId)) {
         allowed = true;
-        if (s) usesSafety = true;
+        if (s?.target_mrp_id) usesSafety = true;
         break;
       }
       blocked = s ? (s.target_mrp_id ? `disematkan PPIC ke ${s.target_mrp_id}` : "ditahan PPIC sebagai safety material") : `milik ${inv.mrp_id}`;
@@ -5165,6 +5167,57 @@ async function assertRollSafetyAllows(db: SupabaseClient, codes: string[], mrpId
     if (!allowed && blocked) throw new Error(`Roll ${code} ${blocked}, jadi tidak bisa di-resting untuk ${mrpId}. Muat ulang halaman.`);
   }
   return usesSafety;
+}
+
+/** Sesudah roll bertanda safety di-resting, tandanya dipindah ke roll lain (MRP + warna sama) yang belum bertanda dan belum di-resting,
+ *  yang belum datang didahulukan. Jumlah roll stok tetap; code rollnya mengikuti pilihan vendor. */
+async function moveHoldsOffRestedRolls(db: SupabaseClient, codes: string[], mrpId: string, vendorId: string): Promise<void> {
+  if (codes.length === 0) return;
+  try {
+    const invRes = await db.from("raw_material_invoices").select("id").eq("mrp_id", mrpId).eq("destination_vendor", vendorId);
+    if (invRes.error) throw new Error(invRes.error.message);
+    const invIds = (invRes.data ?? []).map((i) => i.id as string);
+    if (invIds.length === 0) return;
+    const [colorRes, safetyRes] = await Promise.all([
+      db.from("raw_material_invoice_colors").select("id,invoice_id,warna,lengan").in("invoice_id", invIds),
+      db.from("raw_material_roll_safety").select("*").in("invoice_id", invIds),
+    ]);
+    if (colorRes.error) throw new Error(colorRes.error.message);
+    if (safetyRes.error || (safetyRes.data ?? []).length === 0) return;
+    const colors = new Map((colorRes.data ?? []).map((c) => [c.id as string, c]));
+    const rollRes = await db.from("raw_material_invoice_rolls").select("invoice_color_id,roll_index,code_roll,received_at").in("invoice_color_id", Array.from(colors.keys()));
+    if (rollRes.error) throw new Error(rollRes.error.message);
+    const rolls = (rollRes.data ?? []).map((r) => ({ ...r, color: colors.get(r.invoice_color_id as string)! }));
+    const keyOf = (invoiceId: string, warna: string, lengan: string, idx: number) => `${invoiceId}|${warna}|${lengan}|${idx}`;
+    const rollKey = (r: (typeof rolls)[number]) => keyOf(r.color.invoice_id, r.color.warna, r.color.lengan, r.roll_index);
+    const held = new Map((safetyRes.data ?? []).map((s) => [keyOf(s.invoice_id, s.warna, s.lengan, s.roll_index), s]));
+
+    const warnaList = Array.from(new Set(rolls.map((r) => r.color.warna as string)));
+    const usedRes = await db.from("production_batches").select("warna,code_roll").eq("vendor_produksi", vendorId).in("warna", warnaList).not("code_roll", "is", null);
+    if (usedRes.error) throw new Error(usedRes.error.message);
+    const used = new Set((usedRes.data ?? []).map((b) => `${b.warna}|${b.code_roll}`));
+    const free = rolls
+      .filter((r) => !held.has(rollKey(r)) && !(r.code_roll && used.has(`${r.color.warna}|${r.code_roll}`)))
+      .sort((a, b) => Number(!!a.received_at) - Number(!!b.received_at));
+
+    for (const rested of rolls.filter((r) => r.code_roll && codes.includes(r.code_roll as string))) {
+      const hold = held.get(rollKey(rested));
+      if (!hold || hold.target_mrp_id) continue;
+      while (free.length > 0) {
+        const at = free.findIndex((r) => r.color.warna === rested.color.warna);
+        if (at < 0) break;
+        const [next] = free.splice(at, 1);
+        // insert (bukan upsert): kalau roll itu baru saja ditandai proses lain, pakai roll berikutnya.
+        const ins = await db.from("raw_material_roll_safety").insert({ ...hold, invoice_id: next.color.invoice_id, warna: next.color.warna, lengan: next.color.lengan, roll_index: next.roll_index });
+        if (ins.error) continue;
+        await db.from("raw_material_roll_safety").delete().match({ invoice_id: hold.invoice_id, warna: hold.warna, lengan: hold.lengan, roll_index: hold.roll_index });
+        break;
+      }
+    }
+  } catch (e) {
+    // Resting sudah tersimpan; yang meleset hanya letak tanda stok, jadi tidak digagalkan.
+    console.error("Gagal memindahkan tanda stok roll:", e);
+  }
 }
 
 export type SafetyRollRef = { invoiceId: string; warna: string; lengan: Lengan; rollIndex: number };
@@ -5530,7 +5583,7 @@ async function startProductionBatchesImpl(input: {
   const rollCodes = input.lines.map((l) => l.codeRoll?.trim()).filter((c): c is string => !!c);
   if (new Set(rollCodes.map((c) => c.toLowerCase())).size !== rollCodes.length) throw new Error("Ada roll yang sama dua kali di daftar Resting.");
   await assertRollCodesOwnedByVendor(db, rollCodes, actor.vendorId);
-  const usesSafety = await assertRollSafetyAllows(db, rollCodes, input.mrpId, actor.vendorId);
+  const usesSafety = await assertRollSafetyAllows(db, rollCodes, input.mrpId, actor.vendorId, true);
   if (rollCodes.length > 0) {
     const { data: used } = await db.from("production_batches").select("code_roll").in("code_roll", rollCodes);
     if (used && used.length > 0) {
@@ -5620,6 +5673,7 @@ async function startProductionBatchesImpl(input: {
       await db.from("maklon_pos").update({ started_colors: Array.from(new Set(created.map((c) => `${c.warna}|${c.lengan}`))) }).eq("id", po.id);
     }
   }
+  await moveHoldsOffRestedRolls(db, rollCodes, input.mrpId, actor.vendorId);
   await stampActor(db, "production_batches", created.map((c) => c.id), { resting_by: actor.actorLabel });
   if (created.length > 0) await logVendorAction(actor, `Mulai Resting ${created.length} roll (${input.mrpId})`, "production_batches", created.map((c) => c.id).join(","));
   return created.map((c) => ({ ...c, restingBy: actor.actorLabel }));
