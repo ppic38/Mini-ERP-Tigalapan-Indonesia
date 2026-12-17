@@ -87,10 +87,10 @@ function YieldDetail({ row, detail, poId, kategori }: { row: ProductionYieldAler
             <div className="font-semibold">{VENDOR_PRODUKSI[row.vendorProduksi]?.name ?? row.vendorProduksi}</div>
           </div>
         </div>
-        {aduan && aduan.sizes.length > 0 && (
+        {aduan && aduan.sizes.some((s) => s.qty > 0) && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span className="text-text-muted">Rencana seluruh aduan per size:</span>
-            {sortSizes(aduan.sizes.map((s) => s.size)).map((sz) => (
+            {sortSizes(aduan.sizes.filter((s) => s.qty > 0).map((s) => s.size)).map((sz) => (
               <span key={sz} className="rounded border border-[#E4E9EE] bg-[#FAFBFC] px-2 py-0.5 font-mono text-[10.5px]">
                 <span className="font-semibold">{sz}</span> {fmt(aduan.sizes.find((s) => s.size === sz)?.qty ?? 0)}
               </span>

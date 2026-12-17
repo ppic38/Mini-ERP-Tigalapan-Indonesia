@@ -76,11 +76,12 @@ function AduanDetailTree({ rows }: { rows: AduanPolaRow[] }) {
   type WarnaAgg = { warna: string; qty: number; lengans: LenganAgg[] };
   const warnaAggs: WarnaAgg[] = Array.from(warnaMap.entries()).map(([warna, lenganMap]) => {
     const lengans: LenganAgg[] = Array.from(lenganMap.entries()).map(([lengan, sizeMap]) => {
-      const sizes = Array.from(sizeMap.entries()).map(([size, qty]) => ({ size, qty }));
+      // Ukuran, lengan, dan warna yang jumlahnya 0 tidak ditampilkan (owner 2026-12-17).
+      const sizes = Array.from(sizeMap.entries()).map(([size, qty]) => ({ size, qty })).filter((x) => x.qty > 0);
       return { lengan, qty: sizes.reduce((s, x) => s + x.qty, 0), sizes };
-    });
+    }).filter((l) => l.qty > 0);
     return { warna, qty: lengans.reduce((s, x) => s + x.qty, 0), lengans };
-  });
+  }).filter((w) => w.qty > 0);
   const grandTotal = warnaAggs.reduce((s, w) => s + w.qty, 0);
 
   return (
