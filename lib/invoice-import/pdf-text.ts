@@ -78,26 +78,33 @@ export async function terminateOcr(): Promise<void> {
   }
 }
 
+/** Potongan teks -> baris (kolom digabung 3 spasi). Pengelompokan menurut kedekatan y (toleransi 4 pt dari potongan tertinggi di baris itu), BUKAN pembulatan
+ *  ke kotak 3 pt: kolom di satu baris tabel kadang beda baseline 0,2 pt dan jatuh ke dua kotak berdampingan, sehingga baris terpecah
+ *  (nota FABRIKU A017 baris 7 dan 9: produk/kode roll terpisah dari qty/harga). Murni, dipakai juga oleh tes. */
+export function groupTextItems(items: { str: string; x: number; y: number }[]): string {
+  const sorted = [...items].sort((a, b) => b.y - a.y);
+  const rows: { anchor: number; items: { str: string; x: number }[] }[] = [];
+  for (const it of sorted) {
+    const row = rows[rows.length - 1];
+    if (row && row.anchor - it.y <= 4) row.items.push(it);
+    else rows.push({ anchor: it.y, items: [it] });
+  }
+  return rows
+    .map((r) =>
+      r.items
+        .sort((a, b) => a.x - b.x)
+        .map((i) => i.str)
+        .join("   ")
+    )
+    .join("\n");
+}
+
 /** Text layer asli PDF -> teks per baris (dikelompokkan menurut koordinat y). Null kalau PDF ini gambar. */
 async function textLayer(page: any): Promise<string | null> {
   const tc = await page.getTextContent();
   const items = (tc.items as any[]).filter((i) => i.str && i.str.trim());
   if (items.length < 20) return null;
-  const rows = new Map<number, any[]>();
-  for (const it of items) {
-    const y = Math.round(it.transform[5] / 3);
-    if (!rows.has(y)) rows.set(y, []);
-    rows.get(y)!.push(it);
-  }
-  return [...rows.entries()]
-    .sort((a, b) => b[0] - a[0])
-    .map(([, r]) =>
-      r
-        .sort((a, b) => a.transform[4] - b.transform[4])
-        .map((i) => i.str)
-        .join("   ")
-    )
-    .join("\n");
+  return groupTextItems(items.map((i) => ({ str: i.str as string, x: i.transform[4] as number, y: i.transform[5] as number })));
 }
 
 /** Foto kamera -> kanvas hitam-putih siap OCR dengan ambang ADAPTIF lokal (Bradley): cetakan termal pudar, bayangan tidak merata, dan latar abu membuat kontras global gagal (diuji pada foto struk KNITTO

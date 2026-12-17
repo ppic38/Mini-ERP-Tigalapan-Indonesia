@@ -20,9 +20,17 @@ const money = (s: string): number => {
   const d = String(s).replace(/[^\d]/g, "");
   return d ? parseInt(d, 10) : NaN;
 };
-const weight = (s: string): number => {
-  const t = String(s).replace(/,/g, "").replace(/[^\d.]/g, "");
-  return t ? parseFloat(t) : NaN;
+/** Berat/qty: titik desimal ("25.20"), koma desimal ("25,20", nota A017 2026-12-05), atau pemisah ribuan ("1,234.50", "1.234,50", "1,234").
+ *  Kalau titik dan koma sama-sama ada, yang tercetak TERAKHIR adalah desimal. Koma saja: kelompok tepat 3 digit = ribuan, selain itu desimal. */
+export const weight = (s: string): number => {
+  let t = String(s).replace(/[^\d.,]/g, "");
+  if (!t) return NaN;
+  const lc = t.lastIndexOf(",");
+  const ld = t.lastIndexOf(".");
+  if (lc >= 0 && ld >= 0) t = lc > ld ? t.replace(/\./g, "").replace(",", ".") : t.replace(/,/g, "");
+  else if (lc >= 0) t = /^\d{1,3}(,\d{3})+$/.test(t) ? t.replace(/,/g, "") : t.replace(",", ".");
+  const v = parseFloat(t);
+  return Number.isFinite(v) ? v : NaN;
 };
 
 function parseDate(text: string): { d: number; m: number; y: number } | null {
