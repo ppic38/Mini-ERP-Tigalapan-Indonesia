@@ -208,6 +208,11 @@ export function autoMap(inv: ParsedInvoice, poColors: PoColorInfo[], aliases: Al
 
 // ---------- Evaluasi & rekonsiliasi ----------
 
+/** Selisih (rupiah) antara total PV hasil hitung baris dan Total Bayar tercetak yang masih dianggap pembulatan supplier (owner 2026-12-17, nota FABRIKU A017 selisih Rp 40).
+ *  Hanya melonggarkan tahap "Pakai data ini"; di form PV selisihnya tetap tampil dan wajib dicentang sudah diperiksa (compareApplied tetap ketat). */
+export const PV_TOTAL_TOLERANCE = 100;
+export const totalDiffWithinTolerance = (diff: number): boolean => Number.isFinite(diff) && Math.abs(diff) <= PV_TOTAL_TOLERANCE;
+
 export type ImportIssue = { level: "error" | "warn"; where: string; message: string };
 
 export type ReconRow = {
@@ -297,7 +302,11 @@ export function evaluateMapping(inv: ParsedInvoice, mappings: GroupMapping[], po
   const diskon = Number.isFinite(inv.totals.diskon) ? inv.totals.diskon : 0;
   const pvTotal = Math.round(materialTotal + ribTotal - diskon);
   const totalDiff = Number.isFinite(inv.totals.totalBayar) ? pvTotal - inv.totals.totalBayar : NaN;
-  if (Number.isFinite(totalDiff) && totalDiff !== 0) err("Total", `Total PV Rp ${pvTotal.toLocaleString("id-ID")} berbeda dari Total Bayar invoice Rp ${inv.totals.totalBayar.toLocaleString("id-ID")} (selisih Rp ${totalDiff.toLocaleString("id-ID")}).`);
+  if (Number.isFinite(totalDiff) && totalDiff !== 0) {
+    const msg = `Total PV Rp ${pvTotal.toLocaleString("id-ID")} berbeda dari Total Bayar invoice Rp ${inv.totals.totalBayar.toLocaleString("id-ID")} (selisih Rp ${totalDiff.toLocaleString("id-ID")}).`;
+    if (totalDiffWithinTolerance(totalDiff)) issues.push({ level: "warn", where: "Total", message: msg + " Dianggap pembulatan supplier." });
+    else err("Total", msg);
+  }
 
   return {
     issues,

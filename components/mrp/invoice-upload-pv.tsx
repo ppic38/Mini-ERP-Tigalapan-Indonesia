@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { InvoiceBatchReview, type BatchReadFailure, type BatchReviewItem, type PvBookInput } from "@/components/mrp/invoice-batch-review";
 import { assessBatch } from "@/lib/invoice-import/batch";
 import { checkInvoiceFileName, isValidKodeTransaksi } from "@/lib/invoice-import/filename";
-import { aliasesToSave, autoMap, buildPvDraft, downpaymentOf, evaluateMapping, findDuplicateInvoices, findFileNameVendorMismatch, poColorsFromPo, type AliasMap, type GroupMapping, aliasKey } from "@/lib/invoice-import/mapping";
+import { aliasesToSave, autoMap, buildPvDraft, downpaymentOf, evaluateMapping, totalDiffWithinTolerance, findDuplicateInvoices, findFileNameVendorMismatch, poColorsFromPo, type AliasMap, type GroupMapping, aliasKey } from "@/lib/invoice-import/mapping";
 import { lineOk, parseMoney, parseWeight, round2 } from "@/lib/invoice-import/parser-knitto";
 import { pdfToText, terminateOcr } from "@/lib/invoice-import/pdf-text";
 import type { AppliedImport, InvoiceAdapter, ParsedInvoice } from "@/lib/invoice-import/types";
@@ -440,8 +440,10 @@ export function InvoiceUploadPanel({
     { label: "Roll invoice teralokasi ke PO", ok: evalResult.allocatedRolls === evalResult.invoiceRolls, detail: `${evalResult.allocatedRolls}/${evalResult.invoiceRolls} roll` },
     {
       label: "Total PV = Total Bayar invoice",
-      ok: evalResult.totalDiff === 0,
-      detail: Number.isFinite(evalResult.totalDiff) ? `${formatRupiah(evalResult.pvTotal)} vs ${formatRupiah(evalResult.invoiceTotalBayar)}` : "Total Bayar tidak terbaca",
+      ok: evalResult.totalDiff === 0 || totalDiffWithinTolerance(evalResult.totalDiff),
+      detail: Number.isFinite(evalResult.totalDiff)
+        ? `${formatRupiah(evalResult.pvTotal)} vs ${formatRupiah(evalResult.invoiceTotalBayar)}${evalResult.totalDiff !== 0 && totalDiffWithinTolerance(evalResult.totalDiff) ? ` (selisih ${formatRupiah(Math.abs(evalResult.totalDiff))}, pembulatan)` : ""}`
+        : "Total Bayar tidak terbaca",
     },
   ];
   const passed = allChecks.filter((c) => c.ok);
@@ -597,7 +599,7 @@ export function InvoiceUploadPanel({
     ...evalResult.issues.filter((i) => !/saran|belum dipetakan/i.test(i.message) && i.where !== "Total").map((i) => `${i.where}: ${i.message}`),
     ...blockingChecks.map((c) => `${c.label}${c.detail ? ` (${c.detail})` : ""}`),
     ...(attentionRows.some((r) => [r.roll, r.rib].some((m) => m && (m.alloc.length === 0 || !m.confirmed))) ? [`${attentionRows.length} warna perlu dikonfirmasi / dipetakan di bawah`] : []),
-    ...(Number.isFinite(evalResult.totalDiff) && evalResult.totalDiff !== 0 ? [`Total PV ${formatRupiah(evalResult.pvTotal)} berbeda dari Total Bayar invoice ${formatRupiah(evalResult.invoiceTotalBayar)}`] : []),
+    ...(Number.isFinite(evalResult.totalDiff) && evalResult.totalDiff !== 0 && !totalDiffWithinTolerance(evalResult.totalDiff) ? [`Total PV ${formatRupiah(evalResult.pvTotal)} berbeda dari Total Bayar invoice ${formatRupiah(evalResult.invoiceTotalBayar)}`] : []),
   ];
   const uniqueBlockers = Array.from(new Set(blockers));
 
@@ -619,7 +621,7 @@ export function InvoiceUploadPanel({
           {[
             { k: "Roll", v: `${evalResult.allocatedRolls}/${evalResult.invoiceRolls}`, s: `${fmt(evalResult.invoiceRollKg)} kg` },
             { k: "Rib", v: `${fmt(evalResult.invoiceRibKg)} kg`, s: "" },
-            { k: "Total Bayar invoice", v: formatRupiah(evalResult.invoiceTotalBayar), s: evalResult.totalDiff === 0 ? "= total PV ✓" : "≠ total PV" },
+            { k: "Total Bayar invoice", v: formatRupiah(evalResult.invoiceTotalBayar), s: evalResult.totalDiff === 0 ? "= total PV ✓" : totalDiffWithinTolerance(evalResult.totalDiff) ? `≈ total PV (selisih ${formatRupiah(Math.abs(evalResult.totalDiff))}, pembulatan)` : "≠ total PV" },
             ...(downpaymentOf(parsed) > 0
               ? [{ k: "Dibayar di PV (sisa)", v: formatRupiah(parsed.totals.totalBayar - downpaymentOf(parsed)), s: `setelah downpayment ${formatRupiah(downpaymentOf(parsed))}` }]
               : []),
