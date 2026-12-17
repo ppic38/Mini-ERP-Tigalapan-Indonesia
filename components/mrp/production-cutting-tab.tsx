@@ -241,6 +241,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   // bisa mencakup beberapa warna) -- urutan = prioritas pengisian saat jumlah roll < total.
   const [pickWarnas, setPickWarnas] = useState<string[]>([]);
   const [pickChecked, setPickChecked] = useState<Set<string>>(new Set());
+  const [pickQuery, setPickQuery] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [restingError, setRestingError] = useState<string | null>(null);
 
@@ -443,6 +444,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
       setPickOpen(true);
       setPickWarnas([]);
       setPickChecked(new Set());
+      setPickQuery("");
     }
   }
 
@@ -478,6 +480,9 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   const pickCandidates = pickGroupsData.flatMap((g) => g.cands);
   const pickQuotaOf = (w: string) => pickGroupsData.find((g) => g.warna === w)?.quota ?? 0;
   const pickMax = pickGroupsData.reduce((sum, g) => sum + g.quota, 0);
+  // Pencarian code roll: daftar langsung menyempit mengikuti ketikan (hanya tampilan; jumlah/jatah tetap dihitung dari semua roll).
+  const pickTerm = pickQuery.trim().toLowerCase();
+  const pickShown = pickTerm ? pickCandidates.filter((c) => `${c.codeRoll} ${c.warna}`.toLowerCase().includes(pickTerm)) : pickCandidates;
   const pickedCountOf = (w: string) => pickCandidates.filter((c) => c.warna === w && pickChecked.has(c.claimKey)).length;
 
   function openPick() {
@@ -485,11 +490,13 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
     // Default: belum ada warna terpilih (owner 2026-10-22) -- user memilih warna dulu.
     setPickWarnas([]);
     setPickChecked(new Set());
+    setPickQuery("");
   }
   function closePick() {
     setPickOpen(false);
     setPickWarnas([]);
     setPickChecked(new Set());
+    setPickQuery("");
   }
   function choosePickWarna(warna: string) {
     setPickWarnas((prev) => (prev.includes(warna) ? prev.filter((w) => w !== warna) : [...prev, warna]));
@@ -543,6 +550,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
     setPickOpen(true);
     setPickWarnas([warna]);
     setPickChecked(new Set());
+    setPickQuery("");
   }
 
   function updateLine(id: string, patch: Partial<RollLine>) {
@@ -1709,8 +1717,16 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
 
                   <div className="mt-3 font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted">Code roll (pilih maksimal {pickMax} · {pickChecked.size} dipilih · {pickCandidates.length} tersedia)</div>
                   <div className="mt-0.5 font-sans text-[11px] text-text-muted">Roll dipakai bersama semua kode aduan warna ini sampai di-resting. Pilih roll mana pun yang akan dikerjakan.</div>
+                  <input
+                    type="search"
+                    value={pickQuery}
+                    onChange={(e) => setPickQuery(e.target.value)}
+                    placeholder="Cari code roll…"
+                    className="mt-2 w-full rounded-md border border-[#CBD5DF] bg-white px-3 py-1.5 font-sans text-xs outline-none focus:border-action-primary"
+                  />
                   <div className="mt-1.5 flex flex-col gap-1.5">
-                    {pickCandidates.map((c) => {
+                    {pickTerm && pickShown.length === 0 && <div className="py-3 text-center font-sans text-[11.5px] text-text-muted">Tidak ada code roll yang cocok dengan “{pickQuery.trim()}”.</div>}
+                    {pickShown.map((c) => {
                       const checked = pickChecked.has(c.claimKey);
                       const disabled = !checked && pickedCountOf(c.warna) >= pickQuotaOf(c.warna);
                       return (
