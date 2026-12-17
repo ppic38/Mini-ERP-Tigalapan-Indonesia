@@ -167,6 +167,10 @@ function baseWarnaForKainFallback(warna: string): string | null {
   const upper = trimmed.toUpperCase();
   const alias = KAIN_WARNA_ALIAS[upper];
   if (alias) return alias;
+  // MLS (owner 2026-12-17): kainnya sama dengan warna dasarnya, harga memakai warna dasar ("HITAM MLS 24S" -> "HITAM 24S"; "HITAM MLS 24S KID" -> "HITAM 24S KID", lalu akhiran KID dilepas di panggilan berikutnya).
+  // Harga MLS yang tertulis sendiri di Master Data tetap diutamakan, karena fallback ini hanya dipakai kalau tidak ada baris persis.
+  const noMls = trimmed.replace(/\s+MLS\b/i, "").replace(/\s{2,}/g, " ").trim();
+  if (noMls !== trimmed && noMls.length > 0) return noMls;
   for (const suf of KAIN_VARIANT_SUFFIXES) {
     if (upper.endsWith(suf)) {
       const base = trimmed.slice(0, trimmed.length - suf.length).trim();
