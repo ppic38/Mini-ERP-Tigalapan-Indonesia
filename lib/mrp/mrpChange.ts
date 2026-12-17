@@ -45,7 +45,26 @@ export type RasioRowChange = {
   lapangan: number;
   /** Rasio baru: pcs per roll untuk tiap size. */
   sizes: { size: string; perRoll: number }[];
+  /** Lengan tujuan kalau roll ini pindah lengan (PENDEK <-> PANJANG). Kosong atau sama dengan lengan baris = lengan tidak berubah. */
+  lengan?: string;
 };
+
+/** Lengan tujuan satu baris: lengan barunya kalau diisi, kalau tidak lengan barisnya sendiri. */
+export const rasioTargetLengan = (st: { lengan: string }, change: { lengan?: string }): string => String(change.lengan || st.lengan).trim().toUpperCase();
+
+const sameKey = (a: string, b: string): boolean => a.trim().toUpperCase() === b.trim().toUpperCase();
+
+/** Pemeriksa "warna ini punya grup di lengan itu" dari daftar grup MRP. */
+export function rasioHasGroup(groups: { warna: string; lengan: string }[]): (warna: string, lengan: string) => boolean {
+  return (warna, lengan) => groups.some((g) => sameKey(g.warna, warna) && sameKey(String(g.lengan), lengan));
+}
+
+/** Grup tujuan untuk roll yang pindah lengan: warna sama, lengan tujuan; kalau ada beberapa, yang kategorinya sama dengan grup asal didahulukan. */
+export function pickRasioTargetGroup<G extends { id: string; warna: string; lengan: string; kategori?: string | null }>(groups: G[], source: { warna: string; lenganGroupId: string }, lengan: string): G | undefined {
+  const cands = groups.filter((g) => sameKey(g.warna, source.warna) && sameKey(String(g.lengan), lengan));
+  const srcKategori = groups.find((g) => g.id === source.lenganGroupId)?.kategori ?? null;
+  return cands.find((g) => (g.kategori ?? null) === srcKategori) ?? cands[0];
+}
 
 export type RasioPayload = {
   jenis: "UBAH_RASIO";
@@ -152,7 +171,7 @@ export function rollsAvailableForRasio(state: RasioRowState, lapangan: number): 
   return Math.max(0, state.qtyRoll - state.rested - Math.max(0, lapangan));
 }
 
-export function validateRasio(p: RasioPayload, states: Map<string, RasioRowState>): string[] {
+export function validateRasio(p: RasioPayload, states: Map<string, RasioRowState>, hasGroup?: (warna: string, lengan: string) => boolean): string[] {
   const errors: string[] = [];
   if (p.rows.length === 0) errors.push("Belum ada baris aduan yang diubah.");
   if (!p.konfirmasi.kontak.trim()) errors.push("Konfirmasi vendor: nama kontak vendor wajib diisi.");
@@ -171,6 +190,9 @@ export function validateRasio(p: RasioPayload, states: Map<string, RasioRowState
     if (r.lapangan < 0) errors.push(`${label}: roll yang sudah di-resting di lapangan tidak boleh negatif.`);
     const avail = rollsAvailableForRasio(st, r.lapangan);
     if (r.rolls > avail + EPS) errors.push(`${label}: hanya ${roll(avail)} roll yang belum di-resting (total ${roll(st.qtyRoll)}, di-resting ${roll(st.rested)}, di lapangan ${roll(r.lapangan)}), tidak bisa mengubah ${roll(r.rolls)} roll.`);
+    const tujuan = rasioTargetLengan(st, r);
+    if (tujuan !== "PENDEK" && tujuan !== "PANJANG") errors.push(`${label}: lengan tujuan tidak valid.`);
+    else if (tujuan !== st.lengan.toUpperCase() && hasGroup && !hasGroup(st.warna, tujuan)) errors.push(`${label}: ${st.warna} belum punya lengan ${tujuan} di MRP ini, jadi roll tidak bisa dipindah ke sana. Tambahkan lewat "Tambah warna" dulu.`);
     if (r.sizes.length === 0 || r.sizes.some((s) => !(s.perRoll >= 0) || !Number.isFinite(s.perRoll))) errors.push(`${label}: rasio baru tidak valid.`);
     else if (r.sizes.every((s) => s.perRoll === 0)) errors.push(`${label}: rasio baru tidak boleh nol semua.`);
     if (new Set(r.sizes.map((s) => s.size)).size !== r.sizes.length) errors.push(`${label}: ada size yang muncul dua kali di rasio baru.`);
@@ -208,8 +230,10 @@ export function summarizeRasio(p: RasioPayload, states: Map<string, RasioRowStat
     const baru = r.sizes.map((s) => ({ size: s.size, qty: Math.round(s.perRoll) }));
     const totalLama = sumQty(perRollLama) * r.rolls;
     const totalBaru = sumQty(baru) * r.rolls;
+    const tujuan = rasioTargetLengan(st, r);
+    const lenganText = tujuan !== st.lengan.toUpperCase() ? `${st.lengan} pindah ke ${tujuan}` : st.lengan;
     lines.push(
-      `Aduan ${st.kode} (${st.warna} · ${st.lengan}, vendor ${st.vendor}): ${roll(r.rolls)} roll dari sisa ${roll(rollsAvailableForRasio(st, r.lapangan))} yang belum di-resting, rasio per roll ${sizesText(perRollLama)} menjadi ${sizesText(baru)}; total pcs untuk roll itu ${pcs(totalLama)} menjadi ${pcs(totalBaru)}.`
+      `Aduan ${st.kode} (${st.warna} · ${lenganText}, vendor ${st.vendor}): ${roll(r.rolls)} roll dari sisa ${roll(rollsAvailableForRasio(st, r.lapangan))} yang belum di-resting, rasio per roll ${sizesText(perRollLama)} menjadi ${sizesText(baru)}; total pcs untuk roll itu ${pcs(totalLama)} menjadi ${pcs(totalBaru)}.`
     );
   }
   lines.push(`Konfirmasi vendor ${p.konfirmasi.vendor}: ${p.konfirmasi.kontak}, ${p.konfirmasi.waktu}${p.konfirmasi.catatan ? ` (${p.konfirmasi.catatan})` : ""}.`);
@@ -221,7 +245,9 @@ export function rasioVendorMessage(mrpId: string, vendorName: string, rows: { st
   const body = rows.map(({ st, change }) => {
     const lama = st.qtyRoll > 0 ? st.sizes.map((s) => ({ size: s.size, qty: Math.round(s.qty / st.qtyRoll) })) : [];
     const baru = change.sizes.map((s) => ({ size: s.size, qty: Math.round(s.perRoll) }));
-    return `- Aduan ${st.kode} (${st.warna} ${st.lengan}): ${roll(change.rolls)} roll yang BELUM di-resting, rasio per roll dari ${sizesText(lama)} menjadi ${sizesText(baru)}.`;
+    const tujuan = rasioTargetLengan(st, change);
+    const lenganText = tujuan !== st.lengan.toUpperCase() ? `${st.lengan}, pindah ke lengan ${tujuan}` : st.lengan;
+    return `- Aduan ${st.kode} (${st.warna} ${lenganText}): ${roll(change.rolls)} roll yang BELUM di-resting, rasio per roll dari ${sizesText(lama)} menjadi ${sizesText(baru)}.`;
   });
   return [
     `Halo ${vendorName}, ada perubahan rasio produksi untuk MRP ${mrpId}:`,

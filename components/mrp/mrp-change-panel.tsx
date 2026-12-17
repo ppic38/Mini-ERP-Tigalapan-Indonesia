@@ -19,7 +19,7 @@ import {
   withdrawMrpChangeAction,
 } from "@/lib/mrp/actions";
 import { parseMrpImportFile, type ParsedMrpImport } from "@/lib/mrp/parseImport";
-import { formatPcs } from "@/lib/mrp/derive";
+import { availableRollsByAduanRow, formatPcs } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { readProofAsDataUrl, viewAndDownloadFile } from "@/lib/mrp/clientFiles";
 import { FileDropZone } from "@/components/ui/file-drop-zone";
@@ -27,6 +27,7 @@ import {
   MRP_CHANGE_JENIS_LABEL,
   MRP_CHANGE_STATUS_LABEL,
   colorKey,
+  rasioHasGroup,
   rasioVendorMessage,
   rollsAvailableForRasio,
   summarizeAddColors,
@@ -500,7 +501,19 @@ function AddColorsForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked
   );
 }
 
-type RasioPick = { rolls: string; lapangan: string };
+/** `lengan` = lengan tujuan kalau roll dipindah lengan; kosong = tidak pindah. */
+type RasioPick = { rolls: string; lapangan: string; lengan: string };
+
+/** Satu status per baris aduan: berapa roll sudah di-resting, berapa sudah Good Receive tetapi belum di-resting, dan berapa belum Good Receive. */
+function rollStatusParts(total: number, rested: number, sudahGr: number): { label: string; n: number; tone: "success" | "info" | "warning" }[] {
+  const belum = Math.max(0, total - rested);
+  const gr = Math.min(belum, Math.max(0, sudahGr));
+  return [
+    { label: "Sudah resting", n: Math.min(total, rested), tone: "success" as const },
+    { label: "Sudah GR", n: gr, tone: "info" as const },
+    { label: "Belum GR", n: belum - gr, tone: "warning" as const },
+  ].filter((p) => p.n > 1e-6);
+}
 
 const rasioKey = (a: { warna: string; lengan: string; kode: string }) => `${a.warna.trim().toUpperCase()}|${String(a.lengan).trim().toUpperCase()}|${a.kode.trim().toUpperCase()}`;
 const EPS_ROLL = 1e-6;
@@ -511,6 +524,8 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
   const refresh = useMrpStore((s) => s.refresh);
   const detail = useMrpStore((s) => s.mrpDetails.find((d) => d.mrp.id === mrpId));
   const batches = useMrpStore((s) => s.productionBatches);
+  const invoices = useMrpStore((s) => s.invoices);
+  const maklonPOs = useMrpStore((s) => s.maklonPOs);
   const kerahMansetSettings = useMrpStore((s) => s.kerahMansetSettings);
   const [vendorCode, setVendorCode] = useState("");
   // Saringan tampilan tabel (tidak mengubah isian yang sudah dipilih).
@@ -535,6 +550,11 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
     return m;
   }, [detail, batches, mrpId]);
 
+  // Roll yang sudah Good Receive dan bebas (belum di-resting) per baris aduan -- dasar status "Sudah GR".
+  const sudahGrByRow = useMemo(() => availableRollsByAduanRow(detail?.aduanRows ?? [], invoices, batches, mrpId, new Set(), maklonPOs), [detail, invoices, batches, mrpId, maklonPOs]);
+  const hasGroup = useMemo(() => rasioHasGroup(detail?.lenganGroups ?? []), [detail]);
+  const lenganOptionsOf = (warna: string, lengan: string): string[] => ["PENDEK", "PANJANG"].filter((l) => l !== lengan && hasGroup(warna, l));
+
   const vendorCodes = useMemo(() => Array.from(new Set(Array.from(states.values()).filter((s) => s.vendor && s.vendor !== "-" && s.qtyRoll > 0).map((s) => s.vendor))), [states]);
   const vendorRows = useMemo(
     () =>
@@ -548,7 +568,9 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
   const aduanOptions = Array.from(new Set(vendorRows.filter((s) => !filterWarna || s.warna === filterWarna).map((s) => s.kode))).sort((a, b) => a.localeCompare(b, "id-ID", { numeric: true }));
   const shownRows = vendorRows.filter((s) => (!filterWarna || s.warna === filterWarna) && (!filterAduan || s.kode === filterAduan));
   const num = (v: string | undefined) => Number((v ?? "").replace(",", ".")) || 0;
-  const pickOf = (id: string): RasioPick => picks[id] ?? { rolls: "", lapangan: "0" };
+  const pickOf = (id: string): RasioPick => picks[id] ?? { rolls: "", lapangan: "0", lengan: "" };
+  const targetLenganOf = (s: { id: string; lengan: string }): string => pickOf(s.id).lengan || s.lengan;
+  const selKey = (s: RasioRowState): string => rasioKey({ warna: s.warna, lengan: targetLenganOf(s), kode: s.kode });
   const setPick = (id: string, p: Partial<RasioPick>) => setPicks((cur) => ({ ...cur, [id]: { ...pickOf(id), ...p } }));
   const selected = vendorRows.filter((s) => num(pickOf(s.id).rolls) > 0);
 
@@ -567,12 +589,12 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
       fileKeys.set(k, cur);
     }
     const chosen = new Map<string, number>();
-    for (const s of selected) chosen.set(rasioKey(s), (chosen.get(rasioKey(s)) ?? 0) + num(pickOf(s.id).rolls));
+    for (const s of selected) chosen.set(selKey(s), (chosen.get(selKey(s)) ?? 0) + num(pickOf(s.id).rolls));
     if (parsed) {
       for (const [k, rolls] of chosen) {
         const f = fileKeys.get(k);
-        const st = selected.find((s) => rasioKey(s) === k)!;
-        const label = `${st.kode} · ${st.warna} ${st.lengan}`;
+        const st = selected.find((s) => selKey(s) === k)!;
+        const label = `${st.kode} · ${st.warna} ${targetLenganOf(st)}`;
         view.push({ key: k, label, dipilih: rolls, file: f?.rolls ?? 0 });
         if (!f) errs.push(`Aduan ${label} dipilih ${rolls.toLocaleString("id-ID", { maximumFractionDigits: 3 })} roll tetapi tidak ada di file.`);
         else {
@@ -590,9 +612,10 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
     const out: RasioRowChange[] = [];
     if (parsed) {
       for (const s of selected) {
-        const f = fileKeys.get(rasioKey(s));
+        const f = fileKeys.get(selKey(s));
         if (!f || !(f.rolls > 0)) continue;
-        out.push({ aduanRowId: s.id, rolls: num(pickOf(s.id).rolls), lapangan: num(pickOf(s.id).lapangan), sizes: Array.from(f.sizes, ([size, qty]) => ({ size, perRoll: qty / f.rolls })) });
+        const pindah = pickOf(s.id).lengan;
+        out.push({ aduanRowId: s.id, rolls: num(pickOf(s.id).rolls), lapangan: num(pickOf(s.id).lapangan), sizes: Array.from(f.sizes, ([size, qty]) => ({ size, perRoll: qty / f.rolls })), ...(pindah && pindah !== s.lengan ? { lengan: pindah } : {}) });
       }
     }
     return { changes: out, fileErrors: errs, fileView: view };
@@ -600,7 +623,7 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
   }, [parsed, picks, vendorRows, vendorCode]);
 
   const payload: RasioPayload | null = parsed && changes.length > 0 ? { jenis: "UBAH_RASIO", rows: changes, konfirmasi: { vendor: vendorCode, kontak, waktu, catatan: catatan.trim() || undefined } } : null;
-  const errors = [...fileErrors, ...(payload ? validateRasio(payload, states) : [])];
+  const errors = [...fileErrors, ...(payload ? validateRasio(payload, states, hasGroup) : [])];
   const ringkasan = payload && errors.length === 0 ? summarizeRasio(payload, states) : [];
 
   async function handleFile(file: File) {
@@ -617,7 +640,7 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
   async function copyMessage() {
     const rows = selected.map((st) => {
       const f = changes.find((c) => c.aduanRowId === st.id);
-      const change: RasioRowChange = f ?? { aduanRowId: st.id, rolls: num(pickOf(st.id).rolls), lapangan: num(pickOf(st.id).lapangan), sizes: st.sizes.map((s) => ({ size: s.size, perRoll: st.qtyRoll > 0 ? s.qty / st.qtyRoll : 0 })) };
+      const change: RasioRowChange = f ?? { aduanRowId: st.id, rolls: num(pickOf(st.id).rolls), lapangan: num(pickOf(st.id).lapangan), sizes: st.sizes.map((s) => ({ size: s.size, perRoll: st.qtyRoll > 0 ? s.qty / st.qtyRoll : 0 })), ...(pickOf(st.id).lengan ? { lengan: pickOf(st.id).lengan } : {}) };
       return { st, change };
     });
     const text = rasioVendorMessage(mrpId, vendorName, rows);
@@ -657,7 +680,7 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
     <div className="flex flex-col gap-3 font-sans text-xs text-[#31414F]">
       <div className="rounded-md bg-[#F7F9FB] px-3.5 py-2.5 leading-[1.55]">
         Langkah: <span className="font-semibold">1)</span> pilih vendor, <span className="font-semibold">2)</span> isi jumlah roll yang rasionya diubah di tabel (hanya roll yang belum di-resting), <span className="font-semibold">3)</span> unggah file Excel template yang sama dengan Import MRP berisi{" "}
-        <span className="font-semibold">hasil perubahan terbaru</span> untuk roll itu saja. Jumlah roll tiap aduan di file wajib sama dengan yang dipilih. Roll yang menurut vendor sudah di-resting di lapangan tetapi belum tercatat di ERP diisi di kolom &quot;Sudah di lapangan&quot;.
+        <span className="font-semibold">hasil perubahan terbaru</span> untuk roll itu saja. Kalau roll dipindah lengan (kolom &quot;Lengan baru&quot;), isi file dengan lengan barunya. Jumlah roll tiap aduan di file wajib sama dengan yang dipilih. Roll yang menurut vendor sudah di-resting di lapangan tetapi belum tercatat di ERP diisi di kolom &quot;Sudah di lapangan&quot;.
       </div>
 
       <label className="flex max-w-[420px] flex-col gap-1">
@@ -729,17 +752,19 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
             </span>
           </div>
           <div className="overflow-x-auto rounded-md border border-border-subtle">
-            <table className="w-full min-w-[860px] border-collapse">
+            <table className="w-full min-w-[1100px] border-collapse">
               <thead>
                 <tr className="bg-[#F7F9FB] text-left text-[10.5px] font-medium uppercase tracking-wider text-text-muted">
                   <th className="px-3 py-2">Warna</th>
                   <th className="px-3 py-2">Lengan</th>
                   <th className="px-3 py-2">Aduan</th>
                   <th className="px-3 py-2">Rasio sekarang (per roll)</th>
+                  <th className="px-3 py-2" title="Resting = sudah di-resting. Sudah GR = sudah Good Receive, belum di-resting. Belum GR = belum diterima vendor. Angka GR dihitung per warna (roll dipakai bersama semua aduan warna itu), jadi untuk warna yang punya beberapa aduan angkanya perkiraan.">Status roll</th>
                   <th className="px-3 py-2 text-right">Total roll</th>
                   <th className="px-3 py-2 text-right">Sudah resting</th>
                   <th className="px-3 py-2 text-right">Belum resting</th>
                   <th className="px-3 py-2 text-right">Roll diubah</th>
+                  <th className="px-3 py-2">Lengan baru</th>
                   <th className="px-3 py-2 text-right">Sudah di lapangan</th>
                 </tr>
               </thead>
@@ -754,6 +779,15 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
                       <td className="px-3 py-2">{s.lengan}</td>
                       <td className="px-3 py-2 font-mono">{s.kode}</td>
                       <td className="px-3 py-2 font-mono text-[11px]">{perRollText(s)}</td>
+                      <td className="px-3 py-2">
+                        <div className="flex flex-wrap gap-1">
+                          {rollStatusParts(s.qtyRoll, s.rested, sudahGrByRow[s.id] ?? 0).map((part) => (
+                            <StatusPill key={part.label} tone={part.tone}>
+                              {part.label} {fmt(part.n)}
+                            </StatusPill>
+                          ))}
+                        </div>
+                      </td>
                       <td className="px-3 py-2 text-right font-mono">{fmt(s.qtyRoll)}</td>
                       <td className="px-3 py-2 text-right font-mono">{fmt(s.rested)}</td>
                       <td className="px-3 py-2 text-right font-mono font-semibold">{fmt(avail)}</td>
@@ -766,6 +800,22 @@ function RasioForm({ mrpId, blocked, onSubmitted }: { mrpId: string; blocked: bo
                           placeholder="0"
                           className={"input w-[64px] text-right text-[11.5px] " + (over ? "border-danger text-danger-fg" : "")}
                         />
+                      </td>
+                      <td className="px-3 py-2">
+                        <select
+                          value={p.lengan}
+                          onChange={(e) => setPick(s.id, { lengan: e.target.value })}
+                          disabled={blocked || avail <= 0}
+                          title={lenganOptionsOf(s.warna, s.lengan).length === 0 ? `${s.warna} belum punya lengan lain di MRP ini` : undefined}
+                          className="rounded-md border border-[#DDE4EB] px-1.5 py-1 text-[11.5px]"
+                        >
+                          <option value="">Tetap {s.lengan}</option>
+                          {lenganOptionsOf(s.warna, s.lengan).map((l) => (
+                            <option key={l} value={l}>
+                              Pindah ke {l}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td className="px-3 py-2 text-right">
                         <input value={p.lapangan} onChange={(e) => setPick(s.id, { lapangan: e.target.value })} inputMode="decimal" disabled={blocked} className="input w-[64px] text-right text-[11.5px]" />

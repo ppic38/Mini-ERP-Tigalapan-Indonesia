@@ -64,6 +64,9 @@ import {
   colorKey as mrpChangeColorKey,
   rollsAvailableForRasio,
   splitAduanRowForRasio,
+  rasioHasGroup,
+  rasioTargetLengan,
+  pickRasioTargetGroup,
   summarizeAddColors,
   summarizeRasio,
   validateAddColors,
@@ -10819,14 +10822,20 @@ export async function listMrpChangesAction(mrpId: string | null): Promise<Action
 }
 
 /** Keadaan baris aduan MRP untuk pemeriksaan perubahan rasio: roll yang sudah di-resting menurut ERP (jumlah roll semua batch baris itu). */
-async function loadRasioStates(db: SupabaseClient, mrpId: string): Promise<{ states: Map<string, RasioRowState>; rows: AduanPolaRow[] }> {
-  const [rows, batchRes] = await Promise.all([fetchAduanRowsForMrp(db, mrpId), db.from("production_batches").select("aduan_row_id,qty_roll").eq("mrp_id", mrpId)]);
+async function loadRasioStates(db: SupabaseClient, mrpId: string): Promise<{ states: Map<string, RasioRowState>; rows: AduanPolaRow[]; groups: { id: string; warna: string; lengan: string; kategori: string | null }[] }> {
+  const [rows, batchRes, groupRes] = await Promise.all([
+    fetchAduanRowsForMrp(db, mrpId),
+    db.from("production_batches").select("aduan_row_id,qty_roll").eq("mrp_id", mrpId),
+    db.from("lengan_groups").select("id,warna,lengan,kategori").eq("mrp_id", mrpId),
+  ]);
   if (batchRes.error) throw new Error(batchRes.error.message);
+  if (groupRes.error) throw new Error(groupRes.error.message);
+  const groups = (groupRes.data ?? []).map((g) => ({ id: g.id as string, warna: g.warna as string, lengan: String(g.lengan), kategori: (g.kategori as string | null) ?? null }));
   const rested = new Map<string, number>();
   for (const b of batchRes.data ?? []) rested.set(b.aduan_row_id as string, (rested.get(b.aduan_row_id as string) ?? 0) + Number(b.qty_roll ?? 0));
   const states = new Map<string, RasioRowState>();
   for (const a of rows) states.set(a.id, { id: a.id, kode: a.kode, warna: a.warna, lengan: a.lengan, vendor: a.vendor, qtyRoll: a.qtyRoll, sizes: a.sizes, rested: rested.get(a.id) ?? 0 });
-  return { states, rows };
+  return { states, rows, groups };
 }
 
 /** Buat permintaan perubahan (status DRAFT). Lampiran diunggah sesudahnya, lalu `submitMrpChangeAction`. */
@@ -10855,8 +10864,8 @@ export async function createMrpChangeAction(mrpId: string, payload: MrpChangePay
       for (const a of payload.aduanRows) if (a.vendor !== "-" && !VENDOR_PRODUKSI[a.vendor]) throw new Error(`Vendor ${a.vendor} tidak dikenal.`);
       ringkasan = summarizeAddColors(payload, await existingColorRollsOf(db, mrpId));
     } else {
-      const { states } = await loadRasioStates(db, mrpId);
-      const errs = validateRasio(payload, states);
+      const { states, groups } = await loadRasioStates(db, mrpId);
+      const errs = validateRasio(payload, states, rasioHasGroup(groups));
       if (errs.length > 0) throw new Error(errs.join("\n"));
       ringkasan = summarizeRasio(payload, states);
     }
@@ -11232,8 +11241,8 @@ async function applyAddColorsChange(db: SupabaseClient, mrpId: string, crId: str
 /** Ubah rasio aduan untuk roll yang belum di-resting. Baris dipecah: roll lama tetap rasio lama, roll terpilih memakai rasio baru. */
 async function applyRasioChange(db: SupabaseClient, mrpId: string, p: RasioPayload, undo: UndoStep[]): Promise<string[]> {
   const report: string[] = [];
-  const { states, rows } = await loadRasioStates(db, mrpId);
-  const errs = validateRasio(p, states);
+  const { states, rows, groups } = await loadRasioStates(db, mrpId);
+  const errs = validateRasio(p, states, rasioHasGroup(groups));
   if (errs.length > 0) throw new Error(errs.join(" "));
   const [matRowsRes, maklonRes, hargaMaklonRes] = await Promise.all([
     db.from("material_rows").select("lengan_group_id,sent_to_po_at").eq("mrp_id", mrpId),
@@ -11252,23 +11261,29 @@ async function applyRasioChange(db: SupabaseClient, mrpId: string, p: RasioPaylo
   for (const change of p.rows) {
     const orig = rows.find((a) => a.id === change.aduanRowId)!;
     const split = splitAduanRowForRasio(orig, change);
-    const { data: origDb, error: origErr } = await db.from("aduan_pola_rows").select("qty_roll,qty,rib_allocated_roll").eq("id", orig.id).single();
+    // Pindah lengan (owner 2026-12-17): roll terpilih masuk ke grup warna yang sama di lengan tujuan; kebutuhan MRP per lengan ikut pindah.
+    const tujuan = rasioTargetLengan(orig, change) as Lengan;
+    const moves = tujuan !== orig.lengan;
+    const targetGroup = moves ? pickRasioTargetGroup(groups, orig, tujuan) : undefined;
+    if (moves && !targetGroup) throw new Error(`${orig.warna} belum punya lengan ${tujuan} di MRP ini.`);
+    const targetGroupId = targetGroup?.id ?? orig.lenganGroupId;
+    const { data: origDb, error: origErr } = await db.from("aduan_pola_rows").select("qty_roll,qty,rib_allocated_roll,lengan_group_id,lengan").eq("id", orig.id).single();
     if (origErr) throw new Error(origErr.message);
     const rewriteSizes = async (rowId: string, sizes: { size: string; qty: number }[]) => {
       mustWrite(await db.from("aduan_pola_sizes").delete().eq("aduan_row_id", rowId), "Gagal menghapus ukuran aduan lama");
       if (sizes.length > 0) mustWrite(await db.from("aduan_pola_sizes").insert(sizes.map((s) => ({ aduan_row_id: rowId, size: s.size, qty: s.qty }))), "Gagal menulis ukuran aduan baru");
     };
     undo.push(async () => {
-      await db.from("aduan_pola_rows").update({ qty_roll: origDb.qty_roll, qty: origDb.qty, rib_allocated_roll: origDb.rib_allocated_roll }).eq("id", orig.id);
+      await db.from("aduan_pola_rows").update({ qty_roll: origDb.qty_roll, qty: origDb.qty, rib_allocated_roll: origDb.rib_allocated_roll, lengan_group_id: origDb.lengan_group_id, lengan: origDb.lengan }).eq("id", orig.id);
       await db.from("aduan_pola_sizes").delete().eq("aduan_row_id", orig.id);
       if (orig.sizes.length > 0) await db.from("aduan_pola_sizes").insert(orig.sizes.map((s) => ({ aduan_row_id: orig.id, size: s.size, qty: s.qty })));
     });
     const idx = afterRows.findIndex((a) => a.id === orig.id);
     if (split.keep === null) {
       // Seluruh roll yang tersisa memakai rasio baru: baris asli ditulis ulang.
-      mustWrite(await db.from("aduan_pola_rows").update({ qty: sumQty(split.moved.sizes) }).eq("id", orig.id), "Gagal memperbarui aduan pola");
+      mustWrite(await db.from("aduan_pola_rows").update({ qty: sumQty(split.moved.sizes), ...(moves ? { lengan: tujuan, lengan_group_id: targetGroupId } : {}) }).eq("id", orig.id), "Gagal memperbarui aduan pola");
       await rewriteSizes(orig.id, split.moved.sizes);
-      afterRows[idx] = { ...orig, sizes: split.moved.sizes, qty: sumQty(split.moved.sizes) };
+      afterRows[idx] = { ...orig, lengan: tujuan, lenganGroupId: targetGroupId, sizes: split.moved.sizes, qty: sumQty(split.moved.sizes) };
     } else {
       const newId = await nextReadableId("AD");
       const rib = origDb.rib_allocated_roll == null ? null : Number(origDb.rib_allocated_roll);
@@ -11278,17 +11293,23 @@ async function applyRasioChange(db: SupabaseClient, mrpId: string, p: RasioPaylo
         await db.from("aduan_pola_rows").delete().eq("id", newId);
       });
       mustWrite(
-        await db.from("aduan_pola_rows").insert({ id: newId, lengan_group_id: orig.lenganGroupId, mrp_id: mrpId, warna: orig.warna, lengan: orig.lengan, kode: orig.kode, qty_roll: split.moved.qtyRoll, qty: sumQty(split.moved.sizes), vendor: orig.vendor, rib_allocated_roll: ribMoved }),
+        await db.from("aduan_pola_rows").insert({ id: newId, lengan_group_id: targetGroupId, mrp_id: mrpId, warna: orig.warna, lengan: tujuan, kode: orig.kode, qty_roll: split.moved.qtyRoll, qty: sumQty(split.moved.sizes), vendor: orig.vendor, rib_allocated_roll: ribMoved }),
         "Gagal membuat baris aduan baru"
       );
       mustWrite(await db.from("aduan_pola_sizes").insert(split.moved.sizes.map((s) => ({ aduan_row_id: newId, size: s.size, qty: s.qty }))), "Gagal menulis ukuran aduan baru");
       mustWrite(await db.from("aduan_pola_rows").update({ qty_roll: split.keep.qtyRoll, qty: sumQty(split.keep.sizes), rib_allocated_roll: ribKeep }).eq("id", orig.id), "Gagal memperbarui aduan pola");
       await rewriteSizes(orig.id, split.keep.sizes);
       afterRows[idx] = { ...orig, qtyRoll: split.keep.qtyRoll, sizes: split.keep.sizes, qty: sumQty(split.keep.sizes), ribAllocatedRoll: ribKeep ?? undefined };
-      afterRows.push({ ...orig, id: newId, qtyRoll: split.moved.qtyRoll, sizes: split.moved.sizes, qty: sumQty(split.moved.sizes), ribAllocatedRoll: ribMoved ?? undefined });
+      afterRows.push({ ...orig, id: newId, lengan: tujuan, lenganGroupId: targetGroupId, qtyRoll: split.moved.qtyRoll, sizes: split.moved.sizes, qty: sumQty(split.moved.sizes), ribAllocatedRoll: ribMoved ?? undefined });
+    }
+    if (moves) {
+      // Kebutuhan MRP per lengan ikut pindah: grup asal turun sebesar rasio LAMA roll itu, grup tujuan naik sebesar rasio baru.
+      const lama = new Map(orig.sizes.map((s) => [s.size, -Math.round((s.qty * change.rolls) / orig.qtyRoll)]));
+      await adjustLenganGroup(db, orig.lenganGroupId, -change.rolls, lama, undo);
+      await adjustLenganGroup(db, targetGroupId, change.rolls, new Map(split.moved.sizes.map((s) => [s.size, s.qty])), undo);
     }
     const st = states.get(orig.id)!;
-    report.push(`Aduan ${orig.kode} (${orig.warna} · ${orig.lengan}, ${orig.vendor}): ${change.rolls.toLocaleString("id-ID")} dari ${rollsAvailableForRasio(st, change.lapangan).toLocaleString("id-ID")} roll yang belum di-resting memakai rasio baru.`);
+    report.push(`Aduan ${orig.kode} (${orig.warna} · ${moves ? `${orig.lengan} pindah ke ${tujuan}` : orig.lengan}, ${orig.vendor}): ${change.rolls.toLocaleString("id-ID")} dari ${rollsAvailableForRasio(st, change.lapangan).toLocaleString("id-ID")} roll yang belum di-resting memakai rasio baru.`);
   }
 
   // PO Produksi: qty dan nilai ikut bila total pcs berubah (hanya baris yang materialnya sudah ikut PO).
