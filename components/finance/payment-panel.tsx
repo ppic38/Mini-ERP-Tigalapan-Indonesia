@@ -44,6 +44,7 @@ import type { RawMaterialInvoice } from "@/lib/mrp/types";
 import { getInvoiceSupportFileAction, setInvoiceEntityAction } from "@/lib/mrp/actions";
 import { unwrapAction } from "@/lib/mrp/action-result";
 import { MultiFileInput } from "@/components/mrp/multi-file-input";
+import { UnduhBuktiModal } from "@/components/finance/unduh-bukti-modal";
 import { saveExtraAttachments, viewAttachments, type AttachFile } from "@/lib/mrp/attachments";
 // Revisi 2026-09-06: preview+download konsisten di semua modul -- lihat komentar di file ini.
 // Revisi 2026-09-08 (bug fix popup blocked): openPreviewWindow/fillPreviewWindow -- lihat
@@ -83,6 +84,7 @@ async function viewSupportFile(invoiceId: string) {
 export function PaymentPanel() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  const [unduhBuktiOpen, setUnduhBuktiOpen] = useState(false);
 
   const invoices = useMrpStore((s) => s.invoices);
   const setInvoicesPaid = useMrpStore((s) => s.setInvoicesPaid);
@@ -1032,6 +1034,14 @@ export function PaymentPanel() {
       ) : (
         <DataTable
           title="Riwayat Pembayaran"
+          headerActions={
+            <button
+              onClick={() => setUnduhBuktiOpen(true)}
+              className="rounded-md border border-[#CBD5DF] bg-white px-3 py-[6px] font-sans text-[11.5px] font-semibold text-action-primary hover:bg-[#F3F8FE]"
+            >
+              Unduh Bukti Bayar
+            </button>
+          }
           // Dikelompokkan per No MRP, jadi kolom No MRP disembunyikan bawaan (masih bisa dimunculkan lewat "Kolom").
           columns={columns.map((c) => (c.key === "noMrp" ? { ...c, default: false } : c))}
           rows={historyRows}
@@ -1060,6 +1070,14 @@ export function PaymentPanel() {
           collapseSignal={collapseSignal}
           renderExpanded={renderInvoiceDetail}
           onFilteredRows={(list) => setShownHistoryIds(new Set(list.map((i) => i.id)))}
+        />
+      )}
+      {unduhBuktiOpen && (
+        <UnduhBuktiModal
+          targets={historyRows
+            .filter((i) => i.buktiBayarAt)
+            .map((i) => ({ id: i.id, mrpId: i.mrpId, supplier: i.supplier, vendor: vendorProduksiName(i), noInvoice: i.noInvoiceVendor || i.id }))}
+          onClose={() => setUnduhBuktiOpen(false)}
         />
       )}
     </>
