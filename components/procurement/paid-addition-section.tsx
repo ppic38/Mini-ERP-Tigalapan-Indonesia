@@ -15,9 +15,11 @@ import {
   listPaidAdditionsAction,
   mergePaidAdditionPosAction,
   payPaidAdditionInvoiceAction,
+  replaceInvoiceDpProofAction,
   setPaidAdditionPoEntityAction,
 } from "@/lib/mrp/actions";
-import { formatDate, formatRupiah, materialSupplierNamesForWarna, poDisplayNo } from "@/lib/mrp/derive";
+import { downpaymentForInvoice, formatDate, formatRupiah, materialSupplierNamesForWarna, poDisplayNo } from "@/lib/mrp/derive";
+import { viewAttachments } from "@/lib/mrp/attachments";
 import { readProofAsDataUrl } from "@/lib/mrp/clientFiles";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import type { PaidAdditionRequest } from "@/lib/mrp/mrpChange";
@@ -50,6 +52,7 @@ export function PaidAdditionSection() {
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const hargaKain = useMrpStore((s) => s.hargaKain);
   const entitasList = useMrpStore((s) => s.entitasList);
+  const vendorDeposits = useMrpStore((s) => s.vendorDeposits);
 
   const [requests, setRequests] = useState<PaidAdditionRequest[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -57,6 +60,8 @@ export function PaidAdditionSection() {
   const [busy, setBusy] = useState<string | null>(null);
   const [pvPoId, setPvPoId] = useState<string | null>(null);
   const [pvProof, setPvProof] = useState<Proof | null>(null);
+  // Yang sudah dibayar ke supplier: lunas (bukti = pelunasan, PV langsung Paid) atau baru DP (bukti = bukti DP, Finance melunasi sisanya).
+  const [payMode, setPayMode] = useState<"LUNAS" | "DP">("LUNAS");
   const [mergeIds, setMergeIds] = useState<string[]>([]);
 
   const reload = useCallback(async () => {
@@ -78,10 +83,13 @@ export function PaidAdditionSection() {
   const taggedPos = materialPOs.filter((p) => p.changeRequestId && p.status !== "CANCELLED");
   const waitingPv = taggedPos.filter((p) => p.invoicedRolls < p.rollCount);
   const taggedIds = new Set(taggedPos.map((p) => p.id));
-  const unpaidInvoices = invoices.filter((i) => taggedIds.has(i.poId) && i.status === "INVOICED");
+  const openInvoices = invoices.filter((i) => taggedIds.has(i.poId) && i.status === "INVOICED");
+  // PV yang dibuat dengan DP menunggu pelunasan Finance (bukan "bukti bayar belum tersimpan"): Procurement tidak boleh menandainya lunas sendiri.
+  const dpPending = openInvoices.filter((i) => downpaymentForInvoice(i.id, vendorDeposits) > 0);
+  const unpaidInvoices = openInvoices.filter((i) => downpaymentForInvoice(i.id, vendorDeposits) <= 0);
   const pvPo = pvPoId ? (waitingPv.find((p) => p.id === pvPoId) ?? null) : null;
 
-  if (!loadError && requests.length === 0 && waitingPv.length === 0 && unpaidInvoices.length === 0) return null;
+  if (!loadError && requests.length === 0 && waitingPv.length === 0 && unpaidInvoices.length === 0 && dpPending.length === 0) return null;
 
   const pickOf = (rowId: string) => picks[rowId] ?? { supplier: "" };
   const setPick = (rowId: string, patch: Partial<{ supplier: string }>) => setPicks((p) => ({ ...p, [rowId]: { ...pickOf(rowId), ...patch } }));
@@ -162,6 +170,22 @@ export function PaidAdditionSection() {
       });
     } catch (e) {
       void alertDialog({ title: "Gagal menggabung PO", message: e instanceof Error ? e.message : String(e), tone: "danger" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function gantiBuktiDp(inv: RawMaterialInvoice, files: File[]) {
+    const proof = await readOneProof(files);
+    if (!proof) return;
+    const ok = await confirmDialog({ title: `Ganti bukti DP PV ${inv.noInvoiceVendor || inv.id}?`, message: `Bukti DP lama diganti dengan ${proof.fileName}. PV tetap menunggu pelunasan Finance.`, confirmLabel: "Ganti" });
+    if (!ok) return;
+    setBusy(inv.id);
+    try {
+      unwrapAction(await replaceInvoiceDpProofAction(inv.id, proof));
+      void alertDialog({ title: "Bukti DP diganti", message: `${proof.fileName} tersimpan.` });
+    } catch (e) {
+      void alertDialog({ title: "Gagal mengganti bukti DP", message: e instanceof Error ? e.message : String(e), tone: "danger" });
     } finally {
       setBusy(null);
     }
@@ -337,6 +361,7 @@ export function PaidAdditionSection() {
                           title={!p.entity ? "Pilih entitasnya dulu" : undefined}
                           onClick={() => {
                             setPvProof(null);
+                            setPayMode("LUNAS");
                             setPvPoId(p.id);
                           }}
                         >
@@ -348,6 +373,29 @@ export function PaidAdditionSection() {
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {dpPending.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <div className="font-semibold text-text-primary">PV tambahan dengan DP — menunggu pelunasan Finance</div>
+            {dpPending.map((inv) => {
+              const dp = downpaymentForInvoice(inv.id, vendorDeposits);
+              return (
+                <div key={inv.id} className="flex flex-wrap items-center gap-3 rounded-md border border-border-subtle bg-[#F7F9FB] px-3 py-2">
+                  <span className="font-semibold">{inv.noInvoiceVendor || inv.id}</span>
+                  <span className="font-mono text-text-muted">
+                    {inv.mrpId} · {inv.supplier} · total {formatRupiah(inv.totalBiaya)} · DP {formatRupiah(dp)} · sisa {formatRupiah(Math.max(0, inv.totalBiaya - dp))}
+                  </span>
+                  <Button size="xs" variant="muted" onClick={() => void viewAttachments("INVOICE_DP_PROOF", inv.id, "Bukti DP belum dilampirkan.")}>
+                    Lihat bukti DP
+                  </Button>
+                  <div className="ml-auto min-w-[220px]">
+                    <FileDropZone accept=".pdf,.jpg,.jpeg,.png" disabled={busy === inv.id} onFiles={(fs) => void gantiBuktiDp(inv, fs)} title="Ganti bukti DP" compact />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -379,20 +427,34 @@ export function PaidAdditionSection() {
         {pvPo && (
           <div className="flex flex-col gap-3">
             <div className="rounded-md border border-[#BFD3EA] bg-info-bg p-3 font-sans text-xs text-info-fg">
-              <div className="mb-1.5 font-semibold">
-                Bukti bayar <span className="text-danger-fg">*</span>
-                <span className="ml-1 font-normal text-text-muted">wajib; PV langsung berstatus Paid tanpa lewat Finance</span>
+              <div className="mb-2 flex flex-wrap items-center gap-x-5 gap-y-1">
+                <span className="font-semibold">Yang sudah dibayar ke supplier</span>
+                <label className="flex items-center gap-1.5">
+                  <input type="radio" name="pay-mode" checked={payMode === "LUNAS"} onChange={() => setPayMode("LUNAS")} />
+                  Lunas
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input type="radio" name="pay-mode" checked={payMode === "DP"} onChange={() => setPayMode("DP")} />
+                  Baru DP (Finance melunasi sisanya)
+                </label>
               </div>
-              <FileDropZone accept=".pdf,.jpg,.jpeg,.png" onFiles={(fs) => void readOneProof(fs).then((p) => p && setPvProof(p))} title="Tarik bukti bayar ke sini atau klik untuk memilih" fileLabel={pvProof?.fileName} compact />
+              <div className="mb-1.5 font-semibold">
+                {payMode === "DP" ? "Bukti DP" : "Bukti bayar"} <span className="text-danger-fg">*</span>
+                <span className="ml-1 font-normal text-text-muted">
+                  {payMode === "DP" ? "wajib; PV masuk ke Finance dengan nilai sisa (total dikurangi DP), Finance mengunggah bukti pelunasan" : "wajib; PV langsung berstatus Paid tanpa lewat Finance"}
+                </span>
+              </div>
+              <FileDropZone accept=".pdf,.jpg,.jpeg,.png" onFiles={(fs) => void readOneProof(fs).then((p) => p && setPvProof(p))} title={payMode === "DP" ? "Tarik bukti DP ke sini atau klik untuk memilih" : "Tarik bukti bayar ke sini atau klik untuk memilih"} fileLabel={pvProof?.fileName} compact />
             </div>
             <PayingVoucherWizard
               key={pvPo.id}
               po={pvPo}
               mrpDetails={mrpDetails}
               onCancel={() => setPvPoId(null)}
+              requireDownpayment={payMode === "DP"}
               onSubmit={async (input) => {
-                if (!pvProof) throw new Error("Unggah bukti bayar dulu (kotak di atas formulir).");
-                unwrapAction(await bookPaidAdditionInvoiceAction(pvPo.id, input, pvProof));
+                if (!pvProof) throw new Error(payMode === "DP" ? "Unggah bukti DP dulu (kotak di atas formulir)." : "Unggah bukti bayar dulu (kotak di atas formulir).");
+                unwrapAction(await bookPaidAdditionInvoiceAction(pvPo.id, input, pvProof, payMode));
                 await refresh({ full: true });
                 setPvPoId(null);
                 setPvProof(null);

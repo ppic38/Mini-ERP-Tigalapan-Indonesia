@@ -726,7 +726,13 @@ export function PaymentPanel() {
           {creditAlreadyAppliedForRow > 0.5 && (
             <div className="grid grid-cols-5 gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-success-fg">
               <span>{downpaymentForInvoice(i.id, vendorDeposits) > 0 ? "Downpayment / kredit yang sudah dipotong" : "Sudah ditutup kredit retur PV lama"}</span>
-              <span />
+              <span>
+                {downpaymentForInvoice(i.id, vendorDeposits) > 0 && (
+                  <button type="button" className="text-info-fg underline" onClick={() => void viewAttachments("INVOICE_DP_PROOF", i.id, "Bukti DP belum dilampirkan.")}>
+                    Lihat bukti DP
+                  </button>
+                )}
+              </span>
               <span />
               <span />
               <span className="text-right font-mono">−{formatRupiah(creditAlreadyAppliedForRow)}</span>

@@ -7443,14 +7443,14 @@ export async function getVendorInvoicePaymentProofAction(proofKey: string): Prom
 // File pertama tetap di tabel lama masing-masing; file ke-2 dan seterusnya di `attachment_files`. Satu tombol "Lihat / Download" membuka semuanya.
 // =========================================================================
 
-export type AttachmentKind = "INVOICE_PAYMENT_PROOF" | "VENDOR_INVOICE_PROOF" | "EKSPEDISI_PHOTO" | "CLAIM_PHOTO";
+export type AttachmentKind = "INVOICE_PAYMENT_PROOF" | "VENDOR_INVOICE_PROOF" | "EKSPEDISI_PHOTO" | "CLAIM_PHOTO" | "INVOICE_DP_PROOF";
 export type AttachmentFileInput = { dataUrl: string; fileName?: string };
 
 const MAX_EXTRA_ATTACHMENTS = 4; // ditambah file utama = maksimal 5 file per lampiran
 const ATTACHMENT_TABLE_MISSING = "Jalankan migration 0080 (tabel attachment_files) di Supabase dulu.";
 
 function checkAttachmentFile(kind: AttachmentKind, file: AttachmentFileInput): void {
-  const proofKind = kind === "INVOICE_PAYMENT_PROOF" || kind === "VENDOR_INVOICE_PROOF";
+  const proofKind = kind === "INVOICE_PAYMENT_PROOF" || kind === "VENDOR_INVOICE_PROOF" || kind === "INVOICE_DP_PROOF";
   const okMime = proofKind ? /^data:(application\/pdf|image\/jpeg|image\/png);base64,/ : /^data:image\/(jpeg|png|webp);base64,/;
   if (!okMime.test(file.dataUrl)) throw new Error(proofKind ? "Lampiran harus berformat PDF, JPG, atau PNG." : "Lampiran harus berupa gambar (JPG atau PNG).");
   const approxBytes = Math.floor(((file.dataUrl.length - file.dataUrl.indexOf(",") - 1) * 3) / 4);
@@ -7518,6 +7518,13 @@ export async function addAttachmentExtraAction(kind: AttachmentKind, refId: stri
 /** Semua file satu lampiran (file utama + file tambahan) untuk satu tombol "Lihat / Download". Akses mengikuti aturan getter lama tiap jenis lampiran. */
 export async function getAttachmentFilesAction(kind: AttachmentKind, refId: string): Promise<ActionResult<AttachmentFileInput[]>> {
   return toActionResult(async () => {
+    if (kind === "INVOICE_DP_PROOF") {
+      // Bukti DP PV tambahan sudah dibayar (owner 2026-12-17): hanya internal (Procurement/Finance); semua file ada di attachment_files.
+      requireAnyInternalRole(await requireSession(), ["finance", "procurement", "sysadmin"]);
+      const { data, error } = await supabaseServer().from("attachment_files").select("data_url,file_name").eq("kind", kind).eq("ref_id", refId).order("id");
+      if (error) throw new Error(error.message.includes("attachment_files") ? ATTACHMENT_TABLE_MISSING : error.message);
+      return (data ?? []).map((r) => ({ dataUrl: r.data_url as string, fileName: (r.file_name as string | null) ?? undefined }));
+    }
     let first: AttachmentFileInput | null = null;
     if (kind === "INVOICE_PAYMENT_PROOF") first = await getInvoicePaymentProofAction(refId);
     else if (kind === "EKSPEDISI_PHOTO") first = await getDeliveryKoliEkspedisiPhotoAction(refId);
@@ -11669,15 +11676,40 @@ async function markPaidAdditionInvoicePaid(db: SupabaseClient, invoiceId: string
   }
 }
 
-/** Langkah 2 Procurement: buat PV (isi sama dengan wizard PV biasa) untuk PO tambahan sudah dibayar dan langsung tandai lunas dengan bukti bayarnya. */
-export async function bookPaidAdditionInvoiceAction(poId: string, input: BookInvoiceInput, proof: AttachmentFileInput): Promise<ActionResult<string>> {
+/** Simpan (ganti) bukti DP satu PV. Satu PV = satu set file DP di attachment_files (kind INVOICE_DP_PROOF). */
+async function saveInvoiceDpProof(db: SupabaseClient, invoiceId: string, proof: AttachmentFileInput): Promise<void> {
+  checkAttachmentFile("INVOICE_DP_PROOF", proof);
+  const { error: delErr } = await db.from("attachment_files").delete().eq("kind", "INVOICE_DP_PROOF").eq("ref_id", invoiceId);
+  if (delErr) throw new Error(delErr.message.includes("attachment_files") ? ATTACHMENT_TABLE_MISSING : delErr.message);
+  const { error } = await db.from("attachment_files").insert({ kind: "INVOICE_DP_PROOF", ref_id: invoiceId, data_url: proof.dataUrl, file_name: proof.fileName ?? null });
+  if (error) throw new Error(`Gagal menyimpan bukti DP: ${error.message}`);
+}
+
+/** Langkah 2 Procurement: buat PV (isi sama dengan wizard PV biasa) untuk PO tambahan sudah dibayar.
+ *  mode LUNAS (default): bukti = pelunasan, PV langsung Paid tanpa Finance.
+ *  mode DP (owner 2026-12-17): yang sudah dibayar baru DP. Bukti yang diunggah = bukti DP; DP dicatat sebagai kredit deposit yang langsung dipotong dari PV
+ *  (bookInvoiceImpl), PV TETAP INVOICED sehingga Finance membayar SISA-nya lewat alur Payment biasa dan mengunggah bukti pelunasan. */
+export async function bookPaidAdditionInvoiceAction(poId: string, input: BookInvoiceInput, proof: AttachmentFileInput, mode: "LUNAS" | "DP" = "LUNAS"): Promise<ActionResult<string>> {
   return toActionResultKeepAuth(async () => {
     const actor = await requireInternalRoleWithActor("procurement", "create");
-    if (!proof?.dataUrl?.startsWith("data:")) throw new Error("Bukti bayar wajib diunggah untuk tambahan warna yang sudah dibayar.");
+    if (!proof?.dataUrl?.startsWith("data:")) throw new Error(mode === "DP" ? "Bukti DP wajib diunggah." : "Bukti bayar wajib diunggah untuk tambahan warna yang sudah dibayar.");
+    if (mode === "DP") {
+      if (!(Math.round(Number(input.downpayment ?? 0)) > 0)) throw new Error('Pilihan "Baru DP": isi nominal Downpayment yang sudah dibayar.');
+      checkAttachmentFile("INVOICE_DP_PROOF", proof);
+    }
     const { data: poEnt, error: poEntErr } = await supabaseServer().from("material_pos").select("entity").eq("id", poId).maybeSingle();
     if (poEntErr) throw new Error(poEntErr.message);
     if (!poEnt?.entity) throw new Error("Entitas PO ini belum dipilih. Pilih dulu di wadah Tambahan warna sudah dibayar.");
     const invoiceId = await bookInvoiceImpl(poId, input, { paidAddition: true });
+    if (mode === "DP") {
+      try {
+        await saveInvoiceDpProof(supabaseServer(), invoiceId, proof);
+      } catch (e) {
+        throw new Error(`PV ${invoiceId} sudah tercatat (menunggu pelunasan Finance), tetapi bukti DP gagal disimpan: ${e instanceof Error ? e.message : String(e)}. Unggah ulang lewat tombol "Ganti bukti DP" di wadah Tambahan warna sudah dibayar.`);
+      }
+      await logInternalAction(actor, `PV tambahan warna sudah dibayar ${invoiceId} (PO ${poId}) dicatat dengan DP Rp ${Math.round(Number(input.downpayment)).toLocaleString("id-ID")}; menunggu pelunasan Finance`, "raw_material_invoices", invoiceId);
+      return invoiceId;
+    }
     try {
       await markPaidAdditionInvoicePaid(supabaseServer(), invoiceId, proof, actor.actorName);
     } catch (e) {
@@ -11685,6 +11717,27 @@ export async function bookPaidAdditionInvoiceAction(poId: string, input: BookInv
     }
     await logInternalAction(actor, `PV tambahan warna sudah dibayar ${invoiceId} (PO ${poId}) dicatat lunas dengan bukti bayar`, "raw_material_invoices", invoiceId);
     return invoiceId;
+  });
+}
+
+/** Ganti bukti DP PV tambahan sudah dibayar yang masih menunggu pelunasan Finance (mis. langkah simpan bukti DP sempat gagal). */
+export async function replaceInvoiceDpProofAction(invoiceId: string, proof: AttachmentFileInput): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("procurement", "update");
+    if (!proof?.dataUrl?.startsWith("data:")) throw new Error("Bukti DP wajib diunggah.");
+    const db = supabaseServer();
+    const { data: inv, error } = await db.from("raw_material_invoices").select("id,status,po_id").eq("id", invoiceId).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!inv) throw new Error("PV tidak ditemukan.");
+    if (inv.status !== "INVOICED") throw new Error("PV ini sudah dibayar Finance; bukti DP tidak bisa diganti lagi.");
+    const { data: po, error: poErr } = await db.from("material_pos").select("change_request_id").eq("id", inv.po_id).maybeSingle();
+    if (poErr) throw new Error(missingColumn(poErr.message) ? PAID_ADDITION_COLUMN_MISSING : poErr.message);
+    if (!po?.change_request_id) throw new Error("PV ini bukan dari tambahan warna sudah dibayar.");
+    const { count, error: dpErr } = await db.from("vendor_deposits").select("id", { count: "exact", head: true }).eq("kind", "DEBIT").eq("source_invoice_id", invoiceId);
+    if (dpErr) throw new Error(dpErr.message);
+    if (!count) throw new Error("PV ini tidak punya downpayment.");
+    await saveInvoiceDpProof(db, invoiceId, proof);
+    await logInternalAction(actor, `Bukti DP PV tambahan warna sudah dibayar ${invoiceId} diganti`, "raw_material_invoices", invoiceId);
   });
 }
 

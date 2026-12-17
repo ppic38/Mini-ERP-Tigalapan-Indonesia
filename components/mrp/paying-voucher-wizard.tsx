@@ -79,6 +79,7 @@ export function PayingVoucherWizard({
   onCancelQueue,
   onBookDirect,
   onBatchDone,
+  requireDownpayment,
 }: {
   po: MaterialPO;
   mrpDetails: MrpDetail[];
@@ -103,6 +104,8 @@ export function PayingVoucherWizard({
     buktiPvFileName?: string;
   }) => Promise<void>;
   onCancel: () => void;
+  /** Tambahan sudah dibayar, pilihan "Baru DP": kolom Downpayment selalu tampil dan wajib diisi (bukti yang diunggah = bukti DP, Finance melunasi sisanya). */
+  requireDownpayment?: boolean;
 }) {
   // CATATAN: dulu tombol ini memanggil onSubmit tanpa menunggu hasilnya (fire-and-forget) --
   // kalau bookInvoice gagal (mis. sesi login sempat tidak valid), wizard tetap optimis
@@ -387,7 +390,7 @@ export function PayingVoucherWizard({
 
   // DP harus positif dan lebih kecil dari total PV (server menegakkan lagi); 0 = PV biasa tanpa uang muka.
   const downpaymentInvalid = downpayment > 0 && downpayment >= total;
-  const canSubmit = (entries.length > 0 || addBuys.length > 0) && kodeTransaksi.trim() && !!buktiPvDataUrl && !submitting && (!appliedMismatch || ackDiff) && !downpaymentInvalid;
+  const canSubmit = (entries.length > 0 || addBuys.length > 0) && kodeTransaksi.trim() && !!buktiPvDataUrl && !submitting && (!appliedMismatch || ackDiff) && !downpaymentInvalid && (!requireDownpayment || downpayment > 0);
 
   async function handleSubmit() {
     setSubmitError("");
@@ -793,7 +796,7 @@ export function PayingVoucherWizard({
         </div>
       </div>
 
-      {(downpayment > 0 || invoiceAdapter?.id === "fabriku") && (
+      {(downpayment > 0 || invoiceAdapter?.id === "fabriku" || requireDownpayment) && (
         <div className="mt-3 grid grid-cols-4 gap-3">
           <div>
             <div className="font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted">Downpayment (sudah dibayar)</div>
@@ -806,6 +809,8 @@ export function PayingVoucherWizard({
           <div className="col-span-2 self-end pb-1 font-sans text-[11px] text-text-muted">
             {downpaymentInvalid ? (
               <span className="font-medium text-danger-fg">Downpayment harus lebih kecil dari total pembelian.</span>
+            ) : requireDownpayment && !(downpayment > 0) ? (
+              <span className="font-medium text-danger-fg">Isi nominal DP yang sudah dibayar (sesuai bukti DP yang diunggah).</span>
             ) : (
               "Total pembelian tetap nilai PV (harga per roll dan HPP tidak berubah). DP dicatat sebagai kredit deposit supplier yang langsung diterapkan ke PV ini, jadi Finance hanya membayar sisanya."
             )}
