@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseServer } from "../../supabase/server";
+import { fakturPajakFromDb } from "../fakturPajak";
 import type {
   AddBuyItem,
   AduanPolaRow,
@@ -803,6 +804,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
       lengan: c.lengan,
       rollCount: Number(c.roll_count),
       entitas: c.entitas ?? undefined,
+      fakturPajak: fakturPajakFromDb(c.faktur_pajak),
       originalRollCount: c.original_roll_count == null ? undefined : Number(c.original_roll_count),
     }));
     const invoicedByColor: Record<string, number> = {};
@@ -821,6 +823,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
       invoicedRolls: Number(p.invoiced_rolls),
       amount: Number(p.amount),
       entity: p.entity ?? "",
+      fakturPajak: fakturPajakFromDb(p.faktur_pajak),
       status: p.status,
       approved: p.approved,
       earlyRelease: p.early_release ? true : undefined,
@@ -965,6 +968,7 @@ export async function getFlowSnapshotWithMeta(opts: { skipMaster?: boolean; vers
       kodeTransaksi: inv.kode_transaksi ?? "",
       noInvoiceVendor: inv.no_invoice_vendor ?? "",
       entity: inv.entity ?? "",
+      fakturPajak: fakturPajakFromDb(inv.faktur_pajak),
       status: inv.status,
       destinationVendor: inv.destination_vendor ?? "",
       bookedAt: inv.booked_at,

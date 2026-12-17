@@ -98,6 +98,8 @@ export type ColorBreakdown = {
   lengan: Lengan;
   rollCount: number;
   entitas?: string;
+  /** Pilihan faktur pajak per warna (dipilih bersama entitas); undefined = belum dipilih. */
+  fakturPajak?: boolean;
   /** Item 2026-09-18 (fitur "Bulatkan Roll") -- terisi HANYA kalau rollCount baris ini sedang
    *  dalam kondisi dibulatkan (roll asli dari import berbentuk pecahan, mis. 4.98 dibulatkan jadi
    *  5) -- dipakai untuk mengembalikan ke pecahan semula (revert) selama PO belum di-approve
@@ -119,6 +121,8 @@ export type MaterialPO = {
   invoicedRolls: number;
   amount: number;
   entity: string;
+  /** Pilihan faktur pajak PO ini (semua warnanya sama setelah PO dipecah per entitas dan faktur pajak); undefined = belum dipilih. */
+  fakturPajak?: boolean;
   status: MaterialPoStatus;
   approved: boolean;
   /** Migration 0090: dispensasi Sysadmin -- boleh dibuatkan Paying Voucher walau PO belum approved (bahan sudah ada di vendor). */
@@ -343,6 +347,8 @@ export type RawMaterialInvoice = {
   kodeTransaksi: string;
   noInvoiceVendor: string;
   entity: string;
+  /** Pilihan faktur pajak PV ini (disalin dari PO, atau dipilih di Payment untuk PO Level 1-2); undefined = belum dipilih. */
+  fakturPajak?: boolean;
   status: InvoiceStatus;
   destinationVendor: string;
   bookedAt: string;

@@ -48,6 +48,7 @@ import { supabaseServer } from "../supabase/server";
 import { after } from "next/server";
 import { notifyWosResisReady } from "./wosPush";
 import { nextReadableId, nextPoDisplayId } from "./repo/ids";
+import { fakturPajakFromDb, fakturPajakRequired } from "./fakturPajak";
 import { rollCap, rebalanceInvoiced } from "./rollJatah";
 import { getFlowSnapshot, getFlowSnapshotWithMeta } from "./repo/snapshot";
 import { scopeStateToVendor, stripVendorActorNames } from "./vendorScope";
@@ -91,6 +92,7 @@ import {
   materialClaimsList,
   materialPoFullStatus,
   splitMaterialPoByEntitas,
+  materialPoSplitGroups,
   advanceMaklonToDeliveryIfFullyDone,
   reassignAduanRowsVendor,
   cuttingSizesForGroup,
@@ -891,6 +893,7 @@ function mapMaterialPoRow(p: any, colorRows: any[], invoicedRows: any[]): Materi
     lengan: c.lengan,
     rollCount: Number(c.roll_count),
     entitas: c.entitas ?? undefined,
+    fakturPajak: fakturPajakFromDb(c.faktur_pajak),
     originalRollCount: c.original_roll_count == null ? undefined : Number(c.original_roll_count),
   }));
   const invoicedByColor: Record<string, number> = {};
@@ -909,6 +912,7 @@ function mapMaterialPoRow(p: any, colorRows: any[], invoicedRows: any[]): Materi
     invoicedRolls: Number(p.invoiced_rolls),
     amount: Number(p.amount),
     entity: p.entity ?? "",
+    fakturPajak: fakturPajakFromDb(p.faktur_pajak),
     status: p.status,
     approved: p.approved,
     earlyRelease: p.early_release ? true : undefined,
@@ -1051,7 +1055,7 @@ export async function approveMaterialPoAction(id: string): Promise<void> {
 async function writeMaterialPoSplit(db: ReturnType<typeof supabaseServer>, originalId: string, parts: MaterialPO[]) {
   if (parts.length === 1 && parts[0].id === originalId) {
     // Entitas ikut disimpan: PO satu entitas mengambil entitas warnanya (splitMaterialPoByEntitas), bukan entitas utama yang lama.
-    await db.from("material_pos").update({ approved: true, entity: parts[0].entity || null }).eq("id", originalId);
+    await db.from("material_pos").update({ approved: true, entity: parts[0].entity || null, ...(parts[0].fakturPajak === undefined ? {} : { faktur_pajak: parts[0].fakturPajak }) }).eq("id", originalId);
     return;
   }
   await db.from("material_pos").delete().eq("id", originalId);
@@ -1068,6 +1072,7 @@ async function writeMaterialPoSplit(db: ReturnType<typeof supabaseServer>, origi
       invoiced_rolls: p.invoicedRolls,
       amount: p.amount,
       entity: p.entity,
+      ...(p.fakturPajak === undefined ? {} : { faktur_pajak: p.fakturPajak }),
       status: p.status,
       approved: p.approved,
       days_since_po: p.daysSincePO,
@@ -1077,7 +1082,7 @@ async function writeMaterialPoSplit(db: ReturnType<typeof supabaseServer>, origi
     }))
   );
   await db.from("material_po_color_breakdown").insert(
-    parts.flatMap((p) => p.colorBreakdown.map((c) => ({ material_po_id: p.id, warna: c.warna, lengan: c.lengan, roll_count: c.rollCount, entitas: c.entitas ?? null })))
+    parts.flatMap((p) => p.colorBreakdown.map((c) => ({ material_po_id: p.id, warna: c.warna, lengan: c.lengan, roll_count: c.rollCount, entitas: c.entitas ?? null, ...(c.fakturPajak === undefined ? {} : { faktur_pajak: c.fakturPajak }) })))
   );
   const invoicedRows = parts.flatMap((p) => Object.entries(p.invoicedByColor).map(([colorKey, rolls]) => ({ material_po_id: p.id, color_key: colorKey, invoiced_rolls: rolls })));
   if (invoicedRows.length > 0) await db.from("material_po_invoiced_by_color").insert(invoicedRows);
@@ -1331,6 +1336,7 @@ async function bookInvoiceImpl(poId: string, input: BookInvoiceInput, opts: { pa
     kode_transaksi: input.kodeTransaksi,
     no_invoice_vendor: input.noInvoiceVendor,
     entity: po.entity,
+    ...(po.faktur_pajak == null ? {} : { faktur_pajak: po.faktur_pajak }),
     status: "INVOICED",
     destination_vendor: po.vendor_produksi,
     booked_at: today(),
@@ -1884,7 +1890,7 @@ export async function setInvoicesPaidAction(
   // lagi) supaya tidak ada celah invoice sempat PAID tanpa bukti walau cuma sesaat.
   if (paid && !proof?.dataUrl) throw new Error("Bukti pembayaran (PDF/JPG/PNG) wajib diupload sebelum invoice bisa ditandai lunas.");
   const db = supabaseServer();
-  const { data: invoices } = await db.from("raw_material_invoices").select("id,status,po_id,total_biaya,supplier,entity,kode_transaksi,early_release,paid_at,no_invoice_vendor").in("id", invoiceIds);
+  const { data: invoices } = await db.from("raw_material_invoices").select("id,status,po_id,total_biaya,supplier,entity,faktur_pajak,booked_at,kode_transaksi,early_release,paid_at,no_invoice_vendor").in("id", invoiceIds);
   const uploadedAt = nowIso();
   // "Terima lebih awal" (migration 0089): invoice yang dimajukan Sysadmin ke DELIVERY sebelum dibayar tetap bisa dibayar; statusnya TIDAK mundur ke
   // INVOICED/PAID, cuma tanggal bayar + bukti yang terisi (belum dibayar = early_release && !paid_at).
@@ -1902,6 +1908,9 @@ export async function setInvoicesPaidAction(
     // Entitas hanya dipilih Finance (owner 2026-12-10). PO Level 1-2 tidak lewat Finance saat approval, jadi entitas PV-nya dipilih di halaman Payment dulu.
     const noEntity = payable.filter((i) => !i.entity).map((i) => i.no_invoice_vendor || i.id);
     if (noEntity.length > 0) throw new Error(`Pilih entitas dulu untuk PV ${noEntity.join(", ")} (kolom Entitas) sebelum dibayar.`);
+    // Faktur pajak wajib dipilih untuk PV yang dibukukan sejak fitur ini berlaku (owner 2026-12-17); PV lama tidak diwajibkan.
+    const noFaktur = payable.filter((i) => i.faktur_pajak == null && fakturPajakRequired(i.booked_at)).map((i) => i.no_invoice_vendor || i.id);
+    if (noFaktur.length > 0) throw new Error(`Pilih faktur pajak dulu untuk PV ${noFaktur.join(", ")} (kolom Faktur pajak) sebelum dibayar.`);
   }
   let overpay = 0;
   if (paid && payable.length > 0 && extra?.transferAmount !== undefined) {
@@ -2892,6 +2901,71 @@ export async function setInvoiceEntityAction(invoiceId: string, entitas: string)
       await db.from("material_po_color_breakdown").update({ entitas: name }).eq("material_po_id", po.id).is("entitas", null);
     }
     await logInternalAction(actor, `Pilih entitas ${name} untuk PV ${inv.no_invoice_vendor || invoiceId} (PO ${inv.po_id})`, "raw_material_invoices", invoiceId);
+  });
+}
+
+const FAKTUR_COLUMN_MISSING = "Jalankan migration 0106 (kolom faktur_pajak) di Supabase dulu.";
+const fakturColumnMissing = (msg: string) => /faktur_pajak/i.test(msg);
+
+/** Finance memilih faktur pajak SEMUA warna satu PO sekaligus (owner 2026-12-17). PV PO itu yang belum dibayar ikut disamakan. */
+export async function setMaterialPoFakturAction(poId: string, fakturPajak: boolean): Promise<void> {
+  await requireInternalRole(await requireSession(), "finance", "update");
+  if (typeof fakturPajak !== "boolean") throw new Error("Pilihan faktur pajak tidak valid.");
+  const db = supabaseServer();
+  const { error } = await db.from("material_pos").update({ faktur_pajak: fakturPajak }).eq("id", poId);
+  if (error) throw new Error(fakturColumnMissing(error.message) ? FAKTUR_COLUMN_MISSING : error.message);
+  const { error: bdErr } = await db.from("material_po_color_breakdown").update({ faktur_pajak: fakturPajak }).eq("material_po_id", poId);
+  if (bdErr) throw new Error(bdErr.message);
+  await db.from("raw_material_invoices").update({ faktur_pajak: fakturPajak }).eq("po_id", poId).is("paid_at", null);
+}
+
+/** Finance memilih faktur pajak untuk SATU warna PO. */
+export async function setMaterialPoColorFakturAction(poId: string, warna: string, lengan: Lengan, fakturPajak: boolean): Promise<void> {
+  await requireInternalRole(await requireSession(), "finance", "update");
+  if (typeof fakturPajak !== "boolean") throw new Error("Pilihan faktur pajak tidak valid.");
+  const { error } = await supabaseServer().from("material_po_color_breakdown").update({ faktur_pajak: fakturPajak }).eq("material_po_id", poId).eq("warna", warna).eq("lengan", lengan);
+  if (error) throw new Error(fakturColumnMissing(error.message) ? FAKTUR_COLUMN_MISSING : error.message);
+}
+
+/** Finance memilih faktur pajak PV di halaman Payment (PO Level 1-2 yang disetujui tanpa lewat Finance; PV lama juga boleh). Hanya PV yang belum dibayar.
+ *  Bila PO-nya belum punya pilihan, PO dan rincian warnanya ikut diisi supaya PV berikutnya dari PO yang sama memakai pilihan yang sama. */
+export async function setInvoiceFakturAction(invoiceId: string, fakturPajak: boolean): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("finance", "update");
+    if (typeof fakturPajak !== "boolean") throw new Error("Pilihan faktur pajak tidak valid.");
+    const db = supabaseServer();
+    const { data: inv, error } = await db.from("raw_material_invoices").select("id,po_id,status,early_release,paid_at,no_invoice_vendor,faktur_pajak").eq("id", invoiceId).maybeSingle();
+    if (error) throw new Error(fakturColumnMissing(error.message) ? FAKTUR_COLUMN_MISSING : error.message);
+    if (!inv) throw new Error("PV tidak ditemukan.");
+    if (inv.faktur_pajak != null) throw new Error("Pilihan faktur pajak PV ini sudah terisi.");
+    if (!invoiceAwaitingPayment({ status: inv.status, earlyRelease: !!inv.early_release, paidAt: inv.paid_at ?? undefined })) throw new Error("PV ini sudah dibayar.");
+    mustWrite(await db.from("raw_material_invoices").update({ faktur_pajak: fakturPajak }).eq("id", invoiceId), "Gagal menyimpan pilihan faktur pajak PV");
+    const { data: po } = await db.from("material_pos").select("id,faktur_pajak").eq("id", inv.po_id).maybeSingle();
+    if (po && po.faktur_pajak == null) {
+      await db.from("material_pos").update({ faktur_pajak: fakturPajak }).eq("id", po.id);
+      await db.from("material_po_color_breakdown").update({ faktur_pajak: fakturPajak }).eq("material_po_id", po.id).is("faktur_pajak", null);
+    }
+    await logInternalAction(actor, `Pilih faktur pajak (${fakturPajak ? "menggunakan" : "tidak menggunakan"}) untuk PV ${inv.no_invoice_vendor || invoiceId} (PO ${inv.po_id})`, "raw_material_invoices", invoiceId);
+  });
+}
+
+/** Procurement memilih faktur pajak PO tambahan warna sudah dibayar (bersama entitasnya), selama PO belum punya PV. */
+export async function setPaidAdditionPoFakturAction(poId: string, fakturPajak: boolean): Promise<ActionResult<void>> {
+  return toActionResultKeepAuth(async () => {
+    const actor = await requireInternalRoleWithActor("procurement", "update");
+    if (typeof fakturPajak !== "boolean") throw new Error("Pilihan faktur pajak tidak valid.");
+    const db = supabaseServer();
+    const { data: po, error: poErr } = await db.from("material_pos").select("id,status,change_request_id").eq("id", poId).maybeSingle();
+    if (poErr) throw new Error(missingColumn(poErr.message) ? PAID_ADDITION_COLUMN_MISSING : poErr.message);
+    if (!po || po.status === "CANCELLED") throw new Error("PO tidak ditemukan atau sudah dibatalkan.");
+    if (!po.change_request_id) throw new Error("Hanya PO tambahan warna sudah dibayar yang faktur pajaknya bisa dipilih Procurement. PO lain dipilih Finance.");
+    const { data: pvs, error: pvErr } = await db.from("raw_material_invoices").select("id").eq("po_id", poId).limit(1);
+    if (pvErr) throw new Error(pvErr.message);
+    if ((pvs ?? []).length > 0) throw new Error("PO ini sudah punya PV, pilihan faktur pajaknya tidak bisa diubah dari sini.");
+    const { error } = await db.from("material_pos").update({ faktur_pajak: fakturPajak }).eq("id", poId);
+    if (error) throw new Error(fakturColumnMissing(error.message) ? FAKTUR_COLUMN_MISSING : error.message);
+    mustWrite(await db.from("material_po_color_breakdown").update({ faktur_pajak: fakturPajak }).eq("material_po_id", poId), "Gagal menyimpan faktur pajak per warna");
+    await logInternalAction(actor, `Pilih faktur pajak (${fakturPajak ? "menggunakan" : "tidak menggunakan"}) untuk PO tambahan warna sudah dibayar ${poId}`, "material_pos", poId);
   });
 }
 
@@ -9948,6 +10022,7 @@ async function materialGroupSubjects(db: SupabaseClient, id: string): Promise<Ap
 async function finalizeMaterialPo(db: SupabaseClient, id: string): Promise<void> {
   const po = await fetchOneMaterialPo(db, id);
   if (!po) return;
+  const splitGroups = materialPoSplitGroups(po);
   const entitasOrder = Array.from(new Set(po.colorBreakdown.map((c) => c.entitas ?? po.entity)));
   // PO yang sudah punya invoice (dispensasi "terima lebih awal", migration 0090) TIDAK boleh dipecah per entitas: pemecahan menghapus baris PO
   // lalu membuatnya ulang, dan invoice terhubung ke PO dengan ON DELETE CASCADE -- invoice, roll, dan receiving vendor ikut terhapus. Dalam kasus itu
@@ -9963,10 +10038,21 @@ async function finalizeMaterialPo(db: SupabaseClient, id: string): Promise<void>
     const entity = entitasOrder.length === 1 && entitasOrder[0] ? entitasOrder[0] : po.entity;
     if (entity && entity !== po.entity) await db.from("material_pos").update({ entity }).eq("id", id);
     if (entity) await db.from("raw_material_invoices").update({ entity }).eq("po_id", id);
+    // Faktur pajak: PO tidak dipecah, jadi hanya bila seluruh warna sama pilihannya PO dan PV ikut; bila berbeda, PO tetap tanpa pilihan tunggal dan Finance diberi tahu.
+    const fakturSet = new Set(po.colorBreakdown.map((c) => c.fakturPajak));
+    if (fakturSet.size === 1 && !fakturSet.has(undefined)) {
+      const fp = po.colorBreakdown[0].fakturPajak as boolean;
+      await db.from("material_pos").update({ faktur_pajak: fp }).eq("id", id);
+      await db.from("raw_material_invoices").update({ faktur_pajak: fp }).eq("po_id", id).is("paid_at", null);
+    } else if (fakturSet.size > 1) {
+      await insertNotification(notif(`PO ${id} (${po.mrpId}) disetujui TANPA dipecah karena sudah punya invoice (terima lebih awal) — pilihan faktur pajak per warna berbeda-beda, PV-nya tidak memiliki pilihan tunggal.`, ["procurement", "finance"]));
+    }
     await checkPoApproved(po.mrpId);
     return;
   }
-  const newIds = await Promise.all(entitasOrder.slice(1).map((entitas) => nextPoDisplayId("material_pos", "PO-SUP", [po.mrpId, po.vendorProduksi, po.supplier, entitas])));
+  const newIds = await Promise.all(
+    splitGroups.slice(1).map((g) => nextPoDisplayId("material_pos", "PO-SUP", [po.mrpId, po.vendorProduksi, po.supplier, g.entitas, ...(g.fakturPajak === undefined ? [] : [g.fakturPajak ? "FP" : "NFP"])]))
+  );
   const parts = splitMaterialPoByEntitas(po, newIds).map((p) => ({ ...p, approved: true }));
   await writeMaterialPoSplit(db, id, parts);
   await checkPoApproved(po.mrpId);
@@ -10138,6 +10224,11 @@ async function recordApprovalStep(
 async function financeApproveMaterialPo(db: SupabaseClient, po: MaterialPO, actorName?: string): Promise<void> {
   if (po.approved || po.status === "CANCELLED") return;
   const state = poApprovalState(po);
+  // Pilihan faktur pajak wajib sebelum Finance menyetujui (owner 2026-12-17), sama seperti entitas dipilih Finance di layar ini; PO supplier sintetis tidak lewat layar ini.
+  if (!isSyntheticSupplier(po.supplier) && (state.legacy || (!state.rejected && state.pendingRoles.includes("finance")))) {
+    const tanpaFaktur = po.colorBreakdown.filter((c) => c.fakturPajak === undefined);
+    if (tanpaFaktur.length > 0) throw new Error(`PO ${po.id}: pilih faktur pajak (menggunakan atau tidak menggunakan) untuk ${tanpaFaktur.map((c) => `${c.warna} · ${c.lengan}`).join(", ")} sebelum disetujui.`);
+  }
   if (state.legacy) {
     await finalizeMaterialPo(db, po.id);
     return;
@@ -11697,9 +11788,10 @@ export async function bookPaidAdditionInvoiceAction(poId: string, input: BookInv
       if (!(Math.round(Number(input.downpayment ?? 0)) > 0)) throw new Error('Pilihan "Baru DP": isi nominal Downpayment yang sudah dibayar.');
       checkAttachmentFile("INVOICE_DP_PROOF", proof);
     }
-    const { data: poEnt, error: poEntErr } = await supabaseServer().from("material_pos").select("entity").eq("id", poId).maybeSingle();
-    if (poEntErr) throw new Error(poEntErr.message);
+    const { data: poEnt, error: poEntErr } = await supabaseServer().from("material_pos").select("entity,faktur_pajak").eq("id", poId).maybeSingle();
+    if (poEntErr) throw new Error(fakturColumnMissing(poEntErr.message) ? FAKTUR_COLUMN_MISSING : poEntErr.message);
     if (!poEnt?.entity) throw new Error("Entitas PO ini belum dipilih. Pilih dulu di wadah Tambahan warna sudah dibayar.");
+    if (poEnt.faktur_pajak == null) throw new Error("Pilihan faktur pajak PO ini belum dipilih. Pilih dulu di wadah Tambahan warna sudah dibayar.");
     const invoiceId = await bookInvoiceImpl(poId, input, { paidAddition: true });
     if (mode === "DP") {
       try {

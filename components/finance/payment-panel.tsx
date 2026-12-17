@@ -41,7 +41,8 @@ import type { RawMaterialInvoice } from "@/lib/mrp/types";
 // -- sama pola dengan getMaterialClaimPhotoAction (material-claims/page.tsx), payload PDF-nya
 // sengaja dikeluarkan dari snapshot (migration 0017), jadi cuma fetch on-demand saat user klik
 // "Lihat bukti".
-import { getInvoiceSupportFileAction, setInvoiceEntityAction } from "@/lib/mrp/actions";
+import { getInvoiceSupportFileAction, setInvoiceEntityAction, setInvoiceFakturAction } from "@/lib/mrp/actions";
+import { FAKTUR_PAJAK_OPTIONS, fakturPajakFromSelect, fakturPajakLabel, fakturPajakRequired } from "@/lib/mrp/fakturPajak";
 import { unwrapAction } from "@/lib/mrp/action-result";
 import { MultiFileInput } from "@/components/mrp/multi-file-input";
 import { UnduhBuktiModal } from "@/components/finance/unduh-bukti-modal";
@@ -118,6 +119,22 @@ export function PaymentPanel() {
       window.alert("Gagal menyimpan entitas: " + (e instanceof Error ? e.message : String(e)));
     } finally {
       setEntitySaving(null);
+    }
+  }
+
+  const [fakturSaving, setFakturSaving] = useState<string | null>(null);
+  async function chooseInvoiceFaktur(inv: RawMaterialInvoice, value: string) {
+    const pilihan = fakturPajakFromSelect(value);
+    if (pilihan === undefined) return;
+    if (!window.confirm(`Pilih "${fakturPajakLabel(pilihan)}" untuk PV ${inv.noInvoiceVendor || inv.id}? Pilihan tidak dapat diganti dari halaman ini sesudahnya.`)) return;
+    setFakturSaving(inv.id);
+    try {
+      unwrapAction(await setInvoiceFakturAction(inv.id, pilihan));
+      await refreshStore({ full: true });
+    } catch (e) {
+      window.alert("Gagal menyimpan pilihan faktur pajak: " + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setFakturSaving(null);
     }
   }
 
@@ -256,7 +273,9 @@ export function PaymentPanel() {
   const overpay = transferNum !== undefined && !underpay ? Math.round(transferNum - dueNet) : 0;
   const overpayBlocked = overpay > 0 && paySuppliers.size > 1;
   const noEntityToPay = selectableToPay.filter((i) => !i.entity);
-  const canPay = proofFiles.length > 0 && selectableToPay.length > 0 && !underpay && !overpayBlocked && noEntityToPay.length === 0;
+  // Faktur pajak wajib dipilih untuk PV yang dibukukan sejak fitur ini berlaku (owner 2026-12-17); PV lama tetap bisa dibayar tanpa pilihan.
+  const noFakturToPay = selectableToPay.filter((i) => i.fakturPajak === undefined && fakturPajakRequired(i.bookedAt));
+  const canPay = proofFiles.length > 0 && selectableToPay.length > 0 && !underpay && !overpayBlocked && noEntityToPay.length === 0 && noFakturToPay.length === 0;
 
   async function handlePay() {
     if (proofFiles.length === 0) return;
@@ -496,6 +515,33 @@ export function PaymentPanel() {
             {entitasList.map((e) => (
               <option key={e.id} value={e.nama}>
                 {e.nama}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="text-text-muted">—</span>
+        ),
+    },
+    {
+      key: "faktur",
+      label: "Faktur pajak",
+      default: true,
+      render: (i) =>
+        i.fakturPajak !== undefined ? (
+          fakturPajakLabel(i.fakturPajak)
+        ) : invoiceAwaitingPayment(i) && !sysadminView ? (
+          <select
+            value=""
+            disabled={fakturSaving === i.id}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => void chooseInvoiceFaktur(i, e.target.value)}
+            className={"rounded-md border px-2 py-1 font-sans text-xs " + (fakturPajakRequired(i.bookedAt) ? "border-warning bg-warning-bg" : "border-[#DDE4EB]")}
+            title={fakturPajakRequired(i.bookedAt) ? "Pilih faktur pajak dulu sebelum dibayar" : "PV lama: pilihan faktur pajak tidak diwajibkan"}
+          >
+            <option value="">{fakturSaving === i.id ? "Menyimpan…" : "— pilih faktur pajak —"}</option>
+            {FAKTUR_PAJAK_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
               </option>
             ))}
           </select>
@@ -1012,6 +1058,11 @@ export function PaymentPanel() {
                     </span>
                   )}
                 </div>
+                {noFakturToPay.length > 0 && (
+                  <div className="mb-2 rounded-md border border-warning bg-warning-bg px-3 py-2 font-sans text-xs text-warning-fg">
+                    Pilih faktur pajak dulu di kolom Faktur pajak untuk: {noFakturToPay.map((i) => i.noInvoiceVendor || i.id).join(", ")}.
+                  </div>
+                )}
                 {noEntityToPay.length > 0 && (
                   <div className="mb-2 rounded-md border border-warning bg-warning-bg px-3 py-2 font-sans text-xs text-warning-fg">
                     Pilih entitas dulu di kolom Entitas untuk: {noEntityToPay.map((i) => i.noInvoiceVendor || i.id).join(", ")}. PO-nya disetujui tanpa lewat Finance (Level 1–2).
@@ -1020,7 +1071,7 @@ export function PaymentPanel() {
                 <button
                   onClick={handlePay}
                   disabled={!canPay}
-                  title={noEntityToPay.length > 0 ? "Pilih entitas dulu" : proofFiles.length === 0 ? "Upload bukti pembayaran (PDF/JPG/PNG) dulu" : undefined}
+                  title={noEntityToPay.length > 0 ? "Pilih entitas dulu" : noFakturToPay.length > 0 ? "Pilih faktur pajak dulu" : proofFiles.length === 0 ? "Upload bukti pembayaran (PDF/JPG/PNG) dulu" : undefined}
                   className="w-full rounded-md bg-success px-4 py-3 font-sans text-[13px] font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Bayar ({selectableToPay.length} invoice)

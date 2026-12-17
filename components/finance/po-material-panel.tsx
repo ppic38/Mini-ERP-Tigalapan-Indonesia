@@ -26,6 +26,7 @@ import { materialPoCorrections } from "@/components/sysadmin/procurement-correct
 import type { ColorBreakdown, MaterialPO } from "@/lib/mrp/types";
 import { PaidAdditionEntitasSection } from "@/components/finance/paid-addition-entitas-section";
 import type { MrpDetail } from "@/lib/mrp/store";
+import { FAKTUR_PAJAK_OPTIONS, fakturPajakFromSelect, fakturPajakLabel, fakturPajakToSelect } from "@/lib/mrp/fakturPajak";
 
 /** Item 3 (feedback batch 2026-09-10, owner: "bisa ada juga untuk penggunaan rib serta harga di
  *  warna itu kalau ada kalau tidak ada berarti kosong"): rib (kg) dijumlah dari materialRows MRP
@@ -100,6 +101,8 @@ export function PoMaterialPanel() {
   const entitasList = useMrpStore((s) => s.entitasList);
   const setMaterialPoEntity = useMrpStore((s) => s.setMaterialPoEntity);
   const setMaterialPoColorEntity = useMrpStore((s) => s.setMaterialPoColorEntity);
+  const setMaterialPoFaktur = useMrpStore((s) => s.setMaterialPoFaktur);
+  const setMaterialPoColorFaktur = useMrpStore((s) => s.setMaterialPoColorFaktur);
   // Approve per ID PO (bukan per vendor) -- supaya "approve per supplier" tidak ikut menyetujui PO
   // supplier lain milik vendor produksi yang sama (lihat approveMaterialPosByIdsAction).
   const approveMaterialPos = useMrpStore((s) => s.approveMaterialPos);
@@ -159,6 +162,17 @@ export function PoMaterialPanel() {
   function poHasAllEntitas(po: MaterialPO) {
     return po.colorBreakdown.every((c) => !!c.entitas && touchedEntitas.has(colorEntitasKey(po.id, c.warna, c.lengan)));
   }
+  // Faktur pajak (owner 2026-12-17): dipilih bersama entitas. Tanpa nilai bawaan: undefined = belum dipilih, jadi tidak perlu penanda "sudah diklik" seperti entitas.
+  function poHasAllFaktur(po: MaterialPO) {
+    return po.colorBreakdown.every((c) => c.fakturPajak !== undefined);
+  }
+  function poBulkFakturValue(po: MaterialPO): "" | "ya" | "tidak" {
+    const distinct = new Set(po.colorBreakdown.map((c) => fakturPajakToSelect(c.fakturPajak)));
+    return distinct.size === 1 ? Array.from(distinct)[0] : "";
+  }
+  function poIsMultiFaktur(po: MaterialPO): boolean {
+    return new Set(po.colorBreakdown.map((c) => c.fakturPajak).filter((v) => v !== undefined)).size > 1;
+  }
   function poBulkEntitasValue(po: MaterialPO) {
     // JANGAN filter dulu sebelum cek distinctness — kalau di-filter Boolean duluan, warna yang
     // BELUM dipilih entitasnya (undefined) jadi tidak ikut dihitung, jadi dropdown bulk bisa
@@ -200,6 +214,7 @@ export function PoMaterialPanel() {
   const detail = mrpDetails.find((d) => d.mrp.id === selectedMrpId);
   const scopedPendingAll = pending.filter((p) => p.mrpId === selectedMrpId);
   const withoutEntity = scopedPendingAll.filter((p) => !poHasAllEntitas(p)).length;
+  const withoutFaktur = scopedPendingAll.filter((p) => !poHasAllFaktur(p)).length;
   const multiEntitasCount = scopedPendingAll.filter(poIsMultiEntitas).length;
   const scopedPending = onlyMultiEntitas ? scopedPendingAll.filter(poIsMultiEntitas) : scopedPendingAll;
 
@@ -223,6 +238,22 @@ export function PoMaterialPanel() {
         return next;
       });
     }
+  }
+
+  function chooseFakturBulk(poId: string, value: string) {
+    const v = fakturPajakFromSelect(value);
+    if (v === undefined) return;
+    setMaterialPoFaktur(poId, v).catch(() => {});
+  }
+
+  function chooseFakturForColor(poId: string, warna: string, lengan: MaterialPO["lengan"], value: string) {
+    const v = fakturPajakFromSelect(value);
+    if (v === undefined) return;
+    setMaterialPoColorFaktur(poId, warna, lengan, v).catch(() => {});
+  }
+
+  function chooseFakturForPos(pos: MaterialPO[], value: string) {
+    for (const po of pos) chooseFakturBulk(po.id, value);
   }
 
   function chooseEntityForColor(poId: string, warna: string, lengan: MaterialPO["lengan"], entitas: string) {
@@ -274,6 +305,7 @@ export function PoMaterialPanel() {
     { key: "supplier", label: "Supplier", default: false, render: (p) => p.supplier },
     { key: "po", label: "No PO", default: false, render: (p) => <span className="font-mono" title={p.id}>{poDisplayNo(p.id, p.entity)}</span> },
     { key: "entitas", label: "Entitas", default: false, render: (p) => p.entity ?? "—" },
+    { key: "faktur", label: "Faktur pajak", default: false, render: (p) => (p.fakturPajak === undefined ? "—" : fakturPajakLabel(p.fakturPajak)) },
     { key: "roll", label: "Jumlah Roll Material", default: true, align: "right", aggregate: aggSum((p) => p.rollCount, (n) => <span className="font-semibold">{n.toLocaleString("id-ID")}</span>), render: (p) => <span className="font-mono">{p.rollCount}</span> },
     { key: "nilai", label: "Nilai Material", default: true, align: "right", aggregate: aggSum((p) => p.amount, (n) => <span className="font-semibold">{formatRupiah(n)}</span>), render: (p) => <span className="font-mono">{formatRupiah(p.amount)}</span> },
     {
@@ -404,6 +436,7 @@ export function PoMaterialPanel() {
           </select>
         </div>
         {withoutEntity > 0 && <StatusPill tone="warning">{withoutEntity} PO belum pilih entitas</StatusPill>}
+        {withoutFaktur > 0 && <StatusPill tone="warning">{withoutFaktur} PO belum pilih faktur pajak</StatusPill>}
         {multiEntitasCount > 0 && (
           <button
             onClick={() => setOnlyMultiEntitas((v) => !v)}
@@ -419,8 +452,8 @@ export function PoMaterialPanel() {
         {scopedPending.length > 0 && (
           <button
             onClick={approveAllForMrp}
-            disabled={withoutEntity > 0}
-            title={withoutEntity > 0 ? `${withoutEntity} PO di MRP ini belum pilih entitas -- lengkapi dulu` : undefined}
+            disabled={withoutEntity > 0 || withoutFaktur > 0}
+            title={withoutEntity > 0 ? `${withoutEntity} PO di MRP ini belum pilih entitas -- lengkapi dulu` : withoutFaktur > 0 ? `${withoutFaktur} PO di MRP ini belum pilih faktur pajak -- lengkapi dulu` : undefined}
             className="ml-auto rounded-md bg-success px-3.5 py-[9px] font-sans text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             Approve semua PO MRP ini ({scopedPending.length})
@@ -450,6 +483,7 @@ export function PoMaterialPanel() {
              di expandedSupplierPending/expandedVendorPending & `grouped` di atas. */}
           {Array.from(grouped.entries()).map(([supplier, pos]) => {
             const supplierWithoutEntity = pos.filter((p) => !poHasAllEntitas(p));
+            const supplierWithoutFaktur = pos.filter((p) => !poHasAllFaktur(p));
             const supplierMaterialTotal = pos.reduce((a, p) => a + p.amount, 0);
             const supplierMaklonTotal = pos.reduce((a, p) => a + p.colorBreakdown.reduce((s, c) => s + maklonFeeForColorLine(p, c, maklonPOs, mrpDetails), 0), 0);
             const supplierRollTotal = pos.reduce((a, p) => a + p.rollCount, 0);
@@ -493,13 +527,33 @@ export function PoMaterialPanel() {
                         </option>
                       ))}
                     </select>
+                    <select
+                      value=""
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => chooseFakturForPos(pos, e.target.value)}
+                      title="Set faktur pajak untuk SEMUA PO & warna milik supplier ini sekaligus"
+                      className="rounded-md border border-accent-blue/60 bg-white px-2 py-[5px] font-sans text-[11px] font-medium text-text-primary"
+                    >
+                      <option value="">{supplierWithoutFaktur.length === 0 ? "✓ faktur pajak lengkap — ubah semua…" : "— set faktur pajak semua PO supplier —"}</option>
+                      {FAKTUR_PAJAK_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
                         approveMaterialPos(selectedMrpId, pos.map((p) => p.id));
                       }}
-                      disabled={supplierWithoutEntity.length > 0}
-                      title={supplierWithoutEntity.length > 0 ? `${supplierWithoutEntity.length} PO supplier ini belum pilih entitas -- lengkapi dulu` : `Approve ${pos.length} PO milik ${supplier} saja`}
+                      disabled={supplierWithoutEntity.length > 0 || supplierWithoutFaktur.length > 0}
+                      title={
+                        supplierWithoutEntity.length > 0
+                          ? `${supplierWithoutEntity.length} PO supplier ini belum pilih entitas -- lengkapi dulu`
+                          : supplierWithoutFaktur.length > 0
+                            ? `${supplierWithoutFaktur.length} PO supplier ini belum pilih faktur pajak -- lengkapi dulu`
+                            : `Approve ${pos.length} PO milik ${supplier} saja`
+                      }
                       className="rounded-md bg-success px-2.5 py-[6px] font-sans text-[11px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Approve supplier ini ({pos.length} PO)
@@ -515,6 +569,7 @@ export function PoMaterialPanel() {
                     const vendorRoll = vendorPos.reduce((a, p) => a + p.rollCount, 0);
                     const vendorNilai = vendorPos.reduce((a, p) => a + p.amount, 0);
                     const vendorNeedsEntity = vendorPos.some((p) => !poHasAllEntitas(p));
+                    const vendorNeedsFaktur = vendorPos.some((p) => !poHasAllFaktur(p));
                     return (
                       <div key={vendorKey} className="overflow-hidden rounded-md border border-[#CFE0EF] bg-white">
                         <div
@@ -535,6 +590,7 @@ export function PoMaterialPanel() {
                           <span className="ml-auto font-mono text-xs">{vendorRoll} roll</span>
                           <span className="font-mono text-xs font-medium">{formatRupiah(vendorNilai)}</span>
                           {vendorNeedsEntity && <StatusPill tone="warning">Entitas belum lengkap</StatusPill>}
+                          {vendorNeedsFaktur && <StatusPill tone="warning">Faktur pajak belum lengkap</StatusPill>}
                           {/* Level vendor produksi (di dalam 1 supplier): approve PO vendor ini saja. */}
                           <button
                             type="button"
@@ -542,8 +598,8 @@ export function PoMaterialPanel() {
                               e.stopPropagation();
                               approveMaterialPos(selectedMrpId, vendorPos.map((p) => p.id));
                             }}
-                            disabled={vendorNeedsEntity}
-                            title={vendorNeedsEntity ? "Lengkapi entitas PO vendor ini dulu" : `Approve ${vendorPos.length} PO vendor ini saja`}
+                            disabled={vendorNeedsEntity || vendorNeedsFaktur}
+                            title={vendorNeedsEntity ? "Lengkapi entitas PO vendor ini dulu" : vendorNeedsFaktur ? "Lengkapi faktur pajak PO vendor ini dulu" : `Approve ${vendorPos.length} PO vendor ini saja`}
                             className="rounded-md bg-success px-2.5 py-[5px] font-sans text-[11px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             Approve
@@ -556,17 +612,19 @@ export function PoMaterialPanel() {
                     const hasEntity = poHasAllEntitas(po);
                     const bulkValue = poBulkEntitasValue(po);
                     const showKerahManset = poHasKerahManset(po, mrpDetails);
-                    const gridColsClass = showKerahManset ? "grid-cols-9" : "grid-cols-7";
+                    const gridColsClass = showKerahManset ? "grid-cols-10" : "grid-cols-8";
+                    const bulkFaktur = poBulkFakturValue(po);
                     return (
                       // Tiap PO jadi kartu putih tersendiri (border + shadow) di atas latar abu
                       // vendor-group — supaya jelas terlihat sebagai unit terpisah, tidak
                       // menyatu dengan PO di atas/bawahnya seperti sebelumnya.
                       <div key={po.id} className="overflow-hidden rounded-md border border-[#CFE0EF] bg-white shadow-[0_1px_3px_rgba(11,19,27,.06)]">
-                        <div className="grid items-center gap-2 px-4 py-[11px]" style={{ gridTemplateColumns: "110px 1fr 90px 120px 170px" }}>
+                        <div className="grid items-center gap-2 px-4 py-[11px]" style={{ gridTemplateColumns: "110px 1fr 90px 120px 170px 200px" }}>
                           <span className="font-mono font-medium text-xs text-[#31414F]">{po.id}</span>
                           <span className="flex items-center gap-1.5 font-sans text-xs text-[#31414F]">
                             {po.supplier}
                             {poIsMultiEntitas(po) && <StatusPill tone="rework">MULTI ENTITAS</StatusPill>}
+                            {poIsMultiFaktur(po) && <StatusPill tone="rework">BEDA FAKTUR PAJAK</StatusPill>}
                           </span>
                           <span className="text-right font-mono text-xs">{po.rollCount} roll</span>
                           <span className="text-right font-mono text-xs">{formatRupiah(po.amount)}</span>
@@ -586,6 +644,19 @@ export function PoMaterialPanel() {
                               </option>
                             ))}
                           </select>
+                          <select
+                            value={bulkFaktur}
+                            onChange={(e) => chooseFakturBulk(po.id, e.target.value)}
+                            title="Set faktur pajak untuk SEMUA warna di PO ini sekaligus — warna yang perlu beda bisa di-override satu-satu di tabel di bawah"
+                            className={"rounded-md border-2 px-2 py-[5px] font-sans text-[11px] font-medium text-text-primary " + (poHasAllFaktur(po) ? "border-accent-blue" : "border-accent-blue/50")}
+                          >
+                            <option value="">{po.colorBreakdown.some((c) => c.fakturPajak !== undefined) ? "— faktur pajak berbeda —" : "— pilih faktur pajak (semua warna) —"}</option>
+                            {FAKTUR_PAJAK_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                         <div className="mx-4 mb-3 overflow-hidden rounded-md border border-[#F1F4F7]">
                           <div className={`grid ${gridColsClass} gap-2 bg-[#FAFBFC] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted`}>
@@ -598,6 +669,7 @@ export function PoMaterialPanel() {
                             <span className="text-right">Nilai material</span>
                             <span className="text-right">Biaya maklon</span>
                             <span>Entitas</span>
+                            <span>Faktur pajak</span>
                           </div>
                           {po.colorBreakdown.map((c, i) => {
                             const hargaPerKg = hargaPerKgForColor(po.supplier, c, hargaKain, hargaKainPks);
@@ -632,6 +704,18 @@ export function PoMaterialPanel() {
                                   </option>
                                 ))}
                               </select>
+                              <select
+                                value={fakturPajakToSelect(c.fakturPajak)}
+                                onChange={(e) => chooseFakturForColor(po.id, c.warna, c.lengan, e.target.value)}
+                                className={"rounded-md border px-1.5 py-1 font-sans text-[10.5px] font-medium text-text-primary " + (c.fakturPajak !== undefined ? "border-accent-blue/60" : "border-warning")}
+                              >
+                                <option value="">— pilih —</option>
+                                {FAKTUR_PAJAK_OPTIONS.map((o) => (
+                                  <option key={o.value} value={o.value}>
+                                    {o.label}
+                                  </option>
+                                ))}
+                              </select>
                             </div>
                             );
                           })}
@@ -644,6 +728,7 @@ export function PoMaterialPanel() {
                             <span />
                             <span className="text-right font-mono">{formatRupiah(po.amount)}</span>
                             <span className="text-right font-mono">{formatRupiah(poMaklonTotal)}</span>
+                            <span />
                             <span />
                           </div>
                         </div>

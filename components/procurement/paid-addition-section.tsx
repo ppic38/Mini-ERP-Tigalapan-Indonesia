@@ -17,7 +17,9 @@ import {
   payPaidAdditionInvoiceAction,
   replaceInvoiceDpProofAction,
   setPaidAdditionPoEntityAction,
+  setPaidAdditionPoFakturAction,
 } from "@/lib/mrp/actions";
+import { FAKTUR_PAJAK_OPTIONS, fakturPajakFromSelect, fakturPajakLabel, fakturPajakToSelect } from "@/lib/mrp/fakturPajak";
 import { downpaymentForInvoice, formatDate, formatRupiah, materialSupplierNamesForWarna, poDisplayNo } from "@/lib/mrp/derive";
 import { viewAttachments } from "@/lib/mrp/attachments";
 import { readProofAsDataUrl } from "@/lib/mrp/clientFiles";
@@ -128,6 +130,22 @@ export function PaidAdditionSection() {
       await refresh({ full: true });
     } catch (e) {
       void alertDialog({ title: "Gagal menyimpan entitas", message: e instanceof Error ? e.message : String(e), tone: "danger" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function pilihFaktur(po: MaterialPO, value: string) {
+    const pilihan = fakturPajakFromSelect(value);
+    if (pilihan === undefined || pilihan === po.fakturPajak) return;
+    const ok = await confirmDialog({ title: `Pilih "${fakturPajakLabel(pilihan)}"?`, message: `Pilihan faktur pajak PO ${po.id} (${po.supplier}) diisi: ${fakturPajakLabel(pilihan)}. PV yang dibuat dari PO ini memakai pilihan tersebut.`, confirmLabel: "Simpan" });
+    if (!ok) return;
+    setBusy("fp:" + po.id);
+    try {
+      unwrapAction(await setPaidAdditionPoFakturAction(po.id, pilihan));
+      await refresh({ full: true });
+    } catch (e) {
+      void alertDialog({ title: "Gagal menyimpan pilihan faktur pajak", message: e instanceof Error ? e.message : String(e), tone: "danger" });
     } finally {
       setBusy(null);
     }
@@ -305,6 +323,7 @@ export function PaidAdditionSection() {
                     <th className={th}>Supplier</th>
                     <th className={th}>Vendor</th>
                     <th className={th}>Entitas</th>
+                    <th className={th}>Faktur pajak</th>
                     <th className={th + " text-right"}>Roll sisa</th>
                     <th className={th + " text-right"}>Nilai</th>
                     <th className={th} />
@@ -351,14 +370,34 @@ export function PaidAdditionSection() {
                           </select>
                         )}
                       </td>
+                      <td className={td}>
+                        {/* Bisa diganti selama PO belum punya PV. */}
+                        {p.invoicedRolls > 0 ? (
+                          p.fakturPajak === undefined ? "—" : fakturPajakLabel(p.fakturPajak)
+                        ) : (
+                          <select
+                            value={fakturPajakToSelect(p.fakturPajak)}
+                            disabled={busy === "fp:" + p.id}
+                            onChange={(e) => void pilihFaktur(p, e.target.value)}
+                            className={"rounded-md border px-2 py-1 " + (p.fakturPajak !== undefined ? "border-[#DDE4EB]" : "border-warning")}
+                          >
+                            <option value="">{busy === "fp:" + p.id ? "Menyimpan…" : "— pilih faktur pajak —"}</option>
+                            {FAKTUR_PAJAK_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
                       <td className={td + " text-right font-mono"}>{fmtRoll(p.rollCount - p.invoicedRolls)}</td>
                       <td className={td + " text-right font-mono"}>{formatRupiah(p.amount)}</td>
                       <td className={td + " text-right"}>
                         <Button
                           variant="primary"
                           size="xs"
-                          disabled={!p.entity}
-                          title={!p.entity ? "Pilih entitasnya dulu" : undefined}
+                          disabled={!p.entity || p.fakturPajak === undefined}
+                          title={!p.entity ? "Pilih entitasnya dulu" : p.fakturPajak === undefined ? "Pilih faktur pajaknya dulu" : undefined}
                           onClick={() => {
                             setPvProof(null);
                             setPayMode("LUNAS");

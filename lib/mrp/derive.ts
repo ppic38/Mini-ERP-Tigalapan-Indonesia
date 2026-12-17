@@ -613,24 +613,34 @@ export function maklonAmountForVendor(hargaMaklon: HargaMaklonRow[], vendorKey: 
 // lewat nextId() in-memory synchronous, sekarang id-nya HARUS sudah di-generate lebih
 // dulu oleh pemanggil (lewat next_readable_id() di Postgres, yang async) dan dioper lewat
 // parameter `newIds` (urut sesuai grup entitas ke-2, ke-3, dst — grup pertama pakai id PO asal).
-export function splitMaterialPoByEntitas(po: MaterialPO, newIds: string[]): MaterialPO[] {
-  const groups = new Map<string, ColorBreakdown[]>();
+/** Kelompok pemecahan PO Material: satu kelompok = satu pasangan (entitas, faktur pajak) -- urutan kemunculan pertama. Pilihan faktur pajak ikut memecah PO
+ *  (owner 2026-12-17) supaya tiap PO, dan PV turunannya, seragam: satu entitas dan satu pilihan faktur pajak. */
+export function materialPoSplitGroups(po: MaterialPO): { entitas: string; fakturPajak: boolean | undefined; colors: ColorBreakdown[] }[] {
+  const groups = new Map<string, { entitas: string; fakturPajak: boolean | undefined; colors: ColorBreakdown[] }>();
   for (const c of po.colorBreakdown) {
     const ent = c.entitas ?? po.entity;
-    groups.set(ent, [...(groups.get(ent) ?? []), c]);
+    const key = `${ent}\u0001${c.fakturPajak === true ? "1" : c.fakturPajak === false ? "0" : ""}`;
+    const g = groups.get(key) ?? { entitas: ent, fakturPajak: c.fakturPajak, colors: [] };
+    g.colors.push(c);
+    groups.set(key, g);
   }
-  // Semua warna satu entitas: PO tidak dipecah, tapi entitas utama PO ikut entitas warna (owner 2026-12-10). Dulu PO dikembalikan apa adanya, jadi
+  return Array.from(groups.values());
+}
+
+export function splitMaterialPoByEntitas(po: MaterialPO, newIds: string[]): MaterialPO[] {
+  const groups = materialPoSplitGroups(po);
+  // Semua warna satu entitas dan satu pilihan faktur pajak: PO tidak dipecah, tapi entitas utama PO ikut entitas warna (owner 2026-12-10). Dulu PO dikembalikan apa adanya, jadi
   // kalau Finance mengganti entitas semua warna (mis. CV -> PT), entitas utama PO tetap yang lama dan PV yang dibuat sesudahnya menyalin entitas lama itu.
-  if (groups.size <= 1) {
-    const only = groups.keys().next().value;
-    return [only ? { ...po, entity: only } : po];
+  if (groups.length <= 1) {
+    const only = groups[0];
+    return [only?.entitas ? { ...po, entity: only.entitas, fakturPajak: only.fakturPajak } : { ...po, fakturPajak: only?.fakturPajak ?? po.fakturPajak }];
   }
   // Sisa (remainder) dari pembulatan dilempar ke grup TERAKHIR — bukan Math.round independen per
   // grup — supaya total amount hasil split selalu PERSIS sama dengan po.amount asli.
-  const entries = Array.from(groups.entries());
+  const entries = groups;
   let amountRemaining = po.amount;
   let idCursor = 0;
-  return entries.map(([entitas, colorBreakdown], idx) => {
+  return entries.map(({ entitas, fakturPajak, colors: colorBreakdown }, idx) => {
     const rollCount = colorBreakdown.reduce((a, c) => a + c.rollCount, 0);
     const ratio = po.rollCount > 0 ? rollCount / po.rollCount : 0;
     const invoicedByColor: Record<string, number> = {};
@@ -654,6 +664,7 @@ export function splitMaterialPoByEntitas(po: MaterialPO, newIds: string[]): Mate
       invoicedRolls,
       amount,
       entity: entitas,
+      fakturPajak,
     };
   });
 }

@@ -560,6 +560,9 @@ type FlowActions = {
 
   setMaterialPoEntity: (poId: string, entitas: string) => Promise<void>;
   setMaterialPoColorEntity: (poId: string, warna: string, lengan: Lengan, entitas: string) => Promise<void>;
+  /** Pilihan faktur pajak (owner 2026-12-17): semua warna satu PO / satu warna. */
+  setMaterialPoFaktur: (poId: string, fakturPajak: boolean) => Promise<void>;
+  setMaterialPoColorFaktur: (poId: string, warna: string, lengan: Lengan, fakturPajak: boolean) => Promise<void>;
   approveAllMaterialPos: () => Promise<void>;
   approveVendorMaterialPos: (mrpId: string, vendor: string) => Promise<void>;
   approveMaterialPos: (mrpId: string, poIds: string[]) => Promise<void>;
@@ -2426,6 +2429,36 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     } catch (err) {
       set({ materialPOs: previous });
       notifyError("Gagal menyimpan entitas warna -- perubahan dibatalkan. " + (err instanceof Error ? err.message : String(err)));
+      throw err;
+    }
+    backgroundRefresh();
+  },
+  setMaterialPoFaktur: async (poId, fakturPajak) => {
+    const previous = get().materialPOs;
+    set({
+      materialPOs: previous.map((p) => (p.id === poId ? { ...p, fakturPajak, colorBreakdown: p.colorBreakdown.map((c) => ({ ...c, fakturPajak })) } : p)),
+    });
+    try {
+      await actions.setMaterialPoFakturAction(poId, fakturPajak);
+    } catch (err) {
+      set({ materialPOs: previous });
+      notifyError("Gagal menyimpan pilihan faktur pajak -- perubahan dibatalkan. " + (err instanceof Error ? err.message : String(err)));
+      throw err;
+    }
+    backgroundRefresh();
+  },
+  setMaterialPoColorFaktur: async (poId, warna, lengan, fakturPajak) => {
+    const previous = get().materialPOs;
+    set({
+      materialPOs: previous.map((p) =>
+        p.id === poId ? { ...p, colorBreakdown: p.colorBreakdown.map((c) => (c.warna === warna && c.lengan === lengan ? { ...c, fakturPajak } : c)) } : p
+      ),
+    });
+    try {
+      await actions.setMaterialPoColorFakturAction(poId, warna, lengan, fakturPajak);
+    } catch (err) {
+      set({ materialPOs: previous });
+      notifyError("Gagal menyimpan pilihan faktur pajak warna -- perubahan dibatalkan. " + (err instanceof Error ? err.message : String(err)));
       throw err;
     }
     backgroundRefresh();
