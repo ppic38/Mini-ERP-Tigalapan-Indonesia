@@ -8855,6 +8855,16 @@ async function buildFlowSnapshotPayload(clientMasterVersion?: number | null): Pr
 // =========================================================================
 import type { EkspedisiRateRow, EntitasRow, HargaFobRow, HargaKainPksRow, HargaKainRow, HargaKerahMansetRow, HargaMaklonRow, HargaRibRow, ItemSellingPriceRow, KerahMansetSettingRow, SupplierRow, WarnaAliasRow } from "./masterData";
 
+/** Impor otomatis dari Google Sheets (components/shell/app-shell.tsx) hanya boleh MENGISI tabel master yang benar-benar kosong di database. Dulu ia menghapus semua baris
+ *  lalu menulis ulang isi Sheets kapan pun browser MENGIRA tabelnya kosong (mis. store masih berisi data sesi vendor yang memang tanpa tabel harga, atau data belum selesai
+ *  dimuat). Akibatnya baris yang ditambah/diubah manual hilang dan harga kembali ke isi Sheets (2026-12-18). Pemeriksaan ini dilakukan di server, jadi tidak bergantung pada
+ *  keadaan browser. */
+async function masterTableHasRows(db: SupabaseClient, table: string): Promise<boolean> {
+  const { count, error } = await db.from(table).select("id", { count: "exact", head: true });
+  if (error) throw new Error(error.message);
+  return (count ?? 0) > 0;
+}
+
 async function requireMasterDataRole() {
   const session = await requireSession();
   if (!session.internalRoles.some((r) => r === "procurement" || r === "finance")) {
@@ -8927,6 +8937,7 @@ export async function deleteHargaMaklonRowAction(id: string): Promise<void> {
 export async function replaceHargaMaklonAction(rows: HargaMaklonRow[]): Promise<void> {
   await requireMasterDataRole();
   const db = supabaseServer();
+  if (await masterTableHasRows(db, "harga_maklon")) return;
   const del = await db.from("harga_maklon").delete().neq("id", "");
   if (del.error) throw new Error(del.error.message);
   if (rows.length === 0) return;
@@ -8965,6 +8976,7 @@ export async function deleteHargaKainRowAction(id: string): Promise<void> {
 export async function replaceHargaKainAction(rows: HargaKainRow[]): Promise<void> {
   await requireMasterDataRole();
   const db = supabaseServer();
+  if (await masterTableHasRows(db, "harga_kain")) return;
   const del = await db.from("harga_kain").delete().neq("id", "");
   if (del.error) throw new Error(del.error.message);
   if (rows.length === 0) return;
@@ -9200,6 +9212,7 @@ export async function deleteHargaKainPksRowAction(id: string): Promise<void> {
 export async function replaceHargaKainPksAction(rows: HargaKainPksRow[]): Promise<void> {
   await requireMasterDataRole();
   const db = supabaseServer();
+  if (await masterTableHasRows(db, "harga_kain_pks")) return;
   const del = await db.from("harga_kain_pks").delete().neq("id", "");
   if (del.error) throw new Error(del.error.message);
   if (rows.length === 0) return;
@@ -9229,6 +9242,7 @@ export async function deleteEntitasAction(id: string): Promise<void> {
 export async function replaceEntitasAction(rows: EntitasRow[]): Promise<void> {
   await requireMasterDataRole();
   const db = supabaseServer();
+  if (await masterTableHasRows(db, "entitas")) return;
   const del = await db.from("entitas").delete().neq("id", "");
   if (del.error) throw new Error(del.error.message);
   if (rows.length === 0) return;
