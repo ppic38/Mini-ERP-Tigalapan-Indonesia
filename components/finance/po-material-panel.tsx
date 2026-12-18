@@ -413,7 +413,7 @@ export function PoMaterialPanel() {
           <Link href="/finance/master-data" className="font-semibold underline">
             Master Data → Entitas
           </Link>{" "}
-          untuk menambahkan (bisa manual atau import dari Google Sheets).
+          untuk menambahkan.
         </div>
       )}
       <PaidAdditionEntitasSection />

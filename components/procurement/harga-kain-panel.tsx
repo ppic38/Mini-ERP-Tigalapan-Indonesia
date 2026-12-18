@@ -36,10 +36,8 @@ export function HargaKainPanel() {
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  // Revisi 2026-09-24 (owner: "sama yang untuk harga kain") -- popup import Excel/CSV BERDAMPINGAN
-  // dengan jalur "Import dari Google Sheets" otomatis yang sudah ada (lihat components/shell/
-  // app-shell.tsx, replaceHargaKain -- REPLACE TOTAL, jalan sekali otomatis kalau tabel kosong).
-  // Popup ini UPSERT, bisa dipakai berkali-kali kapan saja tanpa menghapus baris lama.
+  // Popup import Excel/CSV (owner 2026-09-24): UPSERT, bisa dipakai berkali-kali kapan saja tanpa menghapus baris lama.
+  // (Impor otomatis dari Google Sheets sudah dihapus 2026-12-18.)
   const [importOpen, setImportOpen] = useState(false);
 
   function openAdd() {

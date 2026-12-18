@@ -514,19 +514,15 @@ type FlowActions = {
   addHargaMaklonRow: (data: Omit<HargaMaklonRow, "id">) => Promise<void>;
   updateHargaMaklonRow: (id: string, patch: Partial<HargaMaklonRow>) => Promise<void>;
   deleteHargaMaklonRow: (id: string) => Promise<void>;
-  replaceHargaMaklon: (rows: HargaMaklonRow[]) => Promise<void>;
   addHargaKainRow: (data: Omit<HargaKainRow, "id">) => Promise<void>;
   updateHargaKainRow: (id: string, patch: Partial<HargaKainRow>) => Promise<void>;
   deleteHargaKainRow: (id: string) => Promise<void>;
-  replaceHargaKain: (rows: HargaKainRow[]) => Promise<void>;
   addHargaKainPksRow: (data: Omit<HargaKainPksRow, "id">) => Promise<void>;
   updateHargaKainPksRow: (id: string, patch: Partial<HargaKainPksRow>) => Promise<void>;
   deleteHargaKainPksRow: (id: string) => Promise<void>;
-  replaceHargaKainPks: (rows: HargaKainPksRow[]) => Promise<void>;
   addEntitas: (nama: string) => Promise<void>;
   updateEntitas: (id: string, nama: string) => Promise<void>;
   deleteEntitas: (id: string) => Promise<void>;
-  replaceEntitas: (rows: EntitasRow[]) => Promise<void>;
   addSupplier: (nama: string) => Promise<void>;
   updateSupplier: (id: string, nama: string) => Promise<void>;
   deleteSupplier: (id: string) => Promise<void>;
@@ -2033,10 +2029,6 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     }
     backgroundRefresh();
   },
-  replaceHargaMaklon: async (rows) => {
-    await actions.replaceHargaMaklonAction(rows);
-    backgroundRefresh();
-  },
   addHargaKainRow: async (data) => {
     await actions.addHargaKainRowAction(data);
     backgroundRefresh();
@@ -2063,10 +2055,6 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
       notifyError("Gagal menghapus baris harga kain -- perubahan dibatalkan. " + (err instanceof Error ? err.message : String(err)));
       throw err;
     }
-    backgroundRefresh();
-  },
-  replaceHargaKain: async (rows) => {
-    await actions.replaceHargaKainAction(rows);
     backgroundRefresh();
   },
   addHargaRibRow: async (data) => {
@@ -2294,10 +2282,6 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     }
     backgroundRefresh();
   },
-  replaceHargaKainPks: async (rows) => {
-    await actions.replaceHargaKainPksAction(rows);
-    backgroundRefresh();
-  },
   addEntitas: async (nama) => {
     await actions.addEntitasAction(nama);
     backgroundRefresh();
@@ -2324,10 +2308,6 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
       notifyError("Gagal menghapus entitas -- perubahan dibatalkan. " + (err instanceof Error ? err.message : String(err)));
       throw err;
     }
-    backgroundRefresh();
-  },
-  replaceEntitas: async (rows) => {
-    await actions.replaceEntitasAction(rows);
     backgroundRefresh();
   },
   addSupplier: async (nama) => {

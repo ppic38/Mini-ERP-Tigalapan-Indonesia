@@ -1,14 +1,19 @@
 import * as XLSX from "xlsx";
-import { parseIndoRupiah } from "./importGoogleSheet";
+
+/** "Rp3.136" / "Rp 4.700" -> 3136 / 4700. Juga tetap terima angka polos seperti "118000". */
+export function parseIndoRupiah(raw: unknown): number {
+  const s = String(raw ?? "").trim();
+  if (!s) return 0;
+  const digits = s.replace(/Rp/gi, "").replace(/[.\s]/g, "").trim();
+  const n = parseInt(digits, 10);
+  return isNaN(n) ? 0 : n;
+}
 
 /** Import massal Master Data "Harga Kain" dari Excel/CSV (owner 2026-09-24: "buat mapping warna
  *  juga bisa ada fitur import spreadsheet, sama yang untuk harga kain") -- pola SAMA PERSIS dengan
  *  lib/mrp/parseSkuImport.ts (SKU). Nama kolom yang dikenali SENGAJA disamakan dengan kolom yang
- *  sudah dipakai jalur "Import dari Google Sheets" lama (KODE SUPPLIER/NAMA SUPPLIER/KATEGORI/
- *  WARNA/HARGA PER KG, lihat mapHargaKainRows di lib/mrp/importGoogleSheet.ts) supaya sheet yang
- *  sama bisa dipakai lewat DUA jalur (link publik ATAU upload file) tanpa perlu diubah formatnya.
- *  Beda dari jalur Google Sheets (REPLACE total), import file ini UPSERT (lihat
- *  bulkUpsertHargaKainAction) -- tidak menghapus baris lama yang tidak disebut di file. */
+ *  yang lama (KODE SUPPLIER/NAMA SUPPLIER/KATEGORI/WARNA/HARGA PER KG). Import file ini UPSERT
+ *  (lihat bulkUpsertHargaKainAction) -- tidak menghapus baris lama yang tidak disebut di file. */
 
 export type ParsedHargaKainRow = {
   rowNum: number;

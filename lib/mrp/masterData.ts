@@ -2,8 +2,7 @@ import type { Lengan } from "./types";
 
 /** Tipe untuk data "Master Data" — daftar referensi (harga maklon, harga kain, entitas, supplier)
  *  yang tadinya cuma ada di spreadsheet terpisah atau hardcode statis (lib/mrp/seed.ts), sekarang
- *  jadi data yang bisa diimpor sekali dari Google Sheets (publish-to-web CSV, lihat
- *  lib/mrp/importGoogleSheet.ts) lalu dikelola (tambah/edit/hapus) langsung dari halaman Master
+ *  jadi data yang dikelola (tambah/edit/hapus) langsung oleh PIC dari halaman Master
  *  Data masing-masing modul (Procurement/Finance) di dalam store (lib/mrp/store.ts).
  *
  *  UPDATE (2026-09-15, cross-check owner: "ini belum dipake estimasi harganya di pembuatan PO?"):

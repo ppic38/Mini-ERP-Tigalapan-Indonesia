@@ -19,15 +19,6 @@ import { INTERNAL_ACCOUNTS, type InternalRole } from "@/lib/internal-auth";
 import { getMyModulePermsAction } from "@/lib/auth/actions";
 import { ReadOnlyGuard } from "@/components/shell/read-only-guard";
 import {
-  GOOGLE_SHEET_URLS,
-  fetchGoogleSheetCsv,
-  mapEntitasRows,
-  mapHargaKainPksRows,
-  mapHargaKainRows,
-  mapHargaMaklonRows,
-  parseCsvRows,
-} from "@/lib/mrp/importGoogleSheet";
-import {
   countMaterialClaimsUnresolved,
   countMaterialInvoicesReadyForDelivery,
   countMaterialPOsAwaitingInvoice,
@@ -203,59 +194,9 @@ export function AppShell({
   const materialClaimReturReceipts = useMrpStore((s) => s.materialClaimReturReceipts);
   const productionYieldResolutions = useMrpStore((s) => s.productionYieldResolutions);
 
-  // Auto-import Master Data (Harga Maklon/Kain/Kain PKS/Entitas) begitu terdeteksi kosong — SAMA
-  // pola dengan `autoImportIfEmpty` di components/mrp/import-sheet-button.tsx, tapi dipasang di
-  // sini (AppShell, mount di SETIAP halaman Procurement/Finance) supaya jalan otomatis walau user
-  // tidak pernah buka halaman Master Data / tab-nya secara manual sama sekali — sebelumnya
-  // auto-import cuma jalan kalau panel tab yang bersangkutan sempat DIRENDER (mis. tab "Harga
-  // Kain" tidak pernah diklik → hargaKain tetap kosong selamanya, bikin dropdown "Vendor
-  // material" di PO kosong walau user merasa "sudah pernah import").
+  // Master Data (Harga Maklon/Kain/Kain PKS/Entitas) HANYA diubah lewat halaman Master Data oleh PIC (tambah/ubah/hapus per baris). Dulu di sini ada impor otomatis dari
+  // Google Sheets yang menghapus seluruh tabel lalu menulis ulang isi Sheets; itu menghilangkan data yang ditambah manual (2026-12-18) sehingga DIHAPUS total.
   const hargaMaklon = useMrpStore((s) => s.hargaMaklon);
-  const hargaKain = useMrpStore((s) => s.hargaKain);
-  const hargaKainPks = useMrpStore((s) => s.hargaKainPks);
-  const entitasList = useMrpStore((s) => s.entitasList);
-  const replaceHargaMaklon = useMrpStore((s) => s.replaceHargaMaklon);
-  const replaceHargaKain = useMrpStore((s) => s.replaceHargaKain);
-  const replaceHargaKainPks = useMrpStore((s) => s.replaceHargaKainPks);
-  const replaceEntitas = useMrpStore((s) => s.replaceEntitas);
-  useEffect(() => {
-    if (role !== "procurement" && role !== "finance") return;
-    // Sysadmin hanya melihat & mengoreksi -- jangan ikut memicu import/tulis Master Data otomatis
-    // (itu tugas user Procurement/Finance sendiri saat membuka halamannya).
-    if (sysadminMode) return;
-    // BUG FIX 2026-09-12 (user-reported: edit Master Data "balik lagi" ke nilai lama setelah hard
-    // refresh): state awal store SEBELUM StoreHydrator selesai fetch snapshot dari Supabase
-    // memang `[]` untuk hargaKain/hargaMaklon/dst (lihat lib/mrp/store.ts initialState) -- effect
-    // ini dulu cuma cek `.length === 0` TANPA menunggu hydrasi selesai, jadi di jendela waktu
-    // sebelum snapshot selesai (setiap mount/hard-refresh halaman Procurement/Finance), kondisi
-    // "kosong" itu SELALU true sesaat, memicu replaceHargaKain/dst dari Google Sheets -- yaitu
-    // DELETE SEMUA baris + insert ulang dari Sheets (masih berisi nilai lama) -- yang diam-diam
-    // MENIMPA edit manual yang baru saja disimpan ke Supabase tapi belum sempat disinkronkan balik
-    // ke Google Sheets. Sekarang tunggu `hydrated` dulu sebelum menilai array itu "genuinely
-    // kosong" (baru boleh auto-import kalau snapshot ASLI dari Supabase memang kosong).
-    if (!hydrated) return;
-    if (hargaMaklon.length === 0) {
-      fetchGoogleSheetCsv(GOOGLE_SHEET_URLS.hargaMaklon)
-        .then((csv) => replaceHargaMaklon(mapHargaMaklonRows(parseCsvRows(csv))))
-        .catch(() => {}); // gagal diam-diam — tombol Import manual di halaman Master Data tetap ada sebagai fallback
-    }
-    if (hargaKain.length === 0) {
-      fetchGoogleSheetCsv(GOOGLE_SHEET_URLS.hargaKain)
-        .then((csv) => replaceHargaKain(mapHargaKainRows(parseCsvRows(csv))))
-        .catch(() => {});
-    }
-    if (hargaKainPks.length === 0) {
-      fetchGoogleSheetCsv(GOOGLE_SHEET_URLS.hargaKainPks)
-        .then((csv) => replaceHargaKainPks(mapHargaKainPksRows(parseCsvRows(csv))))
-        .catch(() => {});
-    }
-    if (entitasList.length === 0) {
-      fetchGoogleSheetCsv(GOOGLE_SHEET_URLS.entitas)
-        .then((csv) => replaceEntitas(mapEntitasRows(parseCsvRows(csv))))
-        .catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [role, sysadminMode, hydrated, hargaMaklon.length, hargaKain.length, hargaKainPks.length, entitasList.length]);
 
   // Badge "PO Produksi Saya" / "PO Material Saya" = PO tujuan vendor ini yang belum pernah dilihat
   // (lib/shell/seen-po.ts). Hook dipanggil tanpa syarat (aturan hooks); nilainya cuma dipakai di

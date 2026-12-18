@@ -10,7 +10,7 @@ import type { SkuImportSummary } from "@/lib/mrp/actions";
 /** Popup "Import Data" untuk Master Data Harga Kain (owner 2026-09-24: "buat mapping warna juga
  *  bisa ada fitur import spreadsheet, sama yang untuk harga kain") -- pola SAMA PERSIS dengan
  *  ImportSkuModal. UPSERT by kodeSupplier+kategori+warna (lihat bulkUpsertHargaKainAction), TIDAK
- *  menghapus baris lama seperti jalur "Import dari Google Sheets" lama (replaceHargaKainAction) --
+ *  menghapus baris lama (jalur "Import dari Google Sheets" yang menghapus tabel sudah dihapus) --
  *  keduanya sengaja dipertahankan berdampingan. */
 export function ImportHargaKainModal({ onClose }: { onClose: () => void }) {
   const bulkUpsert = useMrpStore((s) => s.bulkUpsertHargaKain);
@@ -98,7 +98,7 @@ export function ImportHargaKainModal({ onClose }: { onClose: () => void }) {
               <div className="mt-1.5 font-sans text-[10.5px] leading-[1.5] text-text-muted">
                 Kolom yang dikenali: <span className="font-mono">KODE SUPPLIER</span>, <span className="font-mono">NAMA SUPPLIER</span> (opsional),{" "}
                 <span className="font-mono">KATEGORI</span>, <span className="font-mono">WARNA</span>, dan <span className="font-mono">HARGA PER KG</span>{" "}
-                (sama seperti kolom jalur &quot;Import dari Google Sheets&quot;). Baris dengan Kode Supplier + Kategori + Warna yang SAMA dengan data yang sudah ada
+                (KODE SUPPLIER, NAMA SUPPLIER, KATEGORI, WARNA, HARGA PER KG). Baris dengan Kode Supplier + Kategori + Warna yang SAMA dengan data yang sudah ada
                 akan diperbarui, bukan digandakan.
               </div>
               {loading && <div className="mt-3 font-sans text-xs text-text-muted">Membaca {fileName}…</div>}

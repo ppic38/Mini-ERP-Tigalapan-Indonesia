@@ -8855,16 +8855,6 @@ async function buildFlowSnapshotPayload(clientMasterVersion?: number | null): Pr
 // =========================================================================
 import type { EkspedisiRateRow, EntitasRow, HargaFobRow, HargaKainPksRow, HargaKainRow, HargaKerahMansetRow, HargaMaklonRow, HargaRibRow, ItemSellingPriceRow, KerahMansetSettingRow, SupplierRow, WarnaAliasRow } from "./masterData";
 
-/** Impor otomatis dari Google Sheets (components/shell/app-shell.tsx) hanya boleh MENGISI tabel master yang benar-benar kosong di database. Dulu ia menghapus semua baris
- *  lalu menulis ulang isi Sheets kapan pun browser MENGIRA tabelnya kosong (mis. store masih berisi data sesi vendor yang memang tanpa tabel harga, atau data belum selesai
- *  dimuat). Akibatnya baris yang ditambah/diubah manual hilang dan harga kembali ke isi Sheets (2026-12-18). Pemeriksaan ini dilakukan di server, jadi tidak bergantung pada
- *  keadaan browser. */
-async function masterTableHasRows(db: SupabaseClient, table: string): Promise<boolean> {
-  const { count, error } = await db.from(table).select("id", { count: "exact", head: true });
-  if (error) throw new Error(error.message);
-  return (count ?? 0) > 0;
-}
-
 async function requireMasterDataRole() {
   const session = await requireSession();
   if (!session.internalRoles.some((r) => r === "procurement" || r === "finance")) {
@@ -8891,7 +8881,7 @@ async function requirePpicRole() {
 // optimistic di UI kelihatan sudah berubah, tapi begitu halaman di-refresh dan snapshot asli
 // dari Supabase di-fetch ulang, nilai lama muncul lagi (kelihatan seperti "edit hilang sendiri").
 // Sekarang setiap panggilan Supabase di sini dicek errornya dan di-throw dengan pesan jelas, sama
-// seperti pola actions.ts lain (mis. finalizeHppForInvoiceAction lama, replaceHargaKainAction dst).
+// seperti pola actions.ts lain (mis. finalizeHppForInvoiceAction lama).
 // Revisi 2026-09-17 (owner: "tambah/edit lewat popup form, bukan baris kosong dulu baru diisi") --
 // dulu addXRowAction() TANPA argumen (insert baris KOSONG, diisi belakangan lewat updateXRowAction
 // satu-per-satu field saat user klik "Edit" di tabel) -- sekarang terima payload lengkap dari
@@ -8934,20 +8924,6 @@ export async function deleteHargaMaklonRowAction(id: string): Promise<void> {
   if (error) throw new Error(error.message);
   await repriceAfterMasterChange();
 }
-export async function replaceHargaMaklonAction(rows: HargaMaklonRow[]): Promise<void> {
-  await requireMasterDataRole();
-  const db = supabaseServer();
-  if (await masterTableHasRows(db, "harga_maklon")) return;
-  const del = await db.from("harga_maklon").delete().neq("id", "");
-  if (del.error) throw new Error(del.error.message);
-  if (rows.length === 0) return;
-  const ids = await Promise.all(rows.map(() => nextReadableId("HMKL")));
-  const { error } = await db.from("harga_maklon").insert(
-    rows.map((r, i) => ({ id: ids[i], kode_vendor: r.kodeVendor, nama_vendor: r.namaVendor, tipe_lengan: r.tipeLengan, jenis_harga: r.jenisHarga, kapasitas_min: r.kapasitasMin ?? null, kapasitas_max: r.kapasitasMax ?? null, harga: r.harga }))
-  );
-  if (error) throw new Error(error.message);
-  await repriceAfterMasterChange();
-}
 
 export async function addHargaKainRowAction(data: Omit<HargaKainRow, "id">): Promise<void> {
   await requireMasterDataRole();
@@ -8973,26 +8949,14 @@ export async function deleteHargaKainRowAction(id: string): Promise<void> {
   const { error } = await supabaseServer().from("harga_kain").delete().eq("id", id);
   if (error) throw new Error(error.message);
 }
-export async function replaceHargaKainAction(rows: HargaKainRow[]): Promise<void> {
-  await requireMasterDataRole();
-  const db = supabaseServer();
-  if (await masterTableHasRows(db, "harga_kain")) return;
-  const del = await db.from("harga_kain").delete().neq("id", "");
-  if (del.error) throw new Error(del.error.message);
-  if (rows.length === 0) return;
-  const ids = await Promise.all(rows.map(() => nextReadableId("HKAIN")));
-  const { error } = await db.from("harga_kain").insert(rows.map((r, i) => ({ id: ids[i], kode_supplier: r.kodeSupplier, nama_supplier: r.namaSupplier, kategori: r.kategori, warna: r.warna, harga_per_kg: r.hargaPerKg })));
-  if (error) throw new Error(error.message);
-}
 
 export type HargaKainImportInputRow = { kodeSupplier: string; namaSupplier: string; kategori: string; warna: string; hargaPerKg: number };
 
 /** Import massal Harga Kain dari popup "Import Data" (owner 2026-09-24) -- UPSERT by kombinasi
  *  kodeSupplier+kategori+warna (tidak ada unique constraint di DB utk kombinasi ini, dicocokkan di
- *  level aplikasi seperti bulkUpsertItemSellingPricesAction). BEDA dari replaceHargaKainAction di
- *  atas (jalur "Import dari Google Sheets" lama, REPLACE TOTAL) -- popup ini TIDAK menghapus baris
- *  lama yang tidak disebut di file, cuma menambah/memperbarui yang disebut. Kedua jalur sengaja
- *  dipertahankan berdampingan (owner sudah pakai jalur lama di tempat lain). */
+ *  level aplikasi seperti bulkUpsertItemSellingPricesAction). TIDAK menghapus baris lama yang tidak
+ *  disebut di file, cuma menambah/memperbarui yang disebut. (Jalur "Import dari Google Sheets" yang
+ *  menghapus seluruh tabel sudah dihapus 2026-12-18.) */
 export async function bulkUpsertHargaKainAction(rows: HargaKainImportInputRow[]): Promise<ActionResult<SkuImportSummary>> {
   return toActionResult(() => bulkUpsertHargaKainImpl(rows));
 }
@@ -9209,19 +9173,6 @@ export async function deleteHargaKainPksRowAction(id: string): Promise<void> {
   const { error } = await supabaseServer().from("harga_kain_pks").delete().eq("id", id);
   if (error) throw new Error(error.message);
 }
-export async function replaceHargaKainPksAction(rows: HargaKainPksRow[]): Promise<void> {
-  await requireMasterDataRole();
-  const db = supabaseServer();
-  if (await masterTableHasRows(db, "harga_kain_pks")) return;
-  const del = await db.from("harga_kain_pks").delete().neq("id", "");
-  if (del.error) throw new Error(del.error.message);
-  if (rows.length === 0) return;
-  const ids = await Promise.all(rows.map(() => nextReadableId("HKPKS")));
-  const { error } = await db
-    .from("harga_kain_pks")
-    .insert(rows.map((r, i) => ({ id: ids[i], kode_supplier: r.kodeSupplier, kategori: r.kategori, warna: r.warna, satuan: r.satuan, tonase_min: r.tonaseMin ?? null, tonase_max: r.tonaseMax ?? null, harga_per_kg: r.hargaPerKg })));
-  if (error) throw new Error(error.message);
-}
 
 export async function addEntitasAction(nama: string): Promise<void> {
   await requireMasterDataRole();
@@ -9237,17 +9188,6 @@ export async function updateEntitasAction(id: string, nama: string): Promise<voi
 export async function deleteEntitasAction(id: string): Promise<void> {
   await requireMasterDataRole();
   const { error } = await supabaseServer().from("entitas").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-}
-export async function replaceEntitasAction(rows: EntitasRow[]): Promise<void> {
-  await requireMasterDataRole();
-  const db = supabaseServer();
-  if (await masterTableHasRows(db, "entitas")) return;
-  const del = await db.from("entitas").delete().neq("id", "");
-  if (del.error) throw new Error(del.error.message);
-  if (rows.length === 0) return;
-  const ids = await Promise.all(rows.map(() => nextReadableId("ENT")));
-  const { error } = await db.from("entitas").insert(rows.map((r, i) => ({ id: ids[i], nama: r.nama })));
   if (error) throw new Error(error.message);
 }
 
@@ -9362,7 +9302,7 @@ export type SkuImportInputRow = { kategori: string; sku: string | null; itemName
 export type SkuImportSummary = { inserted: number; updated: number; total: number };
 
 /** Import massal Master Data SKU dari popup "Import Data" (owner 2026-09-24) -- UPSERT, BUKAN
- *  replace-all (beda dari replaceHargaMaklonAction dkk. yang hapus semua baris dulu): baris yang
+ *  replace-all (tidak ada jalur yang menghapus seluruh tabel master): baris yang
  *  sudah pernah disimpan lewat "+ Tambah SKU" satu-satu TIDAK ikut terhapus cuma karena ada import
  *  massal berikutnya. Kecocokan baris lama vs baru: SKU dulu kalau ada isinya, kalau tidak baru
  *  kombinasi warna+lengan+size -- ketemu berarti UPDATE baris itu (kategori/nama/harga bisa
