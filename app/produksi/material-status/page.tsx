@@ -40,7 +40,7 @@ function ColorBreakdownDetail({ po, productionBatches }: { po: MaterialPO; produ
         <tr className="bg-[#F2F4F7] font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted">
           <th className="w-full px-3 py-1.5 text-left">Warna / Lengan</th>
           <th className="whitespace-nowrap px-3 py-1.5 text-right">Roll</th>
-          <th className="whitespace-nowrap px-3 py-1.5 text-left">Status Cutting</th>
+          <th className="whitespace-nowrap px-3 py-1.5 text-center">Status Cutting</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-[#F1F4F7]">
@@ -52,7 +52,7 @@ function ColorBreakdownDetail({ po, productionBatches }: { po: MaterialPO; produ
                 {c.warna} · {c.lengan}
               </td>
               <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[11px] text-text-muted">{formatPcs(c.rollCount)}</td>
-              <td className="whitespace-nowrap px-3 py-2">
+              <td className="whitespace-nowrap px-3 py-2 text-center">
                 <StatusPill tone={startedCutting ? "success" : "neutral"}>{startedCutting ? "SUDAH CUTTING" : "BELUM CUTTING"}</StatusPill>
               </td>
             </tr>
@@ -77,7 +77,7 @@ function VendorPoTable({ rows, productionBatches }: { rows: Row[]; productionBat
           <th className="whitespace-nowrap px-2 py-1.5 text-right">Menunggu</th>
           <th className="whitespace-nowrap px-2 py-1.5 text-right">Sudah Good Receive</th>
           <th className="w-full whitespace-nowrap px-2 py-1.5 text-right">Sudah Masuk Produksi</th>
-          <th className="whitespace-nowrap px-2 py-1.5 pr-3 text-left">Status</th>
+          <th className="whitespace-nowrap px-2 py-1.5 pr-3 text-center">Status</th>
         </tr>
       </thead>
       <tbody>
@@ -94,7 +94,7 @@ function VendorPoTable({ rows, productionBatches }: { rows: Row[]; productionBat
                 <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[11px] text-text-muted">{formatPcs(r.breakdown.waitingRolls)}</td>
                 <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[11px] text-info-fg">{formatPcs(r.breakdown.receivedRolls)}</td>
                 <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[11px] text-success-fg">{formatPcs(r.breakdown.productionRolls)}</td>
-                <td className="whitespace-nowrap px-2 py-2 pr-3">
+                <td className="whitespace-nowrap px-2 py-2 pr-3 text-center">
                   <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
                 </td>
               </tr>
@@ -128,7 +128,7 @@ function MrpVendorDrilldown({ group, productionBatches }: { group: MrpGroup; pro
     <div className="flex flex-col gap-2">
       {selectedRows && vendors.length > 1 && (
         <button onClick={() => setSelected(null)} className="self-start font-sans text-[11.5px] font-semibold text-action-primary underline">
-          ← Ganti vendor ({vendors.length} vendor mengerjakan MRP ini)
+          ← Ganti vendor ({vendors.length} vendor mengerjakan PO ini)
         </button>
       )}
       {!selectedRows ? (
@@ -204,6 +204,7 @@ export default function ProduksiMaterialStatusPage() {
       key: "status",
       label: "Status",
       default: true,
+      align: "center",
       render: (g) => {
         const statuses = Array.from(new Set(g.rows.map((r) => r.fullStatus)));
         if (statuses.length > 1) return <span className="font-sans text-[11px] text-text-muted">Campuran</span>;
@@ -223,15 +224,15 @@ export default function ProduksiMaterialStatusPage() {
     >
       <DataTable
         gridScroll
-        title="MRP dengan PO material"
+        title="PO material"
         subtitle="Klik baris untuk pilih vendor, lalu lihat PO material & rincian warna/lengan"
         columns={columns}
         rows={rows}
         keyOf={(g) => g.mrpId}
-        firstColumnLabel="No. MRP"
+        firstColumnLabel="No. PO"
         firstColumnRender={(g) => <span className="font-mono">{g.mrpId}</span>}
         renderExpanded={(g) => <MrpVendorDrilldown group={g} productionBatches={productionBatches} />}
-        filterDefs={[{ label: "No MRP", options: Array.from(new Set(rows.map((g) => g.mrpId))), test: (g, v) => g.mrpId === v }]}
+        filterDefs={[{ label: "No. PO", options: Array.from(new Set(rows.map((g) => g.mrpId))), test: (g, v) => g.mrpId === v }]}
         emptyText="Belum ada PO material."
       />
     </AppShell>

@@ -1,9 +1,10 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Factory, Layers, Palette } from "lucide-react";
 import { AppShell } from "@/components/shell/app-shell";
 import { StatusPill } from "@/components/ui/status-pill";
+import { KpiCard } from "@/components/ui/kpi-card";
 import { SidePanel } from "@/components/ui/side-panel";
 import { Tabs } from "@/components/ui/tabs";
 import { DataTable, aggSum, type ColumnDef } from "@/components/mrp/data-table";
@@ -48,9 +49,11 @@ type DeadlineInfo = { deadline: string | undefined; daysLeft: number | null };
  *  baris Total biru). */
 const TB = {
   wrap: "overflow-x-auto rounded-md border border-[#CBD5DF] bg-white",
+  /** Tabel di panel samping (owner 2026-12-19): hanya tabelnya yang menggulung (atas-bawah dan kanan-kiri), judul kolom tetap menempel di atas. */
+  scroll: "max-h-[calc(100vh-430px)] min-h-[240px] overflow-auto rounded-md border border-[#CBD5DF] bg-white",
   table: "w-full border-collapse font-sans text-[11.5px] text-[#31414F]",
   head: "bg-[#0E1525] text-[10px] font-semibold uppercase tracking-wider text-white",
-  th: "whitespace-nowrap border-r border-[#334155] px-3 py-2.5 font-semibold last:border-r-0",
+  th: "sticky top-0 z-10 whitespace-nowrap border-r border-[#334155] bg-[#0E1525] px-3 py-2.5 font-semibold last:border-r-0",
   td: "border-b border-r border-[#CBD5DF] px-3 py-2 last:border-r-0",
   foot: "bg-info-bg font-semibold text-info-fg",
   tf: "whitespace-nowrap border-r border-t-2 border-r-[#CBD5DF] border-t-accent-blue px-3 py-2 last:border-r-0",
@@ -128,9 +131,24 @@ function poSelesai(po: MaklonPO, maklonPOs: MaklonPO[]): boolean {
   return maklonPOs.some((x) => x.mrpId === po.mrpId && x.vendorProduksi === po.vendorProduksi && x.closedAt);
 }
 
+/** Label status PO dalam bahasa Indonesia untuk modul Produksi (owner 2026-12-19). Hanya tampilan: status yang tersimpan dan badge di modul lain tidak berubah. */
+const STATUS_PO_INDONESIA: Record<string, string> = {
+  "WAITING APPROVAL": "MENUNGGU PERSETUJUAN",
+  "WAITING MATERIAL": "MENUNGGU BAHAN",
+  "PARTIAL WAITING MATERIAL": "SEBAGIAN MENUNGGU BAHAN",
+  PRODUCTION: "PRODUKSI",
+  "PARTIAL PRODUCTION": "SEBAGIAN PRODUKSI",
+  DELIVERY: "PENGIRIMAN",
+  INVOICE: "TAGIHAN",
+  PAID: "DIBAYAR",
+  "FULLY PAID": "LUNAS",
+};
+
 /** Status PO di Monitoring: berhenti di SELESAI, tidak diteruskan ke tahap tagihan / pembayaran. */
 function poStatusBadge(po: MaklonPO, maklonPOs: MaklonPO[], vendorInvoices: ReturnType<typeof useMrpStore.getState>["vendorInvoices"]) {
-  return poSelesai(po, maklonPOs) ? { label: "SELESAI", tone: "success" as const } : maklonPoBadgeWithApproval(po, vendorInvoices);
+  if (poSelesai(po, maklonPOs)) return { label: "SELESAI", tone: "success" as const };
+  const badge = maklonPoBadgeWithApproval(po, vendorInvoices);
+  return { ...badge, label: STATUS_PO_INDONESIA[badge.label] ?? badge.label };
 }
 
 function statusFor(finishGood: number, cuttingOrTarget: number, hasStarted: boolean, info: DeadlineInfo, selesai = false): { label: string; tone: "neutral" | "info" | "warning" | "success" | "danger" } {
@@ -291,7 +309,7 @@ function RollDetailModal({ title, rolls, onClose }: { title: string; rolls: Roll
                 <th className="px-3 py-2 text-right">Gramasi (gsm)</th>
                 <th className="px-3 py-2 text-left">Setting</th>
                 <th className="px-3 py-2 text-left">Mulai resting</th>
-                <th className="px-3 py-2 text-left">Status</th>
+                <th className="px-3 py-2 text-center">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -302,7 +320,7 @@ function RollDetailModal({ title, rolls, onClose }: { title: string; rolls: Roll
                   <td className="px-3 py-2 text-right font-mono">{r.gramasi > 0 ? r.gramasi.toLocaleString("id-ID", { maximumFractionDigits: 2 }) : <span className="text-text-muted">—</span>}</td>
                   <td className="px-3 py-2">{r.setting || <span className="text-text-muted">—</span>}</td>
                   <td className="px-3 py-2 font-mono text-text-muted">{r.restingAt ? formatDate(r.restingAt.slice(0, 10)) : "—"}</td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-2 text-center">
                     <StatusPill tone={tone(r.status)}>{r.status}</StatusPill>
                   </td>
                 </tr>
@@ -316,6 +334,17 @@ function RollDetailModal({ title, rolls, onClose }: { title: string; rolls: Roll
           </table>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Tiga kartu ringkasan di atas tabel panel vendor (owner 2026-12-19): angka utama (total produksi / total roll), jumlah warna, dan jumlah kategori. */
+function KartuRingkasan({ utamaLabel, utama, utamaSub, jumlahWarna, kategori }: { utamaLabel: string; utama: string; utamaSub: string; jumlahWarna: number; kategori: string[] }) {
+  return (
+    <div className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
+      <KpiCard label={utamaLabel} value={utama} sub={utamaSub} accent="teal" icon={Factory} />
+      <KpiCard label="Jumlah Warna" value={jumlahWarna} sub="warna berbeda di PO ini" accent="purple" icon={Palette} />
+      <KpiCard label="Jumlah Kategori" value={kategori.length} sub={kategori.length > 0 ? kategori.join(" · ") : "—"} accent="orange" icon={Layers} />
     </div>
   );
 }
@@ -359,6 +388,9 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
     { target: 0, cutting: 0, finishGood: 0, reject: 0, rework: 0, rollReceived: 0, rollTotal: 0 }
   );
 
+  const jumlahWarna = new Set(Array.from(groups.values()).map((g) => g.warna)).size;
+  const kategoriList = Array.from(new Set(Array.from(groups.values()).map((g) => itemKategoriLabel(po.mrpId, g.warna, g.lengan as Lengan, mrpDetails)))).sort((a, b) => a.localeCompare(b, "id"));
+
   function toggle(key: string) {
     setOpenGroups((prev) => {
       const next = new Set(prev);
@@ -369,9 +401,17 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
   }
 
   return (
-    <div className={TB.wrap}>
+    <div className="flex flex-col gap-3">
+      <KartuRingkasan
+        utamaLabel="Total Produksi"
+        utama={`${formatPcs(totals.finishGood)} pcs`}
+        utamaSub={`Finish Good dari hasil cutting ${formatPcs(totals.cutting)} pcs (${persenFg(totals.finishGood, totals.cutting)})`}
+        jumlahWarna={jumlahWarna}
+        kategori={kategoriList}
+      />
+      <div className={TB.scroll}>
       {rows.length === 0 ? (
-        <div className="px-3 py-2 font-sans text-[11.5px] text-text-muted">Belum ada rencana Aduan Pola untuk vendor ini di MRP tsb.</div>
+        <div className="px-3 py-2 font-sans text-[11.5px] text-text-muted">Belum ada rencana Aduan Pola untuk vendor ini di PO tsb.</div>
       ) : (
         // Item 2026-09-18 (owner: "samakan panjang bar & posisi semua kolom, hilangkan teks
         // deskripsi, ganti jadi header tabel"): <table> HTML asli dipakai di sini (bukan grid/flex
@@ -389,7 +429,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               <th className={TB.th + " text-left"}>Deadline</th>
               <th className={TB.th + " text-left"}>Sisa Waktu</th>
               <th className={TB.th + " w-full text-left"}>Progres FG (dari hasil cutting aktual)</th>
-              <th className={TB.th + " text-right"}>Qty MRP</th>
+              <th className={TB.th + " text-right"}>Qty PO</th>
               <th className={TB.th + " text-right"} title="Hasil cutting aktual">Qty Target (Cutting)</th>
               <th className={TB.th + " text-right"} title="Finish Good">Qty Produksi</th>
               <th className={TB.th + " text-right"} title="Qty Produksi − Qty Target">Selisih</th>
@@ -397,7 +437,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
               <th className={TB.th + " text-right"}>Yield Cutting</th>
               <th className={TB.th + " text-left"}>Reject / Rework</th>
               <th className={TB.th + " text-right"}>Yield FG</th>
-              <th className={TB.th + " text-left"}>Status</th>
+              <th className={TB.th + " text-center"}>Status</th>
               <th className={TB.th}></th>
             </tr>
           </thead>
@@ -410,7 +450,6 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                 { target: 0, cutting: 0, finishGood: 0, reject: 0, rework: 0 }
               );
               const denom = s.cutting > 0 ? s.cutting : s.target;
-              const fgPct = s.cutting > 0 ? Math.min(100, (s.finishGood / s.cutting) * 100) : 0;
               const rollReceived = completedRollCountForColor(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, productionBatches);
               const rollTotal = totalRollCountForColor(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, invoices, productionBatches);
               const shifts = sizeShiftsForGroup(po.mrpId, po.vendorProduksi, g.warna, g.lengan as Lengan, productionBatches);
@@ -435,9 +474,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                       {info.daysLeft != null ? (info.daysLeft < 0 ? `${-info.daysLeft} hari lewat` : `${info.daysLeft} hari lagi`) : "—"}
                     </td>
                     <td className={TB.td + " w-full"}>
-                      <span className="relative block h-1.5 w-full min-w-[140px] overflow-hidden rounded-full bg-[#EEF0F3]">
-                        <span className="absolute inset-y-0 left-0 rounded-full bg-success" style={{ width: `${fgPct}%` }} />
-                      </span>
+                      <FgBar value={{ finishGood: s.finishGood, cutting: s.cutting }} />
                     </td>
                     <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>{formatPcs(s.target)}</td>
                     <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px]"}>{formatPcs(s.cutting)}</td>
@@ -460,7 +497,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
                       {s.rework > 0 && <span className="text-warning-fg">{formatPcs(s.rework)} rework</span>}
                     </td>
                     <td className={TB.td + " whitespace-nowrap text-right font-mono text-[11px] font-semibold"}>{persenFg(s.finishGood, s.cutting)}</td>
-                    <td className={TB.td + " whitespace-nowrap"}>
+                    <td className={TB.td + " whitespace-nowrap text-center"}>
                       <StatusPill tone={status.tone} className="flex-none">
                         {status.label}
                       </StatusPill>
@@ -545,6 +582,7 @@ function MaklonPoItemProgress({ po }: { po: MaklonPO }) {
           </tfoot>
         </table>
       )}
+      </div>
       {rollDetailKey && (
         <RollDetailModal
           title={`${rollDetailKey.replace("|", " · ")} · ${VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi} · ${po.mrpId}`}
@@ -620,22 +658,32 @@ function MaterialPerWarna({ po }: { po: MaklonPO }) {
   const sum = (f: (r: MaterialRow) => number) => rows.reduce((a, r) => a + f(r), 0);
   const num = TB.td + " whitespace-nowrap text-center font-mono";
   const numTotal = TB.tf + " text-center font-mono";
+  const jumlahWarna = new Set(rows.map((r) => r.warna)).size;
+  const kategoriList = Array.from(new Set(rows.map((r) => itemKategoriLabel(po.mrpId, r.warna, r.lengan, mrpDetails)))).sort((a, b) => a.localeCompare(b, "id"));
   return (
-    <div className={TB.wrap}>
+    <div className="flex flex-col gap-3">
+      <KartuRingkasan
+        utamaLabel="Total Roll"
+        utama={`${formatRoll(sum((r) => r.rollMrp))} roll`}
+        utamaSub={`${formatRoll(sum((r) => r.rollTiba))} tiba · ${formatRoll(sum((r) => r.masukProduksi))} masuk produksi`}
+        jumlahWarna={jumlahWarna}
+        kategori={kategoriList}
+      />
+      <div className={TB.scroll}>
       {rows.length === 0 ? (
-        <div className="px-3 py-2 font-sans text-[11.5px] text-text-muted">Belum ada rencana Aduan Pola untuk vendor ini di MRP tsb.</div>
+        <div className="px-3 py-2 font-sans text-[11.5px] text-text-muted">Belum ada rencana Aduan Pola untuk vendor ini di PO tsb.</div>
       ) : (
         <table className={TB.table}>
           <thead>
             <tr className={TB.head}>
               <th className={TB.th + " text-left"}>Warna / Lengan</th>
-              <th className={TB.th + " text-center"} title="Roll rencana MRP (Aduan Pola)">Roll MRP</th>
+              <th className={TB.th + " text-center"} title="Roll rencana PO (Aduan Pola)">Roll PO</th>
               <th className={TB.th + " text-center"} title="Sudah diterima vendor (Good Receive)">Roll Tiba</th>
-              <th className={TB.th + " text-center"} title="Roll MRP − Roll Tiba">Belum Tiba</th>
+              <th className={TB.th + " text-center"} title="Roll PO − Roll Tiba">Belum Tiba</th>
               <th className={TB.th + " text-center"} title="Sudah diresting atau dicutting">Masuk Produksi</th>
               <th className={TB.th + " text-center"}>Sudah Cutting</th>
               <th className={TB.th + " text-center"} title="Sudah tiba tapi belum diresting">Belum Diproduksi</th>
-              <th className={TB.th + " text-right"}>Keterangan</th>
+              <th className={TB.th + " text-center"}>Keterangan</th>
             </tr>
           </thead>
           <tbody>
@@ -650,8 +698,8 @@ function MaterialPerWarna({ po }: { po: MaklonPO }) {
                 <td className={num}>{formatRoll(r.masukProduksi)}</td>
                 <td className={num}>{formatRoll(r.sudahCutting)}</td>
                 <td className={num + (r.sisa > 0 ? " font-semibold text-warning-fg" : " text-text-muted")}>{formatRoll(r.sisa)}</td>
-                <td className={TB.td + " whitespace-nowrap text-right"}>
-                  <span className="inline-flex flex-col items-end gap-1 align-middle">
+                <td className={TB.td + " whitespace-nowrap text-center"}>
+                  <span className="inline-flex flex-col items-center gap-1 align-middle">
                     {alasanMaterial(r).map((a) => (
                       <StatusPill key={a.label} tone={a.tone} className="w-[170px] justify-center whitespace-nowrap border border-current/40">
                         {a.label}
@@ -676,6 +724,7 @@ function MaterialPerWarna({ po }: { po: MaklonPO }) {
           </tfoot>
         </table>
       )}
+      </div>
     </div>
   );
 }
@@ -816,7 +865,7 @@ function ItemListView({ pos }: { pos: MaklonPO[] }) {
       render: (r) => <span className="font-mono">{r.info.daysLeft == null ? "—" : r.info.daysLeft < 0 ? `${-r.info.daysLeft} hari lewat` : `${r.info.daysLeft} hari lagi`}</span>,
     },
     { key: "rr", label: "Reject / Rework", default: false, sortValue: (r) => r.reject + r.rework, render: (r) => `${r.reject > 0 ? `−${formatPcs(r.reject)} reject` : ""}${r.reject > 0 && r.rework > 0 ? " · " : ""}${r.rework > 0 ? `${formatPcs(r.rework)} rework` : ""}` || "—" },
-    { key: "status", label: "Status", default: true, sortValue: (r) => r.status.label, render: (r) => <StatusPill tone={r.status.tone}>{r.status.label}</StatusPill> },
+    { key: "status", label: "Status", default: true, align: "center", sortValue: (r) => r.status.label, render: (r) => <StatusPill tone={r.status.tone}>{r.status.label}</StatusPill> },
   ];
 
   const uniq = (f: (r: ItemRow) => string) => Array.from(new Set(rows.map(f))).sort((a, b) => a.localeCompare(b, "id", { numeric: true }));
@@ -829,16 +878,16 @@ function ItemListView({ pos }: { pos: MaklonPO[] }) {
         columns={columns}
         rows={rows}
         keyOf={(r) => r.key}
-        firstColumnLabel="No. MRP"
+        firstColumnLabel="No. PO"
         firstColumnRender={(r) => <span className="font-mono">{r.mrpId}</span>}
         firstColumnSortValue={(r) => r.mrpId}
         nowrap
         search={{
-          placeholder: "Cari no. order, MRP, vendor, kategori, warna, lengan…",
+          placeholder: "Cari no. order, PO, vendor, kategori, warna, lengan…",
           getText: (r) => [r.invoiceNos.join(" "), r.poId, r.mrpId, r.vendorName, r.kategori, r.warna, r.lengan].join(" "),
         }}
         filterDefs={[
-          { label: "No MRP", options: uniq((r) => r.mrpId), test: (r, v) => r.mrpId === v },
+          { label: "No. PO", options: uniq((r) => r.mrpId), test: (r, v) => r.mrpId === v },
           { label: "No. Order", options: Array.from(new Set(rows.flatMap((r) => r.invoiceNos))).sort((a, b) => a.localeCompare(b, "id", { numeric: true })), test: (r, v) => r.invoiceNos.includes(v) },
           { label: "Vendor", options: uniq((r) => r.vendorName), test: (r, v) => r.vendorName === v },
           { label: "Kategori", options: uniq((r) => r.kategori), test: (r, v) => r.kategori === v },
@@ -956,7 +1005,7 @@ function MrpVendorDrilldown({ group, progress, selectedPoId, onSelectPo }: { gro
           <thead>
             <tr className={TB.head}>
               <th className={TB.th + " text-left"}>Vendor</th>
-              <th className={TB.th + " text-center"}>Qty MRP</th>
+              <th className={TB.th + " text-center"}>Qty PO</th>
               <th className={TB.th + " text-center"} title="Hasil cutting aktual">Qty Target (Cutting)</th>
               <th className={TB.th + " text-center"} title="Finish Good">Qty Produksi</th>
               <th className={TB.th + " text-center"} title="Qty Produksi − Qty Target">Selisih</th>
@@ -1120,14 +1169,14 @@ export default function ProduksiMonitoringPage() {
       render: (g) => <span className="font-mono text-[11px]">{g.vendorPOs.length <= 2 ? g.vendorPOs.map((p) => p.id).join(", ") : `${g.vendorPOs.length} PO`}</span>,
     },
     { key: "vendorCount", label: "Vendor", default: true, align: "center", width: "14%", sortValue: vendorLabel, render: vendorLabel },
-    { key: "qty", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>), label: "Qty MRP", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), render: (g) => formatPcs(g.vendorPOs.reduce((a, p) => a + p.qty, 0)) + " pcs" },
+    { key: "qty", aggregate: aggSum((g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>), label: "Qty PO", default: true, align: "center", width: "16%", sortValue: (g) => g.vendorPOs.reduce((a, p) => a + p.qty, 0), render: (g) => formatPcs(g.vendorPOs.reduce((a, p) => a + p.qty, 0)) + " pcs" },
     {
       key: "qtyTarget",
       label: "Qty Target (Cutting)",
       default: true,
       align: "center",
       width: "16%",
-      info: { title: "Qty Target (Cutting)", body: "Hasil cutting aktual semua vendor di MRP ini. Roll yang belum dicutting belum terhitung. Persen progres = Qty Produksi dibagi Qty Target." },
+      info: { title: "Qty Target (Cutting)", body: "Hasil cutting aktual semua vendor di PO ini. Roll yang belum dicutting belum terhitung. Persen progres = Qty Produksi dibagi Qty Target." },
       sortValue: (g) => sumProgress(g.vendorPOs, poProgress).cutting,
       aggregate: aggSum((g) => sumProgress(g.vendorPOs, poProgress).cutting, (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>),
       render: (g) => formatPcs(sumProgress(g.vendorPOs, poProgress).cutting) + " pcs",
@@ -1138,7 +1187,7 @@ export default function ProduksiMonitoringPage() {
       default: true,
       align: "center",
       width: "16%",
-      info: { title: "Qty Produksi", body: "Jumlah Finish Good yang sudah diisi vendor, untuk semua vendor di MRP ini." },
+      info: { title: "Qty Produksi", body: "Jumlah Finish Good yang sudah diisi vendor, untuk semua vendor di PO ini." },
       sortValue: (g) => sumProgress(g.vendorPOs, poProgress).finishGood,
       aggregate: aggSum((g) => sumProgress(g.vendorPOs, poProgress).finishGood, (n) => <span className="font-semibold">{formatPcs(n) + " pcs"}</span>),
       render: (g) => formatPcs(sumProgress(g.vendorPOs, poProgress).finishGood) + " pcs",
@@ -1211,11 +1260,11 @@ export default function ProduksiMonitoringPage() {
       activeHref="/produksi/monitoring"
       breadcrumb={["Dashboard", "Monitoring Produksi"]}
       title="Monitoring Produksi"
-      subtitle={`${rows.length} MRP dengan PO vendor produksi — progres kirim & tagih, deadline & progres per item`}
+      subtitle={`${rows.length} PO dengan vendor produksi — progres kirim & tagih, deadline & progres per item`}
     >
       <div className="mb-3 inline-flex overflow-hidden rounded-md border border-[#CBD5DF] bg-white font-sans text-[12px] font-semibold">
         {([
-          ["mrp", "Per MRP (ringkas)"],
+          ["mrp", "Per PO (ringkas)"],
           ["item", "Per Item (cari & urutkan)"],
         ] as const).map(([k, label]) => (
           <button
@@ -1231,30 +1280,30 @@ export default function ProduksiMonitoringPage() {
       {view === "item" ? (
         <>
           <div className="mb-2 flex justify-end">
-            <ExportExcelButton pos={approved} fileName={`Monitoring-Produksi-${new Date().toISOString().slice(0, 10)}.xlsx`} label="⤓ Download Excel (semua MRP)" />
+            <ExportExcelButton pos={approved} fileName={`Monitoring-Produksi-${new Date().toISOString().slice(0, 10)}.xlsx`} label="⤓ Download Excel (semua PO)" />
           </div>
           <ItemListView pos={approved} />
         </>
       ) : (
         <DataTable
           gridScroll
-          title="MRP dengan PO vendor produksi"
+          title="PO dengan vendor produksi"
           titleOwnRow
           columns={columns}
           rows={rows}
           keyOf={(g) => g.mrpId}
-          headerActions={<ExportExcelButton pos={approved} fileName={`Monitoring-Produksi-${new Date().toISOString().slice(0, 10)}.xlsx`} label="⤓ Download Excel (semua MRP)" />}
-          firstColumnLabel="No. MRP"
+          headerActions={<ExportExcelButton pos={approved} fileName={`Monitoring-Produksi-${new Date().toISOString().slice(0, 10)}.xlsx`} label="⤓ Download Excel (semua PO)" />}
+          firstColumnLabel="No. PO"
           firstColumnRender={(g) => <span className="font-mono">{g.mrpId}</span>}
           firstColumnSortValue={(g) => g.mrpId}
           renderExpanded={(g) => <MrpVendorDrilldown group={g} progress={poProgress} selectedPoId={openPoId} onSelectPo={setOpenPoId} />}
           expandIn="row"
           singleExpand
           search={{
-            placeholder: "Cari no. order, MRP, vendor…",
+            placeholder: "Cari no. order, PO, vendor…",
             getText: (g) => [g.mrpId, ...g.vendorPOs.map((p) => `${p.id} ${VENDOR_PRODUKSI[p.vendorProduksi]?.name ?? p.vendorProduksi}`)].join(" "),
           }}
-          filterDefs={[{ label: "No MRP", options: Array.from(new Set(rows.map((g) => g.mrpId))), test: (g, v) => g.mrpId === v }]}
+          filterDefs={[{ label: "No. PO", options: Array.from(new Set(rows.map((g) => g.mrpId))), test: (g, v) => g.mrpId === v }]}
           emptyText="Belum ada PO vendor produksi yang disetujui Finance."
         />
       )}
@@ -1265,7 +1314,7 @@ export default function ProduksiMonitoringPage() {
             <Tabs
               items={[
                 { key: "produksi", label: "Produksi" },
-                { key: "material", label: "Material per Warna" },
+                { key: "material", label: "Material Bahan" },
               ]}
               active={panelTab}
               onChange={(k) => setPanelTab(k as "produksi" | "material")}

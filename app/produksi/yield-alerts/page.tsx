@@ -212,6 +212,7 @@ export default function ProduksiYieldAlertsPage() {
       key: "status",
       label: "Status",
       default: true,
+      align: "center",
       sortValue: (r) => (r.resolved ? 1 : 0),
       render: (r) => <StatusPill tone={r.resolved ? "success" : "warning"}>{r.resolved ? "Sudah ditindak" : "Belum ditindak"}</StatusPill>,
     },
@@ -276,17 +277,17 @@ export default function ProduksiYieldAlertsPage() {
         columns={columns}
         rows={rows}
         keyOf={(r) => r.batchId}
-        firstColumnLabel="No. MRP"
+        firstColumnLabel="No. PO"
         firstColumnRender={(r) => <span className="font-mono">{r.mrpId}</span>}
         firstColumnSortValue={(r) => r.mrpId}
         renderExpanded={(r) => <YieldDetail row={r} detail={mrpDetailFor(r.mrpId, mrpDetails)} poId={poOf(r)} kategori={kategoriOf(r)} />}
         fitExpanded
         search={{
-          placeholder: "Cari no. order, MRP, vendor, kategori, warna, kode aduan, code roll…",
+          placeholder: "Cari no. order, PO, vendor, kategori, warna, kode aduan, code roll…",
           getText: (r) => [poOf(r), r.mrpId, vendorName(r), kategoriOf(r), r.warna, r.lengan, kodeOf(r), r.codeRoll ?? ""].join(" "),
         }}
         filterDefs={[
-          { label: "No MRP", options: Array.from(new Set(rows.map((r) => r.mrpId))), test: (r, v) => r.mrpId === v },
+          { label: "No. PO", options: Array.from(new Set(rows.map((r) => r.mrpId))), test: (r, v) => r.mrpId === v },
           {
             label: "Vendor produksi",
             options: Array.from(new Set(rows.map(vendorName))),

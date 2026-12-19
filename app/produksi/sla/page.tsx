@@ -11,7 +11,7 @@ type Tab = "kendala" | "yield" | "aturan";
 
 /** SLA Produksi (owner 2026-11-16: "modul produksi kurang lebih sama namun detail ke SLA produksi"): kendala produksi dan pengiriman yang
  *  melewati SLA (roll diterima belum resting, resting belum cutting, cutting belum Done FG, Done FG belum dikirim, kiriman belum GR DC),
- *  yield per roll / MRP / vendor, dan daftar aturan SLA yang dipakai. Hanya baca. */
+ *  yield per roll / PO / vendor, dan daftar aturan SLA yang dipakai. Hanya baca. */
 export default function ProduksiSlaPage() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -28,8 +28,8 @@ export default function ProduksiSlaPage() {
         active={tab}
         onChange={(k) => setTab(k as Tab)}
       />
-      {tab === "kendala" && <OpsIssuesTable areas={["Produksi", "Pengiriman"]} gridScroll />}
-      {tab === "yield" && <RollYieldTable gridScroll />}
+      {tab === "kendala" && <OpsIssuesTable areas={["Produksi", "Pengiriman"]} gridScroll poLabel />}
+      {tab === "yield" && <RollYieldTable gridScroll poLabel />}
       {tab === "aturan" && (
         <DataTable<SlaRule>
           gridScroll

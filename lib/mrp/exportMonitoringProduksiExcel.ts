@@ -109,7 +109,7 @@ function styleBody(ws: Worksheet, firstRow: number, lastRow: number, cols: numbe
 
 function summarySheet(wb: Workbook, groups: MonitoringExportGroup[], allSizes: string[]) {
   const ws = wb.addWorksheet("Ringkasan", { views: [{ state: "frozen", xSplit: 4, ySplit: 3 }] });
-  const fixed = ["No. MRP", "Vendor", "Warna", "Lengan", "Deadline", "Sisa Waktu (hari)", "Status", "Roll Selesai", "Roll Total", "Target (pcs)", "Hasil Cutting", "Yield Cutting", "Finish Good", "Reject", "Rework", "Yield FG", "Alih Size"];
+  const fixed = ["No. PO", "Vendor", "Warna", "Lengan", "Deadline", "Sisa Waktu (hari)", "Status", "Roll Selesai", "Roll Total", "Target (pcs)", "Hasil Cutting", "Yield Cutting", "Finish Good", "Reject", "Rework", "Yield FG", "Alih Size"];
   const head = [...fixed, ...allSizes.map((s) => `FG ${s}`)];
   const cols = head.length;
 
@@ -190,7 +190,7 @@ function summarySheet(wb: Workbook, groups: MonitoringExportGroup[], allSizes: s
 
 function detailSheet(wb: Workbook, groups: MonitoringExportGroup[]) {
   const ws = wb.addWorksheet("Detail Size", { views: [{ state: "frozen", xSplit: 5, ySplit: 3 }] });
-  const head = ["No. MRP", "Vendor", "Warna", "Lengan", "Size", "Target (pcs)", "Hasil Cutting", "Finish Good", "Reject", "Rework", "Cutting − Target", "FG − Target", "Yield Cutting", "Yield FG", "Di Luar Rencana"];
+  const head = ["No. PO", "Vendor", "Warna", "Lengan", "Size", "Target (pcs)", "Hasil Cutting", "Finish Good", "Reject", "Rework", "Cutting − Target", "FG − Target", "Yield Cutting", "Yield FG", "Di Luar Rencana"];
   const cols = head.length;
 
   ws.mergeCells(1, 1, 1, 8);
@@ -245,7 +245,7 @@ const YIELD_FLAG_PCT = 99;
 function rollSheet(wb: Workbook, groups: MonitoringExportGroup[]) {
   const ws = wb.addWorksheet("Detail Roll", { views: [{ state: "frozen", xSplit: 5, ySplit: 3 }] });
   const head = [
-    "No. MRP", "Vendor", "Warna", "Lengan", "Code Roll", "Aduan Pola", "Status", "Mulai Resting",
+    "No. PO", "Vendor", "Warna", "Lengan", "Code Roll", "Aduan Pola", "Status", "Mulai Resting",
     "Berat Kotor (kg)", "Berat Bersih (kg)", "Selisih Berat (kg)", "Selisih Berat (%)", "Gramasi (gsm)", "Setting",
     "Target (pcs)", "Hasil Cutting", "Yield Cutting", "Berat Bersih / pcs (kg)", "Finish Good", "Alih Size", `Yield < ${YIELD_FLAG_PCT}%`,
   ];

@@ -19,7 +19,9 @@ type Preset = { nonce: number; filters: Record<string, string[]>; card: string }
 // ------------------------------------------------------------------------------------------------ Kendala SLA
 /** Daftar kendala operasional yang melewati SLA antar gate (lib/mrp/opsMonitor.ts). `areas` membatasi jenisnya (Produksi hanya Produksi +
  *  Pengiriman). Kartu = jumlah per jenis kendala, diklik = filter. */
-export function OpsIssuesTable({ areas, gridScroll }: { areas: OpsIssue["area"][]; gridScroll?: boolean }) {
+/** `poLabel`: nomor MRP ditampilkan sebagai "No. PO" (modul Produksi, owner 2026-12-19) dan kolom status/lewat SLA rata tengah. */
+export function OpsIssuesTable({ areas, gridScroll, poLabel }: { areas: OpsIssue["area"][]; gridScroll?: boolean; poLabel?: boolean }) {
+  const noMrp = poLabel ? "No. PO" : "No. MRP";
   const materialPOs = useMrpStore((s) => s.materialPOs);
   const invoices = useMrpStore((s) => s.invoices);
   const batches = useMrpStore((s) => s.productionBatches);
@@ -37,13 +39,13 @@ export function OpsIssuesTable({ areas, gridScroll }: { areas: OpsIssue["area"][
   const filterDefs: FilterDef<OpsIssue>[] = [
     { label: "Kendala", options: kinds, test: (r, v) => r.kendala === v },
     { label: "Area", options: areas.filter((a) => rows.some((r) => r.area === a)), test: (r, v) => r.area === v },
-    { label: "No. MRP", options: uniq(rows.map((r) => r.mrpId)).reverse(), test: (r, v) => r.mrpId === v },
+    { label: noMrp, options: uniq(rows.map((r) => r.mrpId)).reverse(), test: (r, v) => r.mrpId === v },
     { label: "Vendor", options: uniq(rows.map((r) => vendorName(r.vendorProduksi))), test: (r, v) => vendorName(r.vendorProduksi) === v },
     { label: "Supplier", options: uniq(rows.map((r) => r.supplier)), test: (r, v) => r.supplier === v },
     { label: "Lewat SLA", options: ["1-2 hari", "3-7 hari", "> 7 hari"], test: (r, v) => (v === "1-2 hari" ? r.lewat <= 2 : v === "3-7 hari" ? r.lewat >= 3 && r.lewat <= 7 : r.lewat > 7) },
   ];
   const columns: ColumnDef<OpsIssue>[] = [
-    { key: "mrp", label: "No. MRP", default: true, aggregate: aggSame((r) => r.mrpId), render: (r) => <span className="font-mono">{r.mrpId}</span> },
+    { key: "mrp", label: noMrp, default: true, aggregate: aggSame((r) => r.mrpId), render: (r) => <span className="font-mono">{r.mrpId}</span> },
     { key: "vendor", label: "Vendor", default: true, aggregate: aggSame((r) => vendorName(r.vendorProduksi)), render: (r) => vendorName(r.vendorProduksi) },
     { key: "supplier", label: "Supplier", default: false, render: (r) => r.supplier || "—" },
     { key: "warna", label: "Warna", default: true, render: (r) => <span title={r.warna}>{r.warna.length > 40 ? r.warna.slice(0, 40) + "…" : r.warna}</span> },
@@ -57,7 +59,7 @@ export function OpsIssuesTable({ areas, gridScroll }: { areas: OpsIssue["area"][
       key: "lewat",
       label: "Lewat SLA",
       default: true,
-      align: "right",
+      align: poLabel ? "center" : "right",
       sortValue: (r) => r.lewat,
       render: (r) => <StatusPill tone={r.lewat > 7 ? "danger" : r.lewat > 2 ? "warning" : "info"}>{`+${r.lewat} hari`}</StatusPill>,
     },
@@ -96,7 +98,7 @@ export function OpsIssuesTable({ areas, gridScroll }: { areas: OpsIssue["area"][
         filterDefs={filterDefs}
         filterPreset={preset}
         defaultGroupBy={["Kendala"]}
-        search={{ placeholder: "Cari MRP, vendor, supplier, warna, referensi…", getText: (r) => `${r.kendala} ${r.mrpId} ${vendorName(r.vendorProduksi)} ${r.supplier} ${r.warna} ${r.ref}` }}
+        search={{ placeholder: poLabel ? "Cari PO, vendor, supplier, warna, referensi…" : "Cari MRP, vendor, supplier, warna, referensi…", getText: (r) => `${r.kendala} ${r.mrpId} ${vendorName(r.vendorProduksi)} ${r.supplier} ${r.warna} ${r.ref}` }}
         onFilteredRows={(list) => setShown(new Set(list.map((r) => r.key)))}
         emptyText="Tidak ada kendala yang melewati SLA."
       />
@@ -107,7 +109,8 @@ export function OpsIssuesTable({ areas, gridScroll }: { areas: OpsIssue["area"][
 // ------------------------------------------------------------------------------------------------ Yield
 /** Yield per roll, dikelompokkan per MRP dan vendor (baris kelompok = yield tertimbang). Yield cutting = hasil cutting / target roll;
  *  yield FG = Finish Good / hasil cutting (roll yang sudah ditutup). */
-export function RollYieldTable({ gridScroll }: { gridScroll?: boolean } = {}) {
+export function RollYieldTable({ gridScroll, poLabel }: { gridScroll?: boolean; poLabel?: boolean } = {}) {
+  const noMrp = poLabel ? "No. PO" : "No. MRP";
   const batches = useMrpStore((s) => s.productionBatches);
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const rows = useMemo(() => buildRollYields(batches, mrpDetails), [batches, mrpDetails]);
@@ -122,14 +125,14 @@ export function RollYieldTable({ gridScroll }: { gridScroll?: boolean } = {}) {
   const yTone = (p: number | null) => (p == null ? "" : p < YIELD_ALERT_THRESHOLD_PCT ? "text-danger-fg" : "text-success-fg");
 
   const filterDefs: FilterDef<RollYieldRow>[] = [
-    { label: "No. MRP", options: uniq(rows.map((r) => r.mrpId)).reverse(), test: (r, v) => r.mrpId === v },
+    { label: noMrp, options: uniq(rows.map((r) => r.mrpId)).reverse(), test: (r, v) => r.mrpId === v },
     { label: "Vendor", options: uniq(rows.map((r) => vendorName(r.vendorProduksi))), test: (r, v) => vendorName(r.vendorProduksi) === v },
     { label: "Warna", options: uniq(rows.map((r) => r.warna)), test: (r, v) => r.warna === v },
     { label: "Yield cutting", options: [`< ${YIELD_ALERT_THRESHOLD_PCT}%`, `>= ${YIELD_ALERT_THRESHOLD_PCT}%`], test: (r, v) => (v.startsWith("<") ? below(r) : !below(r)) },
     { label: "Roll", options: ["Sudah ditutup", "Belum ditutup"], test: (r, v) => (v === "Sudah ditutup") === r.closed },
   ];
   const columns: ColumnDef<RollYieldRow>[] = [
-    { key: "mrp", label: "No. MRP", default: false, aggregate: aggSame((r) => r.mrpId), render: (r) => <span className="font-mono">{r.mrpId}</span> },
+    { key: "mrp", label: noMrp, default: false, aggregate: aggSame((r) => r.mrpId), render: (r) => <span className="font-mono">{r.mrpId}</span> },
     { key: "vendor", label: "Vendor", default: false, aggregate: aggSame((r) => vendorName(r.vendorProduksi)), render: (r) => vendorName(r.vendorProduksi) },
     { key: "warna", label: "Warna", default: true, aggregate: aggSame((r) => r.warna), render: (r) => `${r.warna} ${r.lengan === "PENDEK" ? "PDK" : "PJG"}` },
     { key: "gramasi", label: "Gramasi", default: false, align: "right", render: (r) => <span className="font-mono">{r.gramasi || "—"}</span> },
@@ -175,7 +178,7 @@ export function RollYieldTable({ gridScroll }: { gridScroll?: boolean } = {}) {
       <DataTable<RollYieldRow>
         gridScroll={gridScroll}
         title="Yield per roll"
-        subtitle="Kelompokkan per MRP atau vendor untuk yield per MRP / per vendor (baris kelompok = yield tertimbang)"
+        subtitle={poLabel ? "Kelompokkan per PO atau vendor untuk yield per PO / per vendor (baris kelompok = yield tertimbang)" : "Kelompokkan per MRP atau vendor untuk yield per MRP / per vendor (baris kelompok = yield tertimbang)"}
         columns={columns}
         rows={rows}
         keyOf={(r) => r.key}
@@ -183,8 +186,8 @@ export function RollYieldTable({ gridScroll }: { gridScroll?: boolean } = {}) {
         firstColumnRender={(r) => <span className="font-mono">{r.codeRoll || "—"}</span>}
         filterDefs={filterDefs}
         filterPreset={preset}
-        defaultGroupBy={["No. MRP", "Vendor"]}
-        search={{ placeholder: "Cari code roll, MRP, vendor, warna…", getText: (r) => `${r.codeRoll} ${r.mrpId} ${vendorName(r.vendorProduksi)} ${r.warna}` }}
+        defaultGroupBy={[noMrp, "Vendor"]}
+        search={{ placeholder: poLabel ? "Cari code roll, PO, vendor, warna…" : "Cari code roll, MRP, vendor, warna…", getText: (r) => `${r.codeRoll} ${r.mrpId} ${vendorName(r.vendorProduksi)} ${r.warna}` }}
         onFilteredRows={(list) => setShown(new Set(list.map((r) => r.key)))}
         emptyText="Belum ada roll yang dicutting."
       />

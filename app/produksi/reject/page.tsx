@@ -50,7 +50,7 @@ function RejectDetailTable({ po }: { po: MaklonPO }) {
   const rows: RejectRow[] = items.filter((r) => r.reject > 0 || r.rework > 0).map((r) => ({ warna: r.warna, lengan: r.lengan, size: r.size, reject: r.reject, rework: r.rework }));
 
   if (rows.length === 0) {
-    return <div className="rounded-md border border-[#E4E9EE] bg-white px-3 py-2 font-sans text-[11.5px] text-text-muted">Belum ada reject tercatat untuk vendor ini di MRP tsb.</div>;
+    return <div className="rounded-md border border-[#E4E9EE] bg-white px-3 py-2 font-sans text-[11.5px] text-text-muted">Belum ada reject tercatat untuk vendor ini di PO tsb.</div>;
   }
 
   return (
@@ -72,7 +72,9 @@ function RejectDetailTable({ po }: { po: MaklonPO }) {
               <span className="w-[110px] flex-none font-mono text-[11px] text-danger-fg">{formatPcs(r.reject)} reject</span>
               <span className="w-[110px] flex-none font-mono text-[11px] text-warning-fg">{formatPcs(r.rework)} rework</span>
               <span className="flex-1 font-mono text-[11px] font-semibold text-[#31414F]">{formatPcs(sisa)} sisa reject</span>
-              <StatusPill tone={sisa === 0 && r.reject > 0 ? "success" : sisa > 0 ? "danger" : "neutral"}>{sisa === 0 && r.reject > 0 ? "SEMUA DIREWORK" : sisa > 0 ? "PERLU REWORK" : "—"}</StatusPill>
+              <span className="flex w-[140px] flex-none justify-center">
+                <StatusPill tone={sisa === 0 && r.reject > 0 ? "success" : sisa > 0 ? "danger" : "neutral"}>{sisa === 0 && r.reject > 0 ? "SEMUA DIREWORK" : sisa > 0 ? "PERLU REWORK" : "—"}</StatusPill>
+              </span>
             </div>
           );
         })}
@@ -95,7 +97,7 @@ function MrpVendorDrilldown({ group }: { group: MrpGroup }) {
     <div className="flex flex-col gap-2">
       {selected && group.vendorPOs.length > 1 && (
         <button onClick={() => setSelectedId(null)} className="self-start font-sans text-[11.5px] font-semibold text-action-primary underline">
-          ← Ganti vendor ({group.vendorPOs.length} vendor mengerjakan MRP ini)
+          ← Ganti vendor ({group.vendorPOs.length} vendor mengerjakan PO ini)
         </button>
       )}
       {!selected ? (
@@ -165,6 +167,7 @@ export default function ProduksiRejectPage() {
       key: "status",
       label: "Status",
       default: true,
+      align: "center",
       render: (g) => (g.summary.reject === 0 ? <StatusPill tone="neutral">TIDAK ADA REJECT</StatusPill> : g.summary.sisa === 0 ? <StatusPill tone="success">SEMUA DIREWORK</StatusPill> : <StatusPill tone="danger">PERLU REWORK</StatusPill>),
     },
   ];
@@ -179,15 +182,15 @@ export default function ProduksiRejectPage() {
     >
       <DataTable
         gridScroll
-        title="MRP dengan PO vendor produksi"
+        title="PO dengan vendor produksi"
         subtitle="Diurutkan dari sisa reject terbanyak — klik baris untuk pilih vendor, lalu lihat rincian per warna/lengan/size"
         columns={columns}
         rows={rows}
         keyOf={(g) => g.mrpId}
-        firstColumnLabel="No. MRP"
+        firstColumnLabel="No. PO"
         firstColumnRender={(g) => <span className="font-mono">{g.mrpId}</span>}
         renderExpanded={(g) => <MrpVendorDrilldown group={g} />}
-        filterDefs={[{ label: "No MRP", options: Array.from(new Set(rows.map((g) => g.mrpId))), test: (g, v) => g.mrpId === v }]}
+        filterDefs={[{ label: "No. PO", options: Array.from(new Set(rows.map((g) => g.mrpId))), test: (g, v) => g.mrpId === v }]}
         emptyText="Belum ada PO vendor produksi yang disetujui Finance."
       />
     </AppShell>
