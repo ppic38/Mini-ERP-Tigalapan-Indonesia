@@ -408,6 +408,8 @@ export type ErpBatchState = {
   fg: Record<string, number>;
   /** Roll punya alih size atau hasil tambahan sisa kain: hasil cutting-nya TIDAK diubah lewat sheet (menyimpan ulang akan menghapus penanda itu). */
   hasShiftsOrExtras: boolean;
+  /** Size target roll ini (size baris Aduan Pola-nya). Hasil Cutting dari sheet di luar size ini ditahan. Kosong/tidak ada = tidak diperiksa. */
+  targetSizes?: string[];
 };
 export type ErpGroupMetaState = { groupKey: string; rejectMaterial: number | null; rejectProses: number | null; /** Sudah Selesai / Final Produksi. */ locked?: boolean };
 /** Satu roll yang sudah di-Resting dan dipindah ke baris Aduan Pola lain supaya sama dengan sheet. `label` = keterangan perpindahannya. */
@@ -427,7 +429,7 @@ export type ErpInvoiceRoll = {
   codeRoll: string | null;
 };
 /** Baris Aduan Pola vendor di MRP itu; `used` = jumlah roll yang sudah di-Resting ke baris ini. */
-export type ErpAduanRow = { id: string; kode: string; warna: string; lengan: string; qtyRoll: number; used: number };
+export type ErpAduanRow = { id: string; kode: string; warna: string; lengan: string; qtyRoll: number; used: number; /** Size baris ini (qty > 0). */ sizes?: string[] };
 export type ErpState = {
   batches: ErpBatchState[];
   metas: ErpGroupMetaState[];
@@ -597,7 +599,7 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
     }
     aduanUsed.set(pick.id, (aduanUsed.get(pick.id) ?? 0) + 1);
     moveLines.push({ batchId: batch.id, codeRoll: batch.codeRoll, aduanRowId: pick.id, label: `${row.codeRoll}: ${lenganText(batch.lengan)} ${batch.kode} → ${lenganText(pick.lengan)} ${pick.kode}` });
-    batchByKey.set(key, { ...batch, lengan: pick.lengan, kode: pick.kode, aduanRowId: pick.id });
+    batchByKey.set(key, { ...batch, lengan: pick.lengan, kode: pick.kode, aduanRowId: pick.id, targetSizes: pick.sizes });
   }
   const moveOps: SheetOp[] = moveLines.length > 0 ? [{ kind: "MOVE", label: `Pindah ${moveLines.length} roll (${moveLines.map((l) => l.label).join("; ")})`, mrpId: movers[0].row.mrpId, lines: moveLines }] : [];
 
@@ -651,7 +653,7 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
     g.labels.push(row.codeRoll);
     restGroups.set(row.waktuResting!, g);
     // Roll "virtual" untuk tahap Produksi di putaran yang sama.
-    batchByKey.set(key, { id: pendingBatchRef(row.mrpId, code), mrpId: row.mrpId, codeRoll: code, warna: roll.warna, lengan: pick.lengan, aduanRowId: pick.id, kode: pick.kode, restingAt: row.waktuResting!, cuttingAt: null, closed: false, cut: {}, fg: {}, hasShiftsOrExtras: false });
+    batchByKey.set(key, { id: pendingBatchRef(row.mrpId, code), mrpId: row.mrpId, codeRoll: code, warna: roll.warna, lengan: pick.lengan, aduanRowId: pick.id, kode: pick.kode, restingAt: row.waktuResting!, cuttingAt: null, closed: false, cut: {}, fg: {}, hasShiftsOrExtras: false, targetSizes: pick.sizes });
   }
   for (const [restingAt, g] of restGroups) {
     restOps.push({ kind: "REST", label: `Resting ${g.lines.length} roll (${g.labels.join(", ")})`, mrpId: g.mrpId, restingAt, lines: g.lines });
@@ -721,7 +723,13 @@ export function planSheetSync(sheet: ParsedSheet, erp: ErpState): SheetPlan {
         // Waktu cutting wajib (tanggal + jam) untuk hasil cutting BARU: durasi resting dan status tepat waktu dihitung dari situ, jadi tidak diganti waktu saat sinkron.
         // Roll yang sudah punya waktu cutting di ERP mempertahankan waktu itu (yang dikoreksi hanya qty).
         const cuttingAt = batch.cuttingAt ?? waktuCutting;
-        if (!cuttingAt) {
+        // Size di luar target roll ini (baris Aduan Pola-nya) ditahan: target per roll dan hasil cutting harus sama. Size yang sudah tersimpan di ERP tidak dipersoalkan.
+        const target = (batch.targetSizes ?? []).map((s) => s.toUpperCase());
+        const luarTarget = target.length === 0 ? [] : Object.keys(positive(sheetCut)).filter((s) => !target.includes(s.toUpperCase()) && !(s in batch.cut));
+        if (luarTarget.length > 0) {
+          cuttingHeld = true;
+          issues.push({ tab: SHEET_TAB_PRODUKSI, row: rows[0].row, message: `${label}: Hasil Cutting untuk size ${luarTarget.join(", ")} bukan target roll ini (target: ${batch.targetSizes!.join(", ")}). Baris ditahan: perbaiki size di sheet, atau minta PPIC mengubah rasio aduan kalau targetnya yang salah.` });
+        } else if (!cuttingAt) {
           cuttingHeld = true;
           issues.push({ tab: SHEET_TAB_PRODUKSI, row: rows[0].row, message: `${label}: Waktu Cutting wajib diisi (tanggal + jam) untuk hasil cutting baru. Baris ditahan sampai waktunya ada.` });
         } else if (!batch.cuttingAt && batch.restingAt && Date.parse(cuttingAt) < Date.parse(batch.restingAt)) {

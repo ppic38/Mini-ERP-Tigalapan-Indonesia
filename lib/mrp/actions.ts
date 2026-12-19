@@ -59,6 +59,7 @@ import { invoiceUsesSuratJalan, suratJalanActiveForMrp } from "../invoice-import
 import { normalizeProposal, validateProposal } from "./proposal";
 import { detachBatchExtras, normalizeExtras, persistBatchExtras, removeBatchExtras, saveBatchExtraFg } from "./cuttingExtras";
 import type { CuttingExtra, CuttingExtraStored, EkspedisiInvoice, EkspedisiOperan } from "./types";
+import { aduanKodeFromSizes, aduanKodeMatchesSizes } from "./sizeOrder";
 import {
   MRP_CHANGE_OPEN_STATUSES,
   PAID_ADDITION_DECIDER,
@@ -3051,6 +3052,7 @@ export async function updateBatchToCuttingAction(batchId: string, cuttingAt: str
     }
   }
 
+  await assertCuttingSizesInTarget(db, [{ id: batchId, code_roll: null }], { [batchId]: sizeQty }, {});
   const { error } = await db.from("production_batches").update({ cutting_at: cuttingAt }).eq("id", batchId);
   if (!error) await stampActor(db, "production_batches", [batchId], { cutting_by: actor.actorLabel });
   if (error) throw new Error(error.message);
@@ -3080,6 +3082,53 @@ export async function updateBatchToCuttingAction(batchId: string, cuttingAt: str
 }
 
 type SizeShift = { from: string; to: string; qty: number };
+
+/** Hasil cutting hanya boleh berisi size yang menjadi target roll itu (size baris Aduan Pola tempat roll di-Resting). Dikecualikan: size hasil alih size
+ *  (`to`) dan size yang sudah tersimpan di roll itu (data lama tidak ikut terkunci saat diedit). Kain sisa untuk baju lain dicatat sebagai hasil tambahan, bukan di sini.
+ *  Tanpa pemeriksaan ini, baris Aduan Pola yang isinya berubah (atau data dari spreadsheet) membuat hasil cutting menyimpang dari target tanpa ada yang tahu. */
+async function assertCuttingSizesInTarget(
+  db: ReturnType<typeof supabaseServer>,
+  batchRows: { id: string; code_roll: string | null }[],
+  sizeQtyByBatchId: Record<string, Record<string, number>>,
+  sizeShiftsByBatchId: Record<string, SizeShift[]>
+): Promise<void> {
+  const ids = batchRows.map((b) => b.id);
+  const { data: rolls, error } = await db.from("production_batches").select("id,aduan_row_id").in("id", ids);
+  if (error) throw new Error(error.message);
+  const rowIds = Array.from(new Set((rolls ?? []).map((r) => r.aduan_row_id as string).filter(Boolean)));
+  if (rowIds.length === 0) return;
+  const [targetRes, storedRes] = await Promise.all([
+    db.from("aduan_pola_sizes").select("aduan_row_id,size,qty").in("aduan_row_id", rowIds),
+    db.from("production_batch_sizes").select("production_batch_id,size,qty").in("production_batch_id", ids).gt("qty", 0),
+  ]);
+  if (targetRes.error) throw new Error(targetRes.error.message);
+  if (storedRes.error) throw new Error(storedRes.error.message);
+  const rowOf = new Map((rolls ?? []).map((r) => [r.id as string, r.aduan_row_id as string]));
+  const targetByRow = new Map<string, Set<string>>();
+  for (const s of targetRes.data ?? []) {
+    if (!(Number(s.qty) > 0)) continue;
+    const set = targetByRow.get(s.aduan_row_id as string) ?? new Set<string>();
+    set.add(String(s.size).trim().toUpperCase());
+    targetByRow.set(s.aduan_row_id as string, set);
+  }
+  for (const b of batchRows) {
+    const target = targetByRow.get(rowOf.get(b.id) ?? "");
+    if (!target || target.size === 0) continue; // baris tanpa size (data lama): tidak ada acuan, tidak diperiksa
+    const allowed = new Set(target);
+    for (const s of storedRes.data ?? []) if (s.production_batch_id === b.id) allowed.add(String(s.size).trim().toUpperCase());
+    for (const x of sizeShiftsByBatchId[b.id] ?? []) {
+      allowed.add(String(x.from).trim().toUpperCase());
+      allowed.add(String(x.to).trim().toUpperCase());
+    }
+    const outside = Object.entries(sizeQtyByBatchId[b.id] ?? {}).filter(([size, qty]) => Number(qty) > 0 && !allowed.has(size.trim().toUpperCase())).map(([size]) => size);
+    if (outside.length > 0) {
+      throw new Error(
+        `Roll ${b.code_roll || b.id}: size ${outside.join(", ")} bukan target roll ini (target: ${Array.from(target).join(", ")}). Hasil cutting hanya boleh diisi untuk size target. ` +
+          `Kalau kain sisa dipakai untuk baju lain, catat sebagai hasil tambahan; kalau rasio yang salah, minta PPIC mengubah rasio aduan.`
+      );
+    }
+  }
+}
 
 /** Validasi alih size sisa kain (owner 2026-10-04): hanya ke size LEBIH KECIL, qty bulat positif, pcs hasil
  *  alih harus benar-benar ada di hasil cutting size tujuan, dan total yang dialihkan dari satu size
@@ -3490,6 +3539,9 @@ async function updateBatchesToCuttingImpl(
     }
     if (meta) metaByGroup.set(groupKey, meta);
   }
+
+  // Size yang diisi harus size target roll itu (baris Aduan Pola-nya), supaya target per roll dan hasil cutting selalu sama.
+  await assertCuttingSizesInTarget(db, batchRows, sizeQtyByBatchId, sizeShiftsByBatchId);
 
   // Validasi alih size SEBELUM ada yang ditulis, supaya penolakan tidak meninggalkan data setengah jadi.
   for (const batchId of batchIds) {
@@ -10414,12 +10466,15 @@ async function loadErpStateForSheet(db: SupabaseClient, vendorId: string, mrpId:
     db.from("production_group_meta").select("group_key,reject_material_qty,reject_proses_qty,fg_confirmed_at,done_at").eq("vendor_produksi", vendorId).eq("mrp_id", mrpId),
     db.from("production_results").select("mrp_id,warna,lengan,note,production_result_sizes(size,qty)").eq("vendor_produksi", vendorId).eq("mrp_id", mrpId).eq("kind", "REJECT").like("note", "Rework %"),
     loadInvoiceRolls(db, vendorId, mrpId),
-    db.from("aduan_pola_rows").select("id,kode,warna,lengan,qty_roll").eq("vendor", vendorId).eq("mrp_id", mrpId),
+    db.from("aduan_pola_rows").select("id,kode,warna,lengan,qty_roll,aduan_pola_sizes(size,qty)").eq("vendor", vendorId).eq("mrp_id", mrpId),
   ]);
   if (batchRes.error) throw new Error(batchRes.error.message);
   if (metaRes.error) throw new Error(metaRes.error.message);
   if (reworkRes.error) throw new Error(reworkRes.error.message);
   if (aduanRes.error) throw new Error(aduanRes.error.message);
+  const sizesByAduan = new Map<string, string[]>(
+    (aduanRes.data ?? []).map((a) => [a.id as string, ((a.aduan_pola_sizes as { size: string; qty: number }[] | null) ?? []).filter((s) => Number(s.qty) > 0).map((s) => String(s.size))])
+  );
   const qtyMap = (rows: { size: string; qty: number }[] | null) => Object.fromEntries((rows ?? []).filter((r) => Number(r.qty) > 0).map((r) => [r.size as string, Number(r.qty)]));
   // Roll yang sudah masuk koli tidak boleh dipindah lewat sheet.
   const batchIds = (batchRes.data ?? []).map((b) => b.id as string);
@@ -10449,10 +10504,11 @@ async function loadErpStateForSheet(db: SupabaseClient, vendorId: string, mrpId:
       cut: qtyMap(b.production_batch_sizes as { size: string; qty: number }[] | null),
       fg: qtyMap(b.production_batch_fg_sizes as { size: string; qty: number }[] | null),
       hasShiftsOrExtras: (Array.isArray(b.size_shifts) && b.size_shifts.length > 0) || (Array.isArray(b.extra_results) && b.extra_results.length > 0),
+      targetSizes: sizesByAduan.get((b.aduan_row_id as string | null) ?? ""),
     }));
   const usedByAduan = new Map<string, number>();
   for (const b of batchRes.data ?? []) if (b.aduan_row_id) usedByAduan.set(b.aduan_row_id as string, (usedByAduan.get(b.aduan_row_id as string) ?? 0) + 1);
-  const aduanRows: ErpState["aduanRows"] = (aduanRes.data ?? []).map((a) => ({ id: a.id as string, kode: String(a.kode), warna: a.warna as string, lengan: a.lengan as string, qtyRoll: Number(a.qty_roll ?? 0), used: usedByAduan.get(a.id as string) ?? 0 }));
+  const aduanRows: ErpState["aduanRows"] = (aduanRes.data ?? []).map((a) => ({ id: a.id as string, kode: String(a.kode), warna: a.warna as string, lengan: a.lengan as string, qtyRoll: Number(a.qty_roll ?? 0), used: usedByAduan.get(a.id as string) ?? 0, sizes: sizesByAduan.get(a.id as string) }));
   const metas: ErpState["metas"] = (metaRes.data ?? []).map((m) => ({
     groupKey: m.group_key as string,
     rejectMaterial: m.reject_material_qty === null || m.reject_material_qty === undefined ? null : Number(m.reject_material_qty),
@@ -10478,13 +10534,15 @@ async function moveRestedBatchesImpl(mrpId: string, lines: MoveLine[]): Promise<
   const db = supabaseServer();
   const ids = lines.map((l) => l.batchId);
   const targetIds = Array.from(new Set(lines.map((l) => l.aduanRowId)));
-  const [batchRes, rowRes, koliRes, usedRes] = await Promise.all([
+  const [batchRes, rowRes, koliRes, usedRes, cutRes, targetSizeRes] = await Promise.all([
     db.from("production_batches").select("id,mrp_id,vendor_produksi,warna,lengan,code_roll,aduan_row_id,closed_at,fg_logged_snapshot").in("id", ids),
     db.from("aduan_pola_rows").select("id,vendor,mrp_id,kode,warna,lengan,qty_roll").in("id", targetIds),
     db.from("delivery_koli_items").select("source_batch_id").in("source_batch_id", ids),
     db.from("production_batches").select("id,aduan_row_id,qty_roll").in("aduan_row_id", targetIds),
+    db.from("production_batch_sizes").select("production_batch_id,size,qty").in("production_batch_id", ids).gt("qty", 0),
+    db.from("aduan_pola_sizes").select("aduan_row_id,size,qty").in("aduan_row_id", targetIds).gt("qty", 0),
   ]);
-  for (const res of [batchRes, rowRes, koliRes, usedRes]) if (res.error) throw new Error(res.error.message);
+  for (const res of [batchRes, rowRes, koliRes, usedRes, cutRes, targetSizeRes]) if (res.error) throw new Error(res.error.message);
   const batches = new Map((batchRes.data ?? []).map((b) => [b.id as string, b]));
   const targets = new Map((rowRes.data ?? []).map((r) => [r.id as string, r]));
   if ((koliRes.data ?? []).length > 0) throw new Error("Ada roll yang sudah masuk koli pengiriman -- tidak bisa dipindah.");
@@ -10494,6 +10552,12 @@ async function moveRestedBatchesImpl(mrpId: string, lines: MoveLine[]): Promise<
     if (!b || !t) throw new Error("Roll atau baris Aduan Pola tidak ditemukan -- muat ulang lalu sinkron lagi.");
     if (b.vendor_produksi !== actor.vendorId || t.vendor !== actor.vendorId || t.mrp_id !== b.mrp_id || t.warna !== b.warna) throw new Error("Baris Aduan Pola tujuan tidak cocok dengan roll ini.");
     if (b.closed_at) throw new Error(`Roll ${b.code_roll} sudah ditutup (Tutup Roll) -- tidak bisa dipindah.`);
+    // Roll yang sudah dicutting tidak boleh pindah ke baris yang size-nya tidak memuat hasil cuttingnya: target per roll dan hasil cutting harus tetap sama.
+    const sizeTujuan = new Set((targetSizeRes.data ?? []).filter((s) => s.aduan_row_id === t.id).map((s) => String(s.size).trim().toUpperCase()));
+    const luar = (cutRes.data ?? []).filter((s) => s.production_batch_id === b.id && !sizeTujuan.has(String(s.size).trim().toUpperCase())).map((s) => String(s.size));
+    if (sizeTujuan.size > 0 && luar.length > 0) {
+      throw new Error(`Roll ${b.code_roll} sudah dicutting dengan size ${luar.join(", ")} yang tidak ada di baris tujuan ${t.kode} (${Array.from(sizeTujuan).join(", ")}) -- tidak bisa dipindah.`);
+    }
     const groupKeys = [`${b.mrp_id}|${b.warna}|${b.lengan}`, `${b.mrp_id}|${b.warna}|${t.lengan}`];
     const { data: metas, error: metaErr } = await db.from("production_group_meta").select("fg_confirmed_at,done_at").eq("vendor_produksi", actor.vendorId).in("group_key", groupKeys);
     if (metaErr) throw new Error(metaErr.message);
@@ -11326,16 +11390,19 @@ async function applyRasioChange(db: SupabaseClient, mrpId: string, p: RasioPaylo
       if (sizes.length > 0) mustWrite(await db.from("aduan_pola_sizes").insert(sizes.map((s) => ({ aduan_row_id: rowId, size: s.size, qty: s.qty }))), "Gagal menulis ukuran aduan baru");
     };
     undo.push(async () => {
-      await db.from("aduan_pola_rows").update({ qty_roll: origDb.qty_roll, qty: origDb.qty, rib_allocated_roll: origDb.rib_allocated_roll, lengan_group_id: origDb.lengan_group_id, lengan: origDb.lengan }).eq("id", orig.id);
+      await db.from("aduan_pola_rows").update({ qty_roll: origDb.qty_roll, qty: origDb.qty, rib_allocated_roll: origDb.rib_allocated_roll, lengan_group_id: origDb.lengan_group_id, lengan: origDb.lengan, kode: orig.kode }).eq("id", orig.id);
       await db.from("aduan_pola_sizes").delete().eq("aduan_row_id", orig.id);
       if (orig.sizes.length > 0) await db.from("aduan_pola_sizes").insert(orig.sizes.map((s) => ({ aduan_row_id: orig.id, size: s.size, qty: s.qty })));
     });
     const idx = afterRows.findIndex((a) => a.id === orig.id);
+    // Kode aduan mengikuti isi size: kalau rasio baru memakai size lain, kode lama (mis. "M-XL") tidak boleh tersisa di baris yang berisi M, L, XL.
+    const sizeBaru = split.moved.sizes.filter((s) => s.qty > 0).map((s) => s.size);
+    const kodeBaru = aduanKodeMatchesSizes(orig.kode, sizeBaru) ? orig.kode : aduanKodeFromSizes(sizeBaru);
     if (split.keep === null) {
       // Seluruh roll yang tersisa memakai rasio baru: baris asli ditulis ulang.
-      mustWrite(await db.from("aduan_pola_rows").update({ qty: sumQty(split.moved.sizes), ...(moves ? { lengan: tujuan, lengan_group_id: targetGroupId } : {}) }).eq("id", orig.id), "Gagal memperbarui aduan pola");
+      mustWrite(await db.from("aduan_pola_rows").update({ qty: sumQty(split.moved.sizes), kode: kodeBaru, ...(moves ? { lengan: tujuan, lengan_group_id: targetGroupId } : {}) }).eq("id", orig.id), "Gagal memperbarui aduan pola");
       await rewriteSizes(orig.id, split.moved.sizes);
-      afterRows[idx] = { ...orig, lengan: tujuan, lenganGroupId: targetGroupId, sizes: split.moved.sizes, qty: sumQty(split.moved.sizes) };
+      afterRows[idx] = { ...orig, kode: kodeBaru, lengan: tujuan, lenganGroupId: targetGroupId, sizes: split.moved.sizes, qty: sumQty(split.moved.sizes) };
     } else {
       const newId = await nextReadableId("AD");
       const rib = origDb.rib_allocated_roll == null ? null : Number(origDb.rib_allocated_roll);
@@ -11345,14 +11412,14 @@ async function applyRasioChange(db: SupabaseClient, mrpId: string, p: RasioPaylo
         await db.from("aduan_pola_rows").delete().eq("id", newId);
       });
       mustWrite(
-        await db.from("aduan_pola_rows").insert({ id: newId, lengan_group_id: targetGroupId, mrp_id: mrpId, warna: orig.warna, lengan: tujuan, kode: orig.kode, qty_roll: split.moved.qtyRoll, qty: sumQty(split.moved.sizes), vendor: orig.vendor, rib_allocated_roll: ribMoved }),
+        await db.from("aduan_pola_rows").insert({ id: newId, lengan_group_id: targetGroupId, mrp_id: mrpId, warna: orig.warna, lengan: tujuan, kode: kodeBaru, qty_roll: split.moved.qtyRoll, qty: sumQty(split.moved.sizes), vendor: orig.vendor, rib_allocated_roll: ribMoved }),
         "Gagal membuat baris aduan baru"
       );
       mustWrite(await db.from("aduan_pola_sizes").insert(split.moved.sizes.map((s) => ({ aduan_row_id: newId, size: s.size, qty: s.qty }))), "Gagal menulis ukuran aduan baru");
       mustWrite(await db.from("aduan_pola_rows").update({ qty_roll: split.keep.qtyRoll, qty: sumQty(split.keep.sizes), rib_allocated_roll: ribKeep }).eq("id", orig.id), "Gagal memperbarui aduan pola");
       await rewriteSizes(orig.id, split.keep.sizes);
       afterRows[idx] = { ...orig, qtyRoll: split.keep.qtyRoll, sizes: split.keep.sizes, qty: sumQty(split.keep.sizes), ribAllocatedRoll: ribKeep ?? undefined };
-      afterRows.push({ ...orig, id: newId, lengan: tujuan, lenganGroupId: targetGroupId, qtyRoll: split.moved.qtyRoll, sizes: split.moved.sizes, qty: sumQty(split.moved.sizes), ribAllocatedRoll: ribMoved ?? undefined });
+      afterRows.push({ ...orig, id: newId, kode: kodeBaru, lengan: tujuan, lenganGroupId: targetGroupId, qtyRoll: split.moved.qtyRoll, sizes: split.moved.sizes, qty: sumQty(split.moved.sizes), ribAllocatedRoll: ribMoved ?? undefined });
     }
     if (moves) {
       // Kebutuhan MRP per lengan ikut pindah: grup asal turun sebesar rasio LAMA roll itu, grup tujuan naik sebesar rasio baru.

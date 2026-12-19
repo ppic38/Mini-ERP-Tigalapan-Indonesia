@@ -19,3 +19,26 @@ export function compareSize(a: string, b: string): number {
 export function sortSizes(sizes: Iterable<string>): string[] {
   return Array.from(sizes).sort(compareSize);
 }
+
+/** Kode aduan dibuat dari isi size: size diurut kecil ke besar dan dipisah "-"; satu size saja menjadi pasangan ("L" -> "L-L"), sama dengan kode dari Excel PPIC. */
+export function aduanKodeFromSizes(sizes: Iterable<string>): string {
+  const list = sortSizes(new Set(Array.from(sizes, (s) => s.trim().toUpperCase()).filter(Boolean)));
+  if (list.length === 0) return "";
+  return list.length === 1 ? `${list[0]}-${list[0]}` : list.join("-");
+}
+
+/** Kode khusus (stok roll, langsung) bukan gabungan size, jadi tidak diperiksa terhadap isi size. */
+export function isSpecialAduanKode(kode: string): boolean {
+  return /^(STOK|LANGSUNG)/i.test(kode.trim());
+}
+
+/** Apakah kode aduan menyebut persis size yang ada di baris itu (urutan dan pengulangan seperti "L-L" tidak dipersoalkan). */
+export function aduanKodeMatchesSizes(kode: string, sizes: Iterable<string>): boolean {
+  if (isSpecialAduanKode(kode)) return true;
+  const fromKode = new Set(kode.split("-").map((s) => s.trim().toUpperCase()).filter(Boolean));
+  const fromSizes = new Set(Array.from(sizes, (s) => s.trim().toUpperCase()).filter(Boolean));
+  if (fromKode.size !== fromSizes.size) return false;
+  for (const s of fromSizes) if (!fromKode.has(s)) return false;
+  return true;
+}
+
