@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { AppShell } from "@/components/shell/app-shell";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -66,6 +66,8 @@ type PoRow = {
   supplier: string;
   totalRoll: number;
   waitingRoll: number;
+  /** Rincian warna roll yang sudah dipesan di PO tapi belum punya invoice supplier (PO.colorBreakdown dikurangi invoicedByColor). */
+  waitingByColor: { warna: string; lengan: Lengan; roll: number }[];
   invoices: InvoiceSub[];
 };
 
@@ -189,15 +191,31 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
 
   return (
     <div className="flex flex-col gap-2.5">
-      {group.pos.map((po) =>
-        po.invoices.length === 0 ? (
-          <div key={po.poId} className="rounded-md border border-[#E4E8EE] bg-white px-3 py-2 font-sans text-[11.5px] text-text-muted max-md:rounded-xl max-md:py-3 max-md:text-[13px]">
-            <span className="font-medium text-text-primary">{po.supplier}</span>
-            <span> — </span>
-            {po.waitingRoll} roll masih menunggu diinvoice supplier.
-          </div>
-        ) : (
-          po.invoices.map((inv) => {
+      {group.pos.map((po) => (
+        <Fragment key={po.poId}>
+          {/* Revisi 2026-12-21 (owner): roll yang sudah dipesan tapi belum ada nomor invoice supplier tetap tampil, juga
+              kalau PO itu sudah punya invoice lain (dulu hanya tampil kalau PO belum punya invoice sama sekali). */}
+          {po.waitingRoll > 0 && (
+            <div className="rounded-md border border-dashed border-[#E9C46A] bg-[#FFFBEB] px-3 py-2 font-sans text-[11.5px] text-[#31414F] max-md:rounded-xl max-md:py-3 max-md:text-[13px]">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusPill tone="warning">PROSES PESANAN</StatusPill>
+                <span className="font-medium text-text-primary">{po.supplier}</span>
+                <span className="text-text-muted">
+                  {formatDecimal(po.waitingRoll)} roll sedang diproses supplier, belum ada nomor invoice.
+                </span>
+              </div>
+              {po.waitingByColor.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-[11px] text-text-muted">
+                  {po.waitingByColor.map((c) => (
+                    <span key={c.warna + "|" + c.lengan}>
+                      {c.warna} · {c.lengan === "PANJANG" ? "Panjang" : "Pendek"}: <span className="font-semibold text-text-primary">{formatDecimal(c.roll)} roll</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {po.invoices.map((inv) => {
             const isOpen = openInvoiceId === inv.invoiceId;
             return (
               <div key={inv.invoiceId} className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white max-md:rounded-xl max-md:border-[#E5E7EB]">
@@ -231,9 +249,9 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                 )}
               </div>
             );
-          })
-        )
-      )}
+          })}
+        </Fragment>
+      ))}
     </div>
   );
 }
@@ -272,6 +290,9 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
       supplier: p.supplier,
       totalRoll: p.rollCount,
       waitingRoll: p.rollCount - p.invoicedRolls,
+      waitingByColor: p.colorBreakdown
+        .map((c) => ({ warna: c.warna, lengan: c.lengan, roll: c.rollCount - (p.invoicedByColor[c.warna + "|" + c.lengan] ?? 0) }))
+        .filter((c) => c.roll > 0.0001),
       invoices: invoiceSubs,
     };
   });
@@ -316,7 +337,8 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
     { key: "supplier", label: "Supplier", default: false, render: (r) => r.suppliers },
     // Owner 2026-12-11: jumlah roll MRP vs diterima vs diproduksi (diresting).
     { key: "totalRoll", label: "Jumlah roll MRP", default: true, align: "right", render: (r) => r.totalRoll + " roll" },
-    { key: "waitingRoll", label: "Belum diinvoice", default: false, align: "right", render: (r) => (r.waitingRoll > 0 ? r.waitingRoll + " roll" : "—") },
+    // Revisi 2026-12-21 (owner): roll yang masih proses pesanan (belum ada invoice supplier) ditampilkan default, tidak lagi tersembunyi.
+    { key: "waitingRoll", label: "Proses pesanan", default: true, align: "right", render: (r) => (r.waitingRoll > 0 ? formatDecimal(r.waitingRoll) + " roll" : "—") },
     { key: "rollDiterima", label: "Jumlah roll diterima", default: true, align: "right", render: (r) => r.rollDiterima },
     { key: "rollDiproduksi", label: "Jumlah roll diproduksi", default: true, align: "right", render: (r) => r.rollDiproduksi },
     { key: "targetPcs", label: "Target produksi (pcs)", default: true, align: "right", render: (r) => (r.targetPcs > 0 ? formatPcs(r.targetPcs) + " pcs" : "—") },
