@@ -185,6 +185,11 @@ function invoiceMaterialStatus(inv: InvoiceSub): MrpMaterialStatus {
   return mrpMaterialStatus(totalRoll, inv.rollDiterima, 0, [inv.status]);
 }
 
+/** Jumlah roll: bilangan bulat ditulis tanpa desimal ("2 roll", bukan "2,00 roll"). */
+function fmtRoll(n: number): string {
+  return Math.abs(n - Math.round(n)) < 0.0001 ? String(Math.round(n)) : formatDecimal(n);
+}
+
 // Rincian per invoice (owner 2026-12-11): nama supplier + No. invoice supplier + status invoice itu; nomor PO tidak ditampilkan.
 function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row }) {
   const [openInvoiceId, setOpenInvoiceId] = useState<string | null>(null);
@@ -195,26 +200,53 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
         <Fragment key={po.poId}>
           {/* Revisi 2026-12-21 (owner): roll yang sudah dipesan tapi belum ada nomor invoice supplier tetap tampil, juga
               kalau PO itu sudah punya invoice lain (dulu hanya tampil kalau PO belum punya invoice sama sekali). */}
-          {po.waitingRoll > 0 && (
-            <div className="rounded-md border border-dashed border-[#E9C46A] bg-[#FFFBEB] px-3 py-2 font-sans text-[11.5px] text-[#31414F] max-md:rounded-xl max-md:py-3 max-md:text-[13px]">
-              <div className="flex flex-wrap items-center gap-2">
-                <StatusPill tone="warning">PROSES PESANAN</StatusPill>
-                <span className="font-medium text-text-primary">{po.supplier}</span>
-                <span className="text-text-muted">
-                  {formatDecimal(po.waitingRoll)} roll sedang diproses supplier, belum ada nomor invoice.
-                </span>
+          {po.waitingRoll > 0 && (() => {
+            const waitKey = "wait-" + po.poId;
+            const isOpen = openInvoiceId === waitKey;
+            const warnaList = Array.from(new Set(po.waitingByColor.map((c) => c.warna)));
+            const rows = warnaList.map((warna) => {
+              const pendek = po.waitingByColor.filter((c) => c.warna === warna && c.lengan === "PENDEK").reduce((s, c) => s + c.roll, 0);
+              const panjang = po.waitingByColor.filter((c) => c.warna === warna && c.lengan === "PANJANG").reduce((s, c) => s + c.roll, 0);
+              return { warna, pendek, panjang, total: pendek + panjang };
+            });
+            const num = (n: number) => (n > 0 ? fmtRoll(n) : "—");
+            const cols = "grid-cols-[minmax(150px,1.6fr)_repeat(3,minmax(84px,1fr))]";
+            return (
+              <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white max-md:rounded-xl max-md:border-[#E5E7EB]">
+                <button
+                  type="button"
+                  onClick={() => setOpenInvoiceId(isOpen ? null : waitKey)}
+                  className="flex w-full flex-wrap items-center gap-2 bg-[#F2F4F7] px-3 py-1.5 text-left font-sans text-[11px] font-medium text-text-primary max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1.5 max-md:bg-[#F3F4F7] max-md:py-3 max-md:text-[13px]"
+                >
+                  {isOpen ? <ChevronDown className="h-3.5 w-3.5 flex-none text-text-muted max-md:hidden" /> : <ChevronRight className="h-3.5 w-3.5 flex-none text-text-muted max-md:hidden" />}
+                  <span className="max-md:col-start-1 max-md:row-start-1">{po.supplier}</span>
+                  <StatusPill tone="warning" className="max-md:col-start-1 max-md:row-start-3 max-md:justify-self-start">PROSES PESANAN</StatusPill>
+                  <span className="text-text-muted max-md:hidden">Menunggu invoice supplier</span>
+                  <span className="ml-auto font-mono text-text-muted max-md:col-start-2 max-md:row-start-1">{fmtRoll(po.waitingRoll)} roll</span>
+                </button>
+                {isOpen && rows.length > 0 && (
+                  <div className="border-t border-[#F1F4F7] px-3 py-2 max-md:hidden">
+                    <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white">
+                      <div className={"grid gap-x-2 bg-[#FAFBFC] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted " + cols}>
+                        <span>Warna</span>
+                        <span className="text-right">Roll (Lengan Pendek)</span>
+                        <span className="text-right">Roll (Lengan Panjang)</span>
+                        <span className="text-right">Total Roll</span>
+                      </div>
+                      {rows.map((r) => (
+                        <div key={r.warna} className={"grid gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F] " + cols}>
+                          <span className="font-medium">{r.warna}</span>
+                          <span className="text-right font-mono">{num(r.pendek)}</span>
+                          <span className="text-right font-mono">{num(r.panjang)}</span>
+                          <span className="text-right font-mono font-semibold">{num(r.total)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-              {po.waitingByColor.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-[11px] text-text-muted">
-                  {po.waitingByColor.map((c) => (
-                    <span key={c.warna + "|" + c.lengan}>
-                      {c.warna} · {c.lengan === "PANJANG" ? "Panjang" : "Pendek"}: <span className="font-semibold text-text-primary">{formatDecimal(c.roll)} roll</span>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+            );
+          })()}
           {po.invoices.map((inv) => {
             const isOpen = openInvoiceId === inv.invoiceId;
             return (
@@ -337,8 +369,7 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
     { key: "supplier", label: "Supplier", default: false, render: (r) => r.suppliers },
     // Owner 2026-12-11: jumlah roll MRP vs diterima vs diproduksi (diresting).
     { key: "totalRoll", label: "Jumlah roll MRP", default: true, align: "right", render: (r) => r.totalRoll + " roll" },
-    // Revisi 2026-12-21 (owner): roll yang masih proses pesanan (belum ada invoice supplier) ditampilkan default, tidak lagi tersembunyi.
-    { key: "waitingRoll", label: "Proses pesanan", default: true, align: "right", render: (r) => (r.waitingRoll > 0 ? formatDecimal(r.waitingRoll) + " roll" : "—") },
+    { key: "waitingRoll", label: "Belum diinvoice", default: false, align: "right", render: (r) => (r.waitingRoll > 0 ? fmtRoll(r.waitingRoll) + " roll" : "—") },
     { key: "rollDiterima", label: "Jumlah roll diterima", default: true, align: "right", render: (r) => r.rollDiterima },
     { key: "rollDiproduksi", label: "Jumlah roll diproduksi", default: true, align: "right", render: (r) => r.rollDiproduksi },
     { key: "targetPcs", label: "Target produksi (pcs)", default: true, align: "right", render: (r) => (r.targetPcs > 0 ? formatPcs(r.targetPcs) + " pcs" : "—") },
