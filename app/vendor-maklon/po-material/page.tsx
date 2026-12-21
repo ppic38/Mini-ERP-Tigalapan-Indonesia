@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { AppShell } from "@/components/shell/app-shell";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -14,10 +14,11 @@ import { seenPoKey, useMarkPoSeen } from "@/lib/shell/seen-po";
 // Revisi 2026-09-19: link Bukti PV & Bukti Bayar (revisi 2026-09-06) dicabut lagi dari halaman ini
 // -- owner: vendor produksi tidak perlu melihat lampiran PV/bukti bayar di PO Material Saya.
 
-/** Lencana status di halaman ini. Revisi 2026-10-12 (owner): status RECEIVING ditampilkan "GOOD RECEIPT" berwarna hijau (nama
- *  yang dikenal vendor, sama dengan menu Good Receive). Hanya tampilan portal vendor -- nilai status di data tidak berubah. */
+/** Lencana status di halaman ini. Revisi 2026-10-12 (owner): status RECEIVING ditampilkan hijau dengan nama yang dikenal vendor, sama
+ *  dengan menu Good Receive. Revisi 2026-12-21 (owner): tulisannya "GOOD RECEIVE" (bukan "GOOD RECEIPT") di modul vendor.
+ *  Hanya tampilan portal vendor -- nilai status di data tidak berubah. */
 function materialStatusBadge(status: string): { label: string; tone: "neutral" | "info" | "warning" | "success" | "danger" | "rework" | "active" | "locked" | "done" } {
-  if (status === "RECEIVING") return { label: "GOOD RECEIPT", tone: "success" };
+  if (status === "RECEIVING") return { label: "GOOD RECEIVE", tone: "success" };
   return invoiceBadge(status as RawMaterialInvoice["status"]);
 }
 
@@ -94,12 +95,12 @@ const STATUS_RANK = ["WAITING_INVOICE", "INVOICED", "PAID", "DELIVERY", "RECEIVI
 type MrpMaterialStatus = { label: string; tone: ReturnType<typeof materialStatusBadge>["tone"]; remark: string };
 
 /** Status 1 No. MRP (owner 2026-12-11): dibandingkan jumlah roll MRP vs roll yang sudah diterima. Ada yang diterima tapi belum semua = SEBAGIAN
- *  DITERIMA (kuning), semua diterima = GOOD RECEIPT (hijau). Belum ada yang diterima: tahap invoice PALING AWAL (yang masih ditunggu), bukan
- *  yang paling maju -- dulu satu invoice diterima membuat seluruh MRP tampil GOOD RECEIPT walau invoice lain masih INVOICED. */
+ *  DITERIMA (kuning), semua diterima = GOOD RECEIVE (hijau). Belum ada yang diterima: tahap invoice PALING AWAL (yang masih ditunggu), bukan
+ *  yang paling maju -- dulu satu invoice diterima membuat seluruh MRP tampil GOOD RECEIVE walau invoice lain masih INVOICED. */
 function mrpMaterialStatus(totalRoll: number, rollDiterima: number, waitingRoll: number, invoiceStatuses: string[]): MrpMaterialStatus {
   if (rollDiterima > 0) {
     return rollDiterima >= totalRoll
-      ? { label: "GOOD RECEIPT", tone: "success", remark: "Semua roll sudah diterima" }
+      ? { label: "GOOD RECEIVE", tone: "success", remark: "Semua roll sudah diterima" }
       : { label: "SEBAGIAN DITERIMA", tone: "warning", remark: `${rollDiterima} dari ${totalRoll} roll sudah diterima` };
   }
   const statuses = waitingRoll > 0 || invoiceStatuses.length === 0 ? ["WAITING_INVOICE", ...invoiceStatuses] : invoiceStatuses;
@@ -185,6 +186,15 @@ function invoiceMaterialStatus(inv: InvoiceSub): MrpMaterialStatus {
   return mrpMaterialStatus(totalRoll, inv.rollDiterima, 0, [inv.status]);
 }
 
+/** Urutan kartu (owner 2026-12-21): tahap paling awal dulu, good receive paling akhir. Tahap sesuai lencana yang tampil di kartu:
+ *  menunggu invoice / invoiced / paid / delivery -> sebagian diterima -> good receive. */
+function invoiceStageRank(inv: InvoiceSub): number {
+  const label = invoiceMaterialStatus(inv).label;
+  if (label === "GOOD RECEIVE") return 5;
+  if (label === "SEBAGIAN DITERIMA") return 4;
+  return Math.min(Math.max(STATUS_RANK.indexOf(inv.status), 0), 3);
+}
+
 /** Jumlah roll: bilangan bulat ditulis tanpa desimal ("2 roll", bukan "2,00 roll"). */
 function fmtRoll(n: number): string {
   return Math.abs(n - Math.round(n)) < 0.0001 ? String(Math.round(n)) : formatDecimal(n);
@@ -194,13 +204,20 @@ function fmtRoll(n: number): string {
 function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row }) {
   const [openInvoiceId, setOpenInvoiceId] = useState<string | null>(null);
 
+  // Revisi 2026-12-21 (owner): roll yang sudah dipesan tapi belum ada nomor invoice supplier tetap tampil (kartu PROSES PESANAN), juga
+  // kalau PO itu sudah punya invoice lain. Urutan kartu: dari tahap paling awal (proses pesanan) sampai paling akhir (good receive).
+  const items = group.pos
+    .flatMap((po) => [
+      ...(po.waitingRoll > 0 ? [{ kind: "wait" as const, po, rank: -1 }] : []),
+      ...po.invoices.map((inv) => ({ kind: "inv" as const, po, inv, rank: invoiceStageRank(inv) })),
+    ])
+    .sort((a, b) => a.rank - b.rank);
+
   return (
     <div className="flex flex-col gap-2.5">
-      {group.pos.map((po) => (
-        <Fragment key={po.poId}>
-          {/* Revisi 2026-12-21 (owner): roll yang sudah dipesan tapi belum ada nomor invoice supplier tetap tampil, juga
-              kalau PO itu sudah punya invoice lain (dulu hanya tampil kalau PO belum punya invoice sama sekali). */}
-          {po.waitingRoll > 0 && (() => {
+      {items.map((it) => {
+          if (it.kind === "wait") {
+            const po = it.po;
             const waitKey = "wait-" + po.poId;
             const isOpen = openInvoiceId === waitKey;
             const warnaList = Array.from(new Set(po.waitingByColor.map((c) => c.warna)));
@@ -212,7 +229,7 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
             const num = (n: number) => (n > 0 ? fmtRoll(n) : "—");
             const cols = "grid-cols-[minmax(150px,1.6fr)_repeat(3,minmax(84px,1fr))]";
             return (
-              <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white max-md:rounded-xl max-md:border-[#E5E7EB]">
+              <div key={waitKey} className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white max-md:rounded-xl max-md:border-[#E5E7EB]">
                 <button
                   type="button"
                   onClick={() => setOpenInvoiceId(isOpen ? null : waitKey)}
@@ -246,8 +263,8 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                 )}
               </div>
             );
-          })()}
-          {po.invoices.map((inv) => {
+          }
+          const { po, inv } = it;
             const isOpen = openInvoiceId === inv.invoiceId;
             return (
               <div key={inv.invoiceId} className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white max-md:rounded-xl max-md:border-[#E5E7EB]">
@@ -281,9 +298,7 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                 )}
               </div>
             );
-          })}
-        </Fragment>
-      ))}
+      })}
     </div>
   );
 }
