@@ -7,7 +7,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
 import { VendorAuthGuard } from "@/components/mrp/vendor-auth-guard";
 import { useMrpStore } from "@/lib/mrp/store";
-import { addDays, compareNewestFirst, formatDate, formatDecimal, invoiceBadge, mrpDetailFor } from "@/lib/mrp/derive";
+import { addDays, compareNewestFirst, formatDate, formatDecimal, formatPcs, invoiceBadge, mrpDetailFor } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import type { Lengan, RawMaterialInvoice } from "@/lib/mrp/types";
 import { seenPoKey, useMarkPoSeen } from "@/lib/shell/seen-po";
@@ -81,6 +81,8 @@ type Row = {
   rollDiterima: number;
   /** Roll yang sudah diresting (masuk produksi). */
   rollDiproduksi: number;
+  /** Target produksi (pcs): total qty PO Produksi vendor ini untuk MRP ini (PO awal + susulan). */
+  targetPcs: number;
   status: MrpMaterialStatus;
   pos: PoRow[];
 };
@@ -241,6 +243,7 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
   const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const invoices = useMrpStore((s) => s.invoices);
   const productionBatches = useMrpStore((s) => s.productionBatches);
+  const maklonPOs = useMrpStore((s) => s.maklonPOs);
 
   const myPOs = materialPOs.filter((p) => p.vendorProduksi === vendorId && (p.approved || p.earlyRelease) && p.status !== "CANCELLED");
   // Badge sidebar "PO Material Saya" hilang begitu halaman ini dibuka (lib/shell/seen-po.ts).
@@ -287,6 +290,8 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
       .filter((i) => i.mrpId === mrpId)
       .reduce((s, i) => s + Object.values(i.rollArrivals).reduce((n, list) => n + list.filter((r) => r != null).length, 0), 0);
     const rollDiproduksi = productionBatches.filter((b) => b.vendorProduksi === vendorId && b.mrpId === mrpId).reduce((s, b) => s + b.qtyRoll, 0);
+    // Target produksi = total qty PO Produksi vendor ini untuk MRP ini (sama dengan "total PO ... pcs" di Good Receive); PO susulan ikut dijumlah.
+    const targetPcs = maklonPOs.filter((p) => p.vendorProduksi === vendorId && p.mrpId === mrpId).reduce((s, p) => s + p.qty, 0);
     return {
       mrpId,
       poCount: pos.length,
@@ -296,6 +301,7 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
       waitingRoll,
       rollDiterima,
       rollDiproduksi,
+      targetPcs,
       status: mrpMaterialStatus(totalRoll, rollDiterima, waitingRoll, allInvoices.map((x) => x.status)),
       pos,
     };
@@ -313,6 +319,7 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
     { key: "waitingRoll", label: "Belum diinvoice", default: false, align: "right", render: (r) => (r.waitingRoll > 0 ? r.waitingRoll + " roll" : "—") },
     { key: "rollDiterima", label: "Jumlah roll diterima", default: true, align: "right", render: (r) => r.rollDiterima },
     { key: "rollDiproduksi", label: "Jumlah roll diproduksi", default: true, align: "right", render: (r) => r.rollDiproduksi },
+    { key: "targetPcs", label: "Target produksi (pcs)", default: true, align: "right", render: (r) => (r.targetPcs > 0 ? formatPcs(r.targetPcs) + " pcs" : "—") },
     { key: "status", label: "Status", default: true, render: (r) => <StatusPill tone={r.status.tone}>{r.status.label}</StatusPill> },
     { key: "remark", label: "Remark", default: false, render: (r) => r.status.remark },
     { key: "poCount", label: "Jumlah PO", default: false, align: "right", render: (r) => r.poCount },
