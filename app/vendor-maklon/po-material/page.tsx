@@ -54,6 +54,8 @@ type InvoiceSub = {
   /** Item tambahan (Rib/Kerah/Manset/dst) invoice ini, dipakai untuk kolom kg per warna. */
   addBuys: { item: string; warna: string; beratKg: number }[];
   roll: number;
+  /** Estimasi pcs produksi dari roll invoice ini (pcs per roll aduan warna·lengan x roll invoice). 0 = belum ada aduan. */
+  estPcs: number;
   /** Roll invoice ini yang sudah ditandai diterima di Good Receive. */
   rollDiterima: number;
   status: string;
@@ -69,6 +71,8 @@ type PoRow = {
   waitingRoll: number;
   /** Rincian warna roll yang sudah dipesan di PO tapi belum punya invoice supplier (PO.colorBreakdown dikurangi invoicedByColor). */
   waitingByColor: { warna: string; lengan: Lengan; roll: number }[];
+  /** Estimasi pcs dari roll yang masih menunggu invoice (rata-rata pcs per roll aduan vendor ini di MRP itu). */
+  waitingEstPcs: number;
   invoices: InvoiceSub[];
 };
 
@@ -239,7 +243,9 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                   <span className="max-md:col-start-1 max-md:row-start-1">{po.supplier}</span>
                   <StatusPill tone="warning" className="max-md:col-start-1 max-md:row-start-3 max-md:justify-self-start">PROSES PESANAN</StatusPill>
                   <span className="text-text-muted max-md:hidden">Menunggu invoice supplier</span>
-                  <span className="ml-auto font-mono text-text-muted max-md:col-start-2 max-md:row-start-1">{fmtRoll(po.waitingRoll)} roll</span>
+                  <span className="ml-auto font-mono text-text-muted max-md:col-start-2 max-md:row-start-1">
+                    {fmtRoll(po.waitingRoll)} roll{po.waitingEstPcs > 0 ? " · ≈ " + formatPcs(po.waitingEstPcs) + " pcs" : ""}
+                  </span>
                 </button>
                 {isOpen && rows.length > 0 && (
                   <div className="border-t border-[#F1F4F7] px-3 py-2 max-md:hidden">
@@ -287,7 +293,9 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                     {invoiceMaterialStatus(inv).label}
                   </StatusPill>
                   <span className="text-text-muted max-md:hidden">{invoiceMaterialStatus(inv).remark}</span>
-                  <span className="ml-auto font-mono text-text-muted max-md:col-start-2 max-md:row-start-1">{inv.roll} roll</span>
+                  <span className="ml-auto font-mono text-text-muted max-md:col-start-2 max-md:row-start-1">
+                    {inv.roll} roll{inv.estPcs > 0 ? " · ≈ " + formatPcs(inv.estPcs) + " pcs" : ""}
+                  </span>
                   {/* HP saja: tanggal delivery (di desktop ada di rincian invoice). */}
                   <span className="text-right font-sans text-[12px] text-text-muted md:hidden max-md:col-start-2 max-md:row-start-2">Delivery {formatDate(inv.deliveredAt)}</span>
                 </button>
@@ -315,6 +323,19 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
   useMarkPoSeen(seenPoKey(vendorId, "po-material"), myPOs.map((p) => p.id));
   const myInvoices = invoices.filter((i) => i.destinationVendor === vendorId);
 
+  // Estimasi pcs produksi per roll: qty aduan / roll aduan untuk warna·lengan itu (rumus yang sama dengan estimasi di Good Receive).
+  const aduanOfMrp = (mrpId: string) => mrpDetailFor(mrpId, mrpDetails)?.aduanRows.filter((a) => a.vendor === vendorId) ?? [];
+  const pcsPerRoll = (mrpId: string, warna: string, lengan: Lengan) => {
+    const rows = aduanOfMrp(mrpId).filter((a) => a.warna === warna && a.lengan === lengan);
+    const roll = rows.reduce((s, a) => s + a.qtyRoll, 0);
+    return roll > 0 ? rows.reduce((s, a) => s + a.qty, 0) / roll : 0;
+  };
+  const avgPcsPerRoll = (mrpId: string) => {
+    const rows = aduanOfMrp(mrpId);
+    const roll = rows.reduce((s, a) => s + a.qtyRoll, 0);
+    return roll > 0 ? rows.reduce((s, a) => s + a.qty, 0) / roll : 0;
+  };
+
   const poRows: (PoRow & { mrpId: string })[] = myPOs.map((p) => {
     const poInvoices = myInvoices.filter((i) => i.poId === p.id);
     const invoiceSubs: InvoiceSub[] = poInvoices.map((i) => {
@@ -324,6 +345,7 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
         addBuys: i.addBuys.map((b) => ({ item: b.item, warna: b.warna, beratKg: b.beratKg })),
         colorDetail: i.colorEntries.map((c) => ({ warna: c.warna, lengan: c.lengan, roll: c.rolls.length })),
         roll: i.qtyReady,
+        estPcs: Math.round(i.colorEntries.reduce((s, c) => s + c.rolls.length * pcsPerRoll(p.mrpId, c.warna, c.lengan), 0)),
         rollDiterima: Object.values(i.rollArrivals).reduce((n, list) => n + list.filter((r) => r != null).length, 0),
         status: i.status,
         deliveredAt: i.deliveredAt,
@@ -331,15 +353,21 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
         productionStart: i.productionStart,
       };
     });
+    const waitingByColor = p.colorBreakdown
+      .map((c) => ({ warna: c.warna, lengan: c.lengan, roll: c.rollCount - (p.invoicedByColor[c.warna + "|" + c.lengan] ?? 0) }))
+      .filter((c) => c.roll > 0.0001);
     return {
       poId: p.id,
       mrpId: p.mrpId,
       supplier: p.supplier,
       totalRoll: p.rollCount,
       waitingRoll: p.rollCount - p.invoicedRolls,
-      waitingByColor: p.colorBreakdown
-        .map((c) => ({ warna: c.warna, lengan: c.lengan, roll: c.rollCount - (p.invoicedByColor[c.warna + "|" + c.lengan] ?? 0) }))
-        .filter((c) => c.roll > 0.0001),
+      waitingByColor,
+      waitingEstPcs: Math.round(
+        waitingByColor.length > 0
+          ? waitingByColor.reduce((sum, c) => sum + c.roll * pcsPerRoll(p.mrpId, c.warna, c.lengan), 0)
+          : Math.max(0, p.rollCount - p.invoicedRolls) * avgPcsPerRoll(p.mrpId)
+      ),
       invoices: invoiceSubs,
     };
   });
