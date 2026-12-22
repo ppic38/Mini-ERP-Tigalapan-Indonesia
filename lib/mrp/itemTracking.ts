@@ -4,7 +4,7 @@ import { LT_CUTTING_KE_FG, LT_DEL_MAT_DEFAULT, LT_FG_KE_KIRIM, dayKey, ltDelMat,
 import { koliGrMap } from "./koliGr";
 import { compareText, compareTextNumeric } from "./textCompare";
 import type { WosKoliStatus } from "./wosStatusMap";
-import type { AduanPolaRow, DeliveryKoli, Lengan, MaterialPO, ProductionBatch, ProductionResult, RawMaterialInvoice, WarehouseReceipt } from "./types";
+import type { AduanPolaRow, DeliveryKoli, Lengan, MaterialPO, ProductionBatch, ProductionResult, RawMaterialInvoice, RollSafety, WarehouseReceipt } from "./types";
 
 /** Tracking Item (PPIC dan SCM, owner 2026-10-26): memantau SATU ITEM (warna + lengan + size, mis. "HITAM 24S PDK L"), bukan satu warna, dari rencana
  *  MRP sampai diterima gudang. Semua angka turunan dari data yang sudah ada:
@@ -892,6 +892,54 @@ export function stagesBefore(gate: TrackStage): TrackStage[] {
   return i <= 0 ? [] : (TRACK_STAGES.slice(0, i) as TrackStage[]);
 }
 
+/** Satu roll bahan di invoice yang belum di-resting. `mrpId` = MRP yang memakainya (MRP tujuan kalau roll stok dipindah PPIC),
+ *  `stage` = indeks MAT_STAGES (1 PV, 2 Paid, 3 Del Mat, 4 GR Mat). */
+export type InvoiceMatRoll = {
+  key: string;
+  mrpId: string;
+  originMrpId: string;
+  vendor: string;
+  warna: string;
+  lengan: Lengan;
+  codeRoll: string;
+  kg: number;
+  stage: number;
+  safety?: RollSafety;
+};
+
+export function unrestedInvoiceRolls(invoices: RawMaterialInvoice[], batchCodes: Set<string>, returned?: Set<string>): InvoiceMatRoll[] {
+  const out: InvoiceMatRoll[] = [];
+  for (const inv of invoices) {
+    if (inv.status === "WAITING_INVOICE") continue;
+    const awaiting = invoiceAwaitingPayment(inv);
+    for (const c of inv.colorEntries) {
+      const key = `${c.warna}|${c.lengan}`;
+      const arrivals = inv.rollArrivals[key] ?? [];
+      const receipts = inv.rollReceipts[key] ?? [];
+      c.rolls.forEach((kg, idx) => {
+        const rollKey = `${inv.id}|${c.warna}|${c.lengan}|${idx}`;
+        if (returned?.has(rollKey)) return;
+        const code = arrivals[idx]?.codeRoll || receipts[idx]?.codeRoll || c.codeRolls?.[idx] || "";
+        if (code && batchCodes.has(code)) return;
+        const safety = inv.rollSafety?.[key]?.[idx] ?? undefined;
+        out.push({
+          key: rollKey,
+          mrpId: safety?.targetMrpId || inv.mrpId,
+          originMrpId: inv.mrpId,
+          vendor: inv.destinationVendor,
+          warna: c.warna,
+          lengan: c.lengan,
+          codeRoll: code,
+          kg: receipts[idx]?.netKg || kg,
+          stage: awaiting ? 1 : arrivals[idx] ? 4 : inv.deliveredAt ? 3 : 2,
+          safety,
+        });
+      });
+    }
+  }
+  return out;
+}
+
 export function buildTrackLines(
   rows: AduanTrackRow[],
   ctx: { batches: ProductionBatch[]; invoices: RawMaterialInvoice[]; returned?: Set<string>; today: string }
@@ -901,24 +949,11 @@ export function buildTrackLines(
 
   // Roll invoice bahan yang belum menjadi roll produksi, per MRP x vendor tujuan x warna x lengan, per tahap material (indeks MAT_STAGES).
   const matByGroup = new Map<string, number[]>();
-  for (const inv of ctx.invoices) {
-    if (inv.status === "WAITING_INVOICE") continue;
-    const awaiting = invoiceAwaitingPayment(inv);
-    for (const c of inv.colorEntries) {
-      const key = `${c.warna}|${c.lengan}`;
-      const arrivals = inv.rollArrivals[key] ?? [];
-      const receipts = inv.rollReceipts[key] ?? [];
-      const gk = `${inv.mrpId}|${inv.destinationVendor}|${c.warna}|${c.lengan}`;
-      c.rolls.forEach((_, idx) => {
-        if (ctx.returned?.has(`${inv.id}|${c.warna}|${c.lengan}|${idx}`)) return;
-        const code = arrivals[idx]?.codeRoll || receipts[idx]?.codeRoll || c.codeRolls?.[idx] || "";
-        if (code && batchCodes.has(code)) return;
-        const st = awaiting ? 1 : arrivals[idx] ? 4 : inv.deliveredAt ? 3 : 2;
-        const arr = matByGroup.get(gk) ?? [0, 0, 0, 0, 0];
-        arr[st]++;
-        matByGroup.set(gk, arr);
-      });
-    }
+  for (const x of unrestedInvoiceRolls(ctx.invoices, batchCodes, ctx.returned)) {
+    const gk = `${x.mrpId}|${x.vendor}|${x.warna}|${x.lengan}`;
+    const arr = matByGroup.get(gk) ?? [0, 0, 0, 0, 0];
+    arr[x.stage]++;
+    matByGroup.set(gk, arr);
   }
 
   // Roll rencana (aduan yang belum di-resting) dibagi ke tahap material: roll paling maju lebih dulu, sisanya Wait PV.

@@ -11,6 +11,9 @@ import { estimateMrpHpp } from "@/lib/mrp/poHppEstimate";
 import { useHppContext } from "@/components/mrp/use-hpp-context";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { getWosKoliStatusAction, type WosKoliStatusResult } from "@/lib/mrp/wosStatusActions";
+import { Tabs } from "@/components/ui/tabs";
+import { MaterialTrackingPanel } from "@/components/mrp/material-tracking-panel";
+import { buildMaterialLines } from "@/lib/mrp/materialTracking";
 import { TRACK_STAGES, TRACK_STATUSES, buildAduanTracking, buildItemTracking, buildTrackLines, expandLinesByKoli, type TrackLine, type TrackStage } from "@/lib/mrp/itemTracking";
 import { returnedRollKeys } from "@/lib/mrp/flowStatus";
 import { exportTrackLinesExcel } from "@/lib/mrp/exportTrackLinesExcel";
@@ -80,18 +83,11 @@ export function ItemTrackingView() {
 
   // Penerimaan di DC dari WOS (tab ERP_INCOMING): dipakai bersama penerimaan Warehouse ERP untuk kolom Diterima DC.
   const [wos, setWos] = useState<WosKoliStatusResult | null>(null);
-  const [wosBusy, setWosBusy] = useState(false);
   useEffect(() => {
     void getWosKoliStatusAction().then((res) => {
       if (res.ok) setWos(res.data);
     });
   }, []);
-  async function refreshWos() {
-    setWosBusy(true);
-    const res = await getWosKoliStatusAction(true);
-    if (res.ok) setWos(res.data);
-    setWosBusy(false);
-  }
 
   const items = useMemo(
     () => buildItemTracking(mrpDetails, productionBatches, productionResults, deliveryKolis, warehouseReceipts, { invoices, wosByKoli: wos?.byKoli }),
@@ -101,6 +97,12 @@ export function ItemTrackingView() {
     const rs = buildAduanTracking(items, mrpDetails, productionBatches, deliveryKolis, warehouseReceipts, { wosByKoli: wos?.byKoli, invoices, results: productionResults, materialPOs });
     return buildTrackLines(rs, { batches: productionBatches, invoices, returned: returnedRollKeys(materialClaimHistory), today });
   }, [items, mrpDetails, productionBatches, deliveryKolis, warehouseReceipts, wos, invoices, productionResults, materialPOs, materialClaimHistory, today]);
+  // Tab Monitoring Pcs / Monitoring Material (owner 2026-12-22): data sama, satuan beda. Baris material hanya dihitung saat tabnya dibuka.
+  const [tab, setTab] = useState("pcs");
+  const materialLines = useMemo(
+    () => (tab === "material" ? buildMaterialLines(all, { invoices, batches: productionBatches, returned: returnedRollKeys(materialClaimHistory) }) : []),
+    [tab, all, invoices, productionBatches, materialClaimHistory]
+  );
   const skuOf = useMemo(() => skuItemNameLookup(itemSellingPrices), [itemSellingPrices]);
   /** Item (SKU) = nama item Master SKU; kalau item belum ada di Master SKU, nama item ERP. */
   const itemSkuOf = (r: TrackLine) => skuOf(r.warna, r.lengan, r.size) || r.itemName;
@@ -295,6 +297,23 @@ export function ItemTrackingView() {
   const dateCls = "rounded-md border border-border-subtle bg-white px-2 py-[5px] font-sans text-[11.5px] text-[#31414F]";
   return (
     <>
+      <Tabs
+        items={[
+          { key: "pcs", label: "Monitoring Pcs" },
+          { key: "material", label: "Monitoring Material" },
+        ]}
+        active={tab}
+        onChange={(k) => {
+          setTab(k);
+          // Tabel dipasang ulang saat tab berganti: saringan dari kartu tidak dibawa.
+          setShownKeys(null);
+          setPreset({ nonce: 0, filters: {}, card: "" });
+        }}
+      />
+      {tab === "material" ? (
+        <MaterialTrackingPanel lines={materialLines} />
+      ) : (
+      <>
       <div className="grid grid-cols-8 gap-2.5 max-xl:grid-cols-4 max-sm:grid-cols-2">
         {CARDS.map((c) => {
           const value = sum(shown.map((r) => qtyAt(r, c.stages)));
@@ -329,6 +348,7 @@ export function ItemTrackingView() {
 
       {urlView && <DataTable<TrackLine>
         title="Tracking per roll"
+        titleOwnRow
         subtitle={wos && (!wos.configured || !wos.hasStatusColumn) ? "Status penerimaan DC dari WOS belum aktif; Diterima DC (GR DC) hanya dari Good Receive Warehouse ERP." : undefined}
         headerActions={
           <>
@@ -338,9 +358,6 @@ export function ItemTrackingView() {
               s/d
               <input type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => setDateTo(e.target.value)} className={dateCls} aria-label="Tanggal kirim sampai" />
             </span>
-            <Button onClick={() => void refreshWos()} disabled={wosBusy} variant="muted" size="xs" title="Baca ulang status penerimaan DC dari WOS">
-              {wosBusy ? "Memuat…" : "Segarkan status DC"}
-            </Button>
             <Button onClick={() => void exportExcel()} disabled={shown.length === 0} variant="muted" size="xs" title="Excel WIP per roll (mengikuti baris yang tampil)">
               Export Excel
             </Button>
@@ -363,6 +380,8 @@ export function ItemTrackingView() {
         openView={urlView}
       />}
       {persediaan && <PersediaanExportDialog result={persediaan} onDownload={downloadPersediaan} onClose={() => setPersediaan(null)} />}
+      </>
+      )}
     </>
   );
 }
