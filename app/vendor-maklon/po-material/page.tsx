@@ -491,17 +491,17 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
   const columns: ColumnDef<Row>[] = [
     { key: "supplier", label: "Supplier", default: false, render: (r) => r.suppliers },
     // Owner 2026-12-11: jumlah roll MRP vs diterima vs diproduksi (diresting).
-    { key: "totalRoll", label: showRollAdjust ? "Jumlah roll awal" : "Jumlah roll MRP", default: true, align: "right", render: (r) => r.totalRoll + " roll" },
+    { key: "totalRoll", label: showRollAdjust ? "Jumlah roll awal" : "Jumlah roll MRP", default: !showRollAdjust, align: "right", render: (r) => r.totalRoll + " roll" },
     // Konveksi Makassar saja (owner 2026-12-22): roll awal -> dikurangi (stok / dipindah) -> ditambah (dari MRP lain) -> roll MRP saat ini.
     ...(showRollAdjust
       ? ([
-          { key: "rollDikurangi", label: "Roll dikurangi", default: true, align: "right", render: (r) => (r.adjust && r.adjust.stok + r.adjust.pindah > 0 ? "−" + (r.adjust.stok + r.adjust.pindah) : "—") },
-          { key: "rollDitambah", label: "Roll ditambah", default: true, align: "right", render: (r) => (r.adjust && r.adjust.masuk > 0 ? "+" + r.adjust.masuk : "—") },
-          { key: "rollSaatIni", label: "Jumlah roll MRP saat ini", default: true, align: "right", render: (r) => <span className="font-semibold">{r.adjust ? fmtRoll(r.adjust.saatIni) : r.totalRoll} roll</span> },
+          { key: "rollDikurangi", label: "Roll dikurangi", default: false, align: "right", render: (r) => (r.adjust && r.adjust.stok + r.adjust.pindah > 0 ? "−" + (r.adjust.stok + r.adjust.pindah) : "—") },
+          { key: "rollDitambah", label: "Roll ditambah", default: false, align: "right", render: (r) => (r.adjust && r.adjust.masuk > 0 ? "+" + r.adjust.masuk : "—") },
+          { key: "rollSaatIni", label: "Jumlah roll MRP", default: true, align: "right", render: (r) => <span className="font-semibold">{r.adjust ? fmtRoll(r.adjust.saatIni) : r.totalRoll} roll</span> },
         ] satisfies ColumnDef<Row>[])
       : []),
     { key: "waitingRoll", label: "Belum diinvoice", default: false, align: "right", render: (r) => (r.waitingRoll > 0 ? fmtRoll(r.waitingRoll) + " roll" : "—") },
-    { key: "rollDiterima", label: showRollAdjust ? "Jumlah roll diterima (semua invoice MRP)" : "Jumlah roll diterima", default: true, align: "right", render: (r) => r.rollDiterima },
+    { key: "rollDiterima", label: showRollAdjust ? "Jumlah roll diterima (semua invoice MRP)" : "Jumlah roll diterima", default: !showRollAdjust, align: "right", render: (r) => r.rollDiterima },
     ...(showRollAdjust
       ? ([{ key: "rollDiterimaSaatIni", label: "Diterima (roll MRP saat ini)", default: true, align: "right", render: (r) => r.rollDiterimaSaatIni ?? 0 }] satisfies ColumnDef<Row>[])
       : []),
