@@ -63,12 +63,14 @@ export function brutoTargetTotal(lengan: string, grossKg: number): number | null
 }
 
 /** Total target 1 roll bila target awal aduan = `totalAwal` pada acuan 25 kg: digeser sebanding dengan tabel range. Aduan standar (122 / 100) = hasil tabel;
- *  aduan lain (mis. 3XL Pendek 84) bergeser sebanding. null = lengan tidak punya faktor, bruto tidak valid, atau target awal kosong. */
+ *  aduan lain (mis. 3XL Pendek 84) bergeser sebanding. null = lengan tidak punya faktor, bruto tidak valid, atau target awal kosong.
+ *  Batas atas (owner 2026-12-22): hasil geser tidak pernah melebihi nilai tabel pada bruto roll itu. Kain 1 roll tidak bisa menghasilkan lebih dari tabel;
+ *  target awal aduan di atas standar (mis. COKLAT KOPI Panjang L-L 129 pcs/roll karena sisa kebutuhan size) dulu ikut membesar jadi 130 padahal tabel 100. */
 export function brutoTargetTotalFromAwal(lengan: string, grossKg: number, totalAwal: number): number | null {
   const now = brutoTargetTotal(lengan, grossKg);
   const ref = brutoTargetTotal(lengan, BRUTO_ACUAN_KG);
   if (now === null || ref === null || ref <= 0 || !(totalAwal > 0)) return null;
-  return 2 * Math.round((totalAwal * now) / ref / 2);
+  return Math.min(now, 2 * Math.round((totalAwal * now) / ref / 2));
 }
 
 export function brutoOutOfRange(lengan: string, grossKg: number): boolean {
