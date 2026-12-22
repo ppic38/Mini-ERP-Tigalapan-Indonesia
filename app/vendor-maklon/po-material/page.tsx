@@ -9,6 +9,8 @@ import { VendorAuthGuard } from "@/components/mrp/vendor-auth-guard";
 import { useMrpStore } from "@/lib/mrp/store";
 import { addDays, compareNewestFirst, formatDate, formatDecimal, formatPcs, invoiceBadge, mrpDetailFor } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
+import { ownedReceivedRolls, rollMoves, summarizeRollAdjust, type RollAdjustSummary } from "@/lib/mrp/rollAdjust";
+import { isSafetyStockVendor } from "@/lib/mrp/safetyStock";
 import type { Lengan, RawMaterialInvoice } from "@/lib/mrp/types";
 import { seenPoKey, useMarkPoSeen } from "@/lib/shell/seen-po";
 // Revisi 2026-09-19: link Bukti PV & Bukti Bayar (revisi 2026-09-06) dicabut lagi dari halaman ini
@@ -69,6 +71,8 @@ type PoRow = {
   supplier: string;
   totalRoll: number;
   waitingRoll: number;
+  /** Roll pesanan awal per warna·lengan (PO.colorBreakdown), dasar rincian penyesuaian roll. */
+  rollByColor: { warna: string; lengan: Lengan; roll: number }[];
   /** Rincian warna roll yang sudah dipesan di PO tapi belum punya invoice supplier (PO.colorBreakdown dikurangi invoicedByColor). */
   waitingByColor: { warna: string; lengan: Lengan; roll: number }[];
   /** Estimasi pcs dari roll yang masih menunggu invoice (rata-rata pcs per roll aduan vendor ini di MRP itu). */
@@ -88,6 +92,10 @@ type Row = {
   rollDiterima: number;
   /** Roll yang sudah diresting (masuk produksi). */
   rollDiproduksi: number;
+  /** Penyesuaian roll antar MRP (stok / pindah / tambahan); hanya terisi untuk vendor safety stock (Konveksi Makassar). */
+  adjust?: RollAdjustSummary;
+  /** Roll milik MRP ini (setelah penyesuaian) yang sudah diterima di Good Receive. */
+  rollDiterimaSaatIni?: number;
   /** Target produksi (pcs): total qty PO Produksi vendor ini untuk MRP ini (PO awal + susulan). */
   targetPcs: number;
   status: MrpMaterialStatus;
@@ -202,6 +210,66 @@ function invoiceStageRank(inv: InvoiceSub): number {
 /** Jumlah roll: bilangan bulat ditulis tanpa desimal ("2 roll", bukan "2,00 roll"). */
 function fmtRoll(n: number): string {
   return Math.abs(n - Math.round(n)) < 0.0001 ? String(Math.round(n)) : formatDecimal(n);
+}
+
+/** Rincian penyesuaian roll satu No. MRP (owner 2026-12-22, Konveksi Makassar): dari roll awal sampai roll saat ini, per warna·lengan, supaya jumlah roll
+ *  di PO Material / Good Receive bisa dicocokkan dengan Resting dan Cutting. Roll yang ditahan atau dipindah tetap tercatat di invoice MRP pemesannya. */
+function RollAdjustCard({ row }: { row: Row }) {
+  const adj = row.adjust;
+  if (!adj) return null;
+  const list = (m: Record<string, number>) =>
+    Object.entries(m)
+      .map(([mrp, n]) => `${mrp} × ${n}`)
+      .join(", ") || "—";
+  const cols = "grid-cols-[minmax(150px,1.6fr)_repeat(5,minmax(84px,1fr))]";
+  const belumDiterima = Math.max(0, adj.saatIni - (row.rollDiterimaSaatIni ?? 0));
+  return (
+    <div className="mb-2.5 overflow-hidden rounded-md border border-[#E4E8EE] bg-white max-md:hidden">
+      <div className="bg-[#F2F4F7] px-3 py-1.5 font-sans text-[11px] font-medium text-text-primary">
+        Penyesuaian roll {row.mrpId}
+        <span className="ml-2 font-normal text-text-muted">Roll yang ditahan jadi stok atau dipindah ke MRP lain tetap tercatat di invoice MRP ini, tapi tidak lagi dihitung sebagai roll MRP ini.</span>
+      </div>
+      <div className="overflow-x-auto">
+        <div className="min-w-[720px]">
+          <div className={"grid gap-x-2 bg-[#FAFBFC] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted " + cols}>
+            <span>Warna · Lengan</span>
+            <span className="text-right">Roll awal</span>
+            <span className="text-right">Jadi stok</span>
+            <span className="text-right">Dipindah ke</span>
+            <span className="text-right">Ditambah dari</span>
+            <span className="text-right">Roll saat ini</span>
+          </div>
+          {adj.lines.map((l) => {
+            const keluar = l.stok + Object.values(l.pindah).reduce((s, n) => s + n, 0);
+            const masuk = Object.values(l.masuk).reduce((s, n) => s + n, 0);
+            return (
+              <div key={l.warna + "|" + l.lengan} className={"grid gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F] " + cols}>
+                <span className="font-medium">
+                  {l.warna} · {l.lengan === "PANJANG" ? "Panjang" : "Pendek"}
+                </span>
+                <span className="text-right font-mono">{fmtRoll(l.awal)}</span>
+                <span className="text-right font-mono">{l.stok > 0 ? l.stok : "—"}</span>
+                <span className="text-right font-mono">{list(l.pindah)}</span>
+                <span className="text-right font-mono">{list(l.masuk)}</span>
+                <span className="text-right font-mono font-semibold">{fmtRoll(Math.max(0, l.awal - keluar + masuk))}</span>
+              </div>
+            );
+          })}
+          <div className={"grid gap-x-2 border-t-2 border-[#E4E8EE] bg-[#FAFBFC] px-3 py-1.5 font-sans text-[11.5px] font-semibold text-text-primary " + cols}>
+            <span>Total {row.mrpId}</span>
+            <span className="text-right font-mono">{fmtRoll(row.totalRoll)}</span>
+            <span className="text-right font-mono">{adj.stok > 0 ? adj.stok : "—"}</span>
+            <span className="text-right font-mono">{adj.pindah > 0 ? adj.pindah : "—"}</span>
+            <span className="text-right font-mono">{adj.masuk > 0 ? adj.masuk : "—"}</span>
+            <span className="text-right font-mono">{fmtRoll(adj.saatIni)}</span>
+          </div>
+        </div>
+      </div>
+      <div className="border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11px] text-text-muted">
+        Roll saat ini {fmtRoll(adj.saatIni)} = sudah diterima {row.rollDiterimaSaatIni ?? 0} + belum diterima {fmtRoll(belumDiterima)}. Sudah diproduksi (resting): {row.rollDiproduksi} roll.
+      </div>
+    </div>
+  );
 }
 
 // Rincian per invoice (owner 2026-12-11): nama supplier + No. invoice supplier + status invoice itu; nomor PO tidak ditampilkan.
@@ -362,6 +430,7 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
       supplier: p.supplier,
       totalRoll: p.rollCount,
       waitingRoll: p.rollCount - p.invoicedRolls,
+      rollByColor: p.colorBreakdown.map((c) => ({ warna: c.warna, lengan: c.lengan, roll: c.rollCount })),
       waitingByColor,
       waitingEstPcs: Math.round(
         waitingByColor.length > 0
@@ -375,6 +444,11 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
   // Item revisi 2026-09-17 lanjutan: dikumpulkan per No. MRP (bukan per PO lagi) -- 1 No. MRP bisa
   // punya beberapa PO material, semuanya sekarang jadi 1 baris top-level, rinciannya (per PO, per
   // invoice) ada di InvoiceListExpanded lewat expand baris.
+  // Penyesuaian roll antar MRP (owner 2026-12-22, khusus Konveksi Makassar): roll ditahan jadi stok / dipindah ke MRP lain / ditambah dari MRP lain.
+  const showRollAdjust = isSafetyStockVendor(vendorId);
+  const moves = showRollAdjust ? rollMoves(vendorId, myInvoices) : [];
+  const ownedReceived = showRollAdjust ? ownedReceivedRolls(vendorId, myInvoices) : new Map<string, number>();
+
   const rows: Row[] = Array.from(new Set(poRows.map((p) => p.mrpId))).map((mrpId): Row => {
     const pos = poRows.filter((p) => p.mrpId === mrpId);
     const allInvoices = pos.flatMap((p) => p.invoices);
@@ -397,6 +471,12 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
       waitingRoll,
       rollDiterima,
       rollDiproduksi,
+      ...(showRollAdjust
+        ? {
+            adjust: summarizeRollAdjust(mrpId, pos.flatMap((p) => p.rollByColor), totalRoll, moves),
+            rollDiterimaSaatIni: ownedReceived.get(mrpId) ?? 0,
+          }
+        : {}),
       targetPcs,
       status: mrpMaterialStatus(totalRoll, rollDiterima, waitingRoll, allInvoices.map((x) => x.status)),
       pos,
@@ -411,9 +491,20 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
   const columns: ColumnDef<Row>[] = [
     { key: "supplier", label: "Supplier", default: false, render: (r) => r.suppliers },
     // Owner 2026-12-11: jumlah roll MRP vs diterima vs diproduksi (diresting).
-    { key: "totalRoll", label: "Jumlah roll MRP", default: true, align: "right", render: (r) => r.totalRoll + " roll" },
+    { key: "totalRoll", label: showRollAdjust ? "Jumlah roll awal" : "Jumlah roll MRP", default: true, align: "right", render: (r) => r.totalRoll + " roll" },
+    // Konveksi Makassar saja (owner 2026-12-22): roll awal -> dikurangi (stok / dipindah) -> ditambah (dari MRP lain) -> roll MRP saat ini.
+    ...(showRollAdjust
+      ? ([
+          { key: "rollDikurangi", label: "Roll dikurangi", default: true, align: "right", render: (r) => (r.adjust && r.adjust.stok + r.adjust.pindah > 0 ? "−" + (r.adjust.stok + r.adjust.pindah) : "—") },
+          { key: "rollDitambah", label: "Roll ditambah", default: true, align: "right", render: (r) => (r.adjust && r.adjust.masuk > 0 ? "+" + r.adjust.masuk : "—") },
+          { key: "rollSaatIni", label: "Jumlah roll MRP saat ini", default: true, align: "right", render: (r) => <span className="font-semibold">{r.adjust ? fmtRoll(r.adjust.saatIni) : r.totalRoll} roll</span> },
+        ] satisfies ColumnDef<Row>[])
+      : []),
     { key: "waitingRoll", label: "Belum diinvoice", default: false, align: "right", render: (r) => (r.waitingRoll > 0 ? fmtRoll(r.waitingRoll) + " roll" : "—") },
-    { key: "rollDiterima", label: "Jumlah roll diterima", default: true, align: "right", render: (r) => r.rollDiterima },
+    { key: "rollDiterima", label: showRollAdjust ? "Jumlah roll diterima (semua invoice MRP)" : "Jumlah roll diterima", default: true, align: "right", render: (r) => r.rollDiterima },
+    ...(showRollAdjust
+      ? ([{ key: "rollDiterimaSaatIni", label: "Diterima (roll MRP saat ini)", default: true, align: "right", render: (r) => r.rollDiterimaSaatIni ?? 0 }] satisfies ColumnDef<Row>[])
+      : []),
     { key: "rollDiproduksi", label: "Jumlah roll diproduksi", default: true, align: "right", render: (r) => r.rollDiproduksi },
     { key: "targetPcs", label: "Target produksi (pcs)", default: true, align: "right", render: (r) => (r.targetPcs > 0 ? formatPcs(r.targetPcs) + " pcs" : "—") },
     { key: "status", label: "Status", default: true, render: (r) => <StatusPill tone={r.status.tone}>{r.status.label}</StatusPill> },
@@ -457,6 +548,7 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
               <div className="font-mono text-[17px] font-bold text-text-primary">{r.mrpId}</div>
               <div className="mt-0.5 font-sans text-[12px] text-text-muted">Rincian invoice material</div>
             </div>
+            {r.adjust && r.adjust.stok + r.adjust.pindah + r.adjust.masuk > 0 && <RollAdjustCard row={r} />}
             <InvoiceListExpanded vendorId={vendorId} group={r} />
           </>
         )}
