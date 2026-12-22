@@ -33,7 +33,8 @@ const qtyAt = (r: TrackLine, stages: readonly TrackStage[]) => (stages.includes(
 const CARDS: { key: string; label: string; stages: TrackStage[] }[] = [
   { key: "wpv", label: "Wait PV", stages: ["Wait PV"] },
   { key: "bayar", label: "PV & Paid", stages: ["PV", "Paid"] },
-  { key: "mat", label: "Del & GR Mat", stages: ["Del Mat", "GR Mat"] },
+  { key: "del", label: "Del Mat", stages: ["Del Mat"] },
+  { key: "gr", label: "GR Mat", stages: ["GR Mat"] },
   { key: "cut", label: "Resting & Cut", stages: ["Resting", "Cutting"] },
   { key: "fg", label: "FG & Done FG", stages: ["FG", "Done FG"] },
   { key: "koli", label: "Packing", stages: ["Packing"] },
@@ -314,7 +315,7 @@ export function ItemTrackingView() {
         <MaterialTrackingPanel lines={materialLines} />
       ) : (
       <>
-      <div className="grid grid-cols-8 gap-2.5 max-xl:grid-cols-4 max-sm:grid-cols-2">
+      <div className="grid grid-cols-9 gap-2.5 max-xl:grid-cols-5 max-sm:grid-cols-2">
         {CARDS.map((c) => {
           const value = sum(shown.map((r) => qtyAt(r, c.stages)));
           const active = preset.card === c.key;
