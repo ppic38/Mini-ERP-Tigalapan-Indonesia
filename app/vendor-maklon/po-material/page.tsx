@@ -266,7 +266,7 @@ function RollAdjustCard({ row }: { row: Row }) {
         </div>
       </div>
       <div className="border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11px] text-text-muted">
-        Roll saat ini {fmtRoll(adj.saatIni)} = sudah diterima {row.rollDiterimaSaatIni ?? 0} + belum diterima {fmtRoll(belumDiterima)}. Sudah diproduksi (resting): {row.rollDiproduksi} roll.
+        Roll saat ini {fmtRoll(adj.saatIni)} = diterima belum diproduksi {fmtRoll(Math.max(0, (row.rollDiterimaSaatIni ?? 0) - row.rollDiproduksi))} + diproduksi (resting) {row.rollDiproduksi} + belum diterima {fmtRoll(belumDiterima)}.
       </div>
     </div>
   );
@@ -503,9 +503,10 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
         ] satisfies ColumnDef<Row>[])
       : []),
     { key: "waitingRoll", label: "Belum diinvoice", default: false, align: "right", render: (r) => (r.waitingRoll > 0 ? fmtRoll(r.waitingRoll) + " roll" : "—") },
-    { key: "rollDiterima", label: showRollAdjust ? "Jumlah roll diterima (semua invoice MRP)" : "Jumlah roll diterima", default: !showRollAdjust, align: "right", render: (r) => r.rollDiterima },
+    // Owner 2026-12-22: roll yang sudah masuk resting pindah ke "Jumlah roll diproduksi", jadi tidak lagi dihitung di kolom Diterima.
+    { key: "rollDiterima", label: showRollAdjust ? "Jumlah roll diterima (semua invoice MRP)" : "Diterima, belum diproduksi", default: !showRollAdjust, align: "right", render: (r) => (showRollAdjust ? r.rollDiterima : fmtRoll(Math.max(0, r.rollDiterima - r.rollDiproduksi))) },
     ...(showRollAdjust
-      ? ([{ key: "rollDiterimaSaatIni", label: "Diterima (roll MRP saat ini)", default: true, align: "right", render: (r) => r.rollDiterimaSaatIni ?? 0 }] satisfies ColumnDef<Row>[])
+      ? ([{ key: "rollDiterimaSaatIni", label: "Diterima, belum diproduksi", default: true, align: "right", render: (r) => fmtRoll(Math.max(0, (r.rollDiterimaSaatIni ?? 0) - r.rollDiproduksi)) }] satisfies ColumnDef<Row>[])
       : []),
     { key: "rollDiproduksi", label: "Jumlah roll diproduksi", default: true, align: "right", render: (r) => r.rollDiproduksi },
     { key: "targetPcs", label: "Target produksi (pcs)", default: true, align: "right", render: (r) => (r.targetPcs > 0 ? formatPcs(r.targetPcs) + " pcs" : "—") },
