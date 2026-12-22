@@ -386,7 +386,9 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
   const productionBatches = useMrpStore((s) => s.productionBatches);
   const maklonPOs = useMrpStore((s) => s.maklonPOs);
 
-  const myPOs = materialPOs.filter((p) => p.vendorProduksi === vendorId && (p.approved || p.earlyRelease) && p.status !== "CANCELLED");
+  // PO yang ditutup lewat Close PO (sisa roll belum-invoice dihabiskan) jadi CANCELLED, padahal rollnya yang sudah di-invoice tetap berjalan
+  // (owner 2026-12-22: W47 MKS hilang dari sini). PO CANCELLED tetap tampil selama masih punya roll ter-invoice; yang tanpa invoice (mis. PO yang digabung) tetap disembunyikan.
+  const myPOs = materialPOs.filter((p) => p.vendorProduksi === vendorId && (p.approved || p.earlyRelease) && (p.status !== "CANCELLED" || p.invoicedRolls > 0));
   // Badge sidebar "PO Material Saya" hilang begitu halaman ini dibuka (lib/shell/seen-po.ts).
   useMarkPoSeen(seenPoKey(vendorId, "po-material"), myPOs.map((p) => p.id));
   const myInvoices = invoices.filter((i) => i.destinationVendor === vendorId);
