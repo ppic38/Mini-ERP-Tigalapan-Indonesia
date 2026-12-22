@@ -13,7 +13,8 @@ import { StatusPill, type PillTone } from "@/components/ui/status-pill";
 import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
 import { VendorAuthGuard } from "@/components/mrp/vendor-auth-guard";
 import { useMrpStore } from "@/lib/mrp/store";
-import { addDays, formatDate, formatPcs, formatRupiah, maklonKategoriBreakdown, maklonMaterialStageBadge, maklonPoBadgeWithApproval, maklonPoDisplayStatus, materialReceivedForMaklon, mrpDetailFor, compareNewestFirst } from "@/lib/mrp/derive";
+import { isSafetyStockVendor } from "@/lib/mrp/safetyStock";
+import { addDays, formatDate, formatDecimal, formatPcs, formatRupiah, maklonKategoriBreakdown, maklonMaterialStageBadge, maklonPoBadgeWithApproval, maklonPoDisplayStatus, materialReceivedForMaklon, mrpDetailFor, compareNewestFirst } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import type { AduanPolaRow, MaklonPO, MaterialPO, RawMaterialInvoice, VendorInvoice } from "@/lib/mrp/types";
 import type { MrpDetail } from "@/lib/mrp/store";
@@ -28,7 +29,7 @@ import { jenisTampilanOfKategori, kategoriMentahOf, kelompokLabel, sortByJenis }
  *  baris Lengan baru buka daftar Size-nya -- state expand PER BARIS PO (jadi komponen terpisah
  *  dengan hooks sendiri, bukan lagi inline di dalam renderExpanded seperti sebelumnya karena hooks
  *  tidak boleh dipanggil dari callback biasa). */
-function AduanDetailTree({ rows }: { rows: AduanPolaRow[] }) {
+function AduanDetailTree({ rows, showRoll = false }: { rows: AduanPolaRow[]; showRoll?: boolean }) {
   const [openWarna, setOpenWarna] = useState<Set<string>>(new Set());
   const [openLengan, setOpenLengan] = useState<Set<string>>(new Set());
 
@@ -53,7 +54,10 @@ function AduanDetailTree({ rows }: { rows: AduanPolaRow[] }) {
   // size-nya sama (1 warna/lengan bisa berasal dari >1 kode aduan) -- lihat catatan lengkap di
   // commit sebelumnya (grouping-nya sendiri, bukan bagian yang diubah di sini).
   const warnaMap = new Map<string, Map<string, Map<string, number>>>();
+  // Kebutuhan roll (owner 2026-12-22, Konveksi Makassar): jatah roll baris aduan, dijumlah per warna·lengan.
+  const rollMap = new Map<string, number>();
   for (const a of rows) {
+    rollMap.set(a.warna + "|" + a.lengan, (rollMap.get(a.warna + "|" + a.lengan) ?? 0) + a.qtyRoll);
     let lenganMap = warnaMap.get(a.warna);
     if (!lenganMap) {
       lenganMap = new Map();
@@ -72,23 +76,28 @@ function AduanDetailTree({ rows }: { rows: AduanPolaRow[] }) {
     }
   }
   type SizeAgg = { size: string; qty: number };
-  type LenganAgg = { lengan: string; qty: number; sizes: SizeAgg[] };
-  type WarnaAgg = { warna: string; qty: number; lengans: LenganAgg[] };
+  type LenganAgg = { lengan: string; qty: number; roll: number; sizes: SizeAgg[] };
+  type WarnaAgg = { warna: string; qty: number; roll: number; lengans: LenganAgg[] };
   const warnaAggs: WarnaAgg[] = Array.from(warnaMap.entries()).map(([warna, lenganMap]) => {
     const lengans: LenganAgg[] = Array.from(lenganMap.entries()).map(([lengan, sizeMap]) => {
       // Ukuran, lengan, dan warna yang jumlahnya 0 tidak ditampilkan (owner 2026-12-17).
       const sizes = Array.from(sizeMap.entries()).map(([size, qty]) => ({ size, qty })).filter((x) => x.qty > 0);
-      return { lengan, qty: sizes.reduce((s, x) => s + x.qty, 0), sizes };
+      return { lengan, qty: sizes.reduce((s, x) => s + x.qty, 0), roll: rollMap.get(warna + "|" + lengan) ?? 0, sizes };
     }).filter((l) => l.qty > 0);
-    return { warna, qty: lengans.reduce((s, x) => s + x.qty, 0), lengans };
+    return { warna, qty: lengans.reduce((s, x) => s + x.qty, 0), roll: lengans.reduce((s, x) => s + x.roll, 0), lengans };
   }).filter((w) => w.qty > 0);
   const grandTotal = warnaAggs.reduce((s, w) => s + w.qty, 0);
+  const grandRoll = warnaAggs.reduce((s, w) => s + w.roll, 0);
+  // Jumlah roll: bilangan bulat ditulis tanpa desimal; kosong ditulis "—".
+  const fmtRoll = (n: number) => (n <= 0 ? "—" : Math.abs(n - Math.round(n)) < 0.0001 ? String(Math.round(n)) : formatDecimal(n));
+  const gridCols = showRoll ? "grid-cols-4" : "grid-cols-3";
 
   return (
     <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white">
-      <div className="grid grid-cols-3 gap-x-2 bg-[#F2F4F7] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted">
+      <div className={"grid gap-x-2 bg-[#F2F4F7] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted " + gridCols}>
         <span>Warna / Lengan</span>
         <span>Size</span>
+        {showRoll && <span className="text-right">Kebutuhan roll</span>}
         <span className="text-right">Qty (pcs)</span>
       </div>
       {warnaAggs.map((w) => {
@@ -98,13 +107,14 @@ function AduanDetailTree({ rows }: { rows: AduanPolaRow[] }) {
             <button
               type="button"
               onClick={() => toggleWarna(w.warna)}
-              className="grid w-full grid-cols-3 gap-x-2 border-t border-[#E4E8EE] bg-[#FAFBFC] px-3 py-1.5 text-left font-sans text-[11.5px] font-semibold text-text-primary hover:bg-[#F2F4F7]"
+              className={"grid w-full gap-x-2 border-t border-[#E4E8EE] bg-[#FAFBFC] px-3 py-1.5 text-left font-sans text-[11.5px] font-semibold text-text-primary hover:bg-[#F2F4F7] " + gridCols}
             >
               <span className="flex items-center gap-1.5">
                 {warnaOpen ? <ChevronDown className="h-3 w-3 flex-none text-text-muted" /> : <ChevronRight className="h-3 w-3 flex-none text-text-muted" />}
                 {w.warna}
               </span>
               <span />
+              {showRoll && <span className="text-right font-mono">{fmtRoll(w.roll)}</span>}
               <span className="text-right font-mono">{formatPcs(w.qty)}</span>
             </button>
             {warnaOpen &&
@@ -116,13 +126,14 @@ function AduanDetailTree({ rows }: { rows: AduanPolaRow[] }) {
                     <button
                       type="button"
                       onClick={() => toggleLengan(lenganKey)}
-                      className="grid w-full grid-cols-3 gap-x-2 border-t border-[#F1F4F7] py-1.5 pl-5 pr-3 text-left font-sans text-[11px] font-medium text-[#31414F] hover:bg-[#FAFBFC]"
+                      className={"grid w-full gap-x-2 border-t border-[#F1F4F7] py-1.5 pl-5 pr-3 text-left font-sans text-[11px] font-medium text-[#31414F] hover:bg-[#FAFBFC] " + gridCols}
                     >
                       <span className="flex items-center gap-1.5">
                         {lenganOpen ? <ChevronDown className="h-3 w-3 flex-none text-text-muted" /> : <ChevronRight className="h-3 w-3 flex-none text-text-muted" />}
                         {l.lengan}
                       </span>
                       <span />
+                      {showRoll && <span className="text-right font-mono">{fmtRoll(l.roll)}</span>}
                       <span className="text-right font-mono">{formatPcs(l.qty)}</span>
                     </button>
                     {/* Item revisi 2026-09-22 (owner: "buat dalam satu baris saja yang size2 list
@@ -154,9 +165,10 @@ function AduanDetailTree({ rows }: { rows: AduanPolaRow[] }) {
           </div>
         );
       })}
-      <div className="grid grid-cols-3 gap-x-2 border-t-2 border-accent-blue bg-info-bg px-3 py-1.5 font-sans text-[11.5px] font-semibold text-info-fg">
+      <div className={"grid gap-x-2 border-t-2 border-accent-blue bg-info-bg px-3 py-1.5 font-sans text-[11.5px] font-semibold text-info-fg " + gridCols}>
         <span>Total</span>
         <span />
+        {showRoll && <span className="text-right font-mono">{fmtRoll(grandRoll)}</span>}
         <span className="text-right font-mono">{formatPcs(grandTotal)}</span>
       </div>
     </div>
@@ -795,7 +807,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
                         <KategoriBanner boxed label={kelompokLabel(p.mrpId, j)} info={`${nWarna} warna · ${formatPcs(pcs)} pcs`} />
                         <LenganQtyCards rows={jr} detail={detail} />
                         <KategoriTargetPanel rows={rows} detail={detail} vendorId={p.vendorProduksi} mrpId={p.mrpId} jenis={j} />
-                        <AduanDetailTree rows={jr} />
+                        <AduanDetailTree rows={jr} showRoll={isSafetyStockVendor(p.vendorProduksi)} />
                       </div>
                     );
                   });
