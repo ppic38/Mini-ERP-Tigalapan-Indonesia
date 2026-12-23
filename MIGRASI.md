@@ -2341,3 +2341,9 @@ Owner: tampilan dan format tabel PO Material Saya sama dengan PO Produksi Saya.
 - `app/vendor-maklon/po-material/page.tsx`: tabel utama `spreadAlign`; lencana status selebar label terpanjang + garis tepi; tabel rincian (tanggal, warna, pesanan, penyesuaian roll) berjudul gelap bergaris, bergulir, warna urut artikel; tabel pesanan mendapat baris Total. Di HP tampilan kartu tetap.
 - `app/globals.css`: kelas `.vp-tabel`, `.vp-tr`, `.vp-judul`, `.vp-total`, `.vp-gulir`.
 - `components/ui/status-pill.tsx`: `lencanaSeragam()` (dipakai juga PO Produksi Saya).
+
+## PO Material Saya: kartu faktur putih, rincian kembali bergaya lama (2026-12-23, tanpa migration) [po-material-kartu]
+Owner: kartu daftar putih dengan pembatas "|", "No. Invoice" jadi "No Faktur", estimasi qty produksi disembunyikan, tabel rincian dikembalikan seperti sebelum [po-material-tabel].
+- `app/vendor-maklon/po-material/page.tsx`: hitungan estimasi pcs dibuang; tabel rincian kembali ke versi sebelumnya (tabel utama dan lencana tetap).
+- `app/globals.css`: kelas `.vp-tabel` dkk dicabut.
+
