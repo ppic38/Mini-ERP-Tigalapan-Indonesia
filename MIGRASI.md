@@ -2367,3 +2367,7 @@ Owner: status bukan simbol lagi dan terpisah dari aksi; popup digulir saja, berg
 ## Good Receive vendor: garis daftar faktur 2px, ikon cari, tombol "Lihat Detail" (2026-12-23, tanpa migration) [gr-detail]
 - `app/vendor-maklon/receiving/page.tsx`: garis antarbaris daftar faktur dipertebal (desktop); ikon kaca pembesar di "Cari warna" dan "Cari code roll"; tombol baris warna menjadi "Lihat Detail" dan dilebarkan.
 
+## Produksi vendor: Per Aduan Pola dikelompokkan per kategori (2026-12-23, tanpa migration) [aduan-kategori]
+Kode aduan yang dipakai warna Reguler dan Tunik sekaligus dulu seluruhnya masuk kategori warna pertama, sehingga jumlah per kategori berbeda dengan Per Warna.
+- `components/mrp/production-cutting-tab.tsx`: kelompok = kategori + kode + lengan; judul panel/popup Resting menyebut kategori. Daftar sesi resting di bawahnya belum diubah (masih memakai warna pertama).
+
