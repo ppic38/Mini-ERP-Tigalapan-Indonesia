@@ -569,7 +569,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
               </div>
             )}
             {colorGroups.length === 0 ? null : (
-              <div className="vp-tabel mt-3 overflow-hidden rounded-md border border-[#E4E8EE] max-md:rounded-xl max-md:bg-white">
+              <div className="vp-tabel vp-polos mt-3 overflow-hidden rounded-md border border-[#E4E8EE] max-md:rounded-xl max-md:bg-white">
               <div className="vp-gulir">
                 <div className="vp-tr vp-judul m-hide grid grid-cols-6 gap-x-2 border-b border-[#E4E8EE] bg-[#F7F9FB] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted">
                   <span>Warna</span>
@@ -615,28 +615,37 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                           </span>
                         )}
                       </span>
-                      <span className="flex items-center justify-end">
+                      <span className="flex items-center justify-end md:!justify-center">
                         {disabled ? (
                           "—"
                         ) : (
-                          <span className="rounded border border-[#CBD5DF] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-action-primary max-md:flex max-md:min-h-9 max-md:items-center max-md:rounded-full max-md:px-3.5 max-md:text-[12.5px]">{g.complete ? "Lihat" : "Terima"} ›</span>
+                          <span className="rounded border border-[#CBD5DF] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-action-primary max-md:flex max-md:min-h-9 max-md:items-center max-md:rounded-full max-md:px-3.5 max-md:text-[12.5px]">Terima ›</span>
                         )}
                       </span>
                     </button>
                   );
                 })}
-                <div className="vp-tr vp-total m-hide grid grid-cols-6 gap-x-2 font-sans text-[11.5px] font-semibold">
-                  <span>Total</span>
-                  <span className="font-mono">{totalPcs(visibleColorGroups.reduce((t, g) => t + g.qtyPendek, 0))}</span>
-                  <span className="font-mono">{totalPcs(visibleColorGroups.reduce((t, g) => t + g.qtyPanjang, 0))}</span>
-                  <span className="font-mono">
-                    {visibleColorGroups.reduce((t, g) => t + g.arrivedRoll, 0)}/{visibleColorGroups.reduce((t, g) => t + g.totalRoll, 0)}
-                  </span>
-                  <span>
-                    {visibleColorGroups.filter((g) => g.complete).length}/{visibleColorGroups.length} lengkap
-                  </span>
-                  <span />
-                </div>
+                {/* Owner 2026-12-23: filter/pencarian tanpa hasil diberi satu baris keterangan, bukan Total 0/0. */}
+                {visibleColorGroups.length === 0 ? (
+                  <div className="px-4 py-5 text-center font-sans text-[12px] text-text-muted">
+                    Tidak ada data untuk
+                    {colorWarnaQuery.trim() ? ` warna “${colorWarnaQuery.trim()}”` : ""}
+                    {colorStatusFilter === "ALL" ? "" : ` ${colorWarnaQuery.trim() ? "pada" : ""} filter “${colorStatusFilter === "BELUM" ? "Belum lengkap" : "Lengkap"}”`}.
+                  </div>
+                ) : (
+                  <div className="vp-tr vp-total m-hide grid grid-cols-6 gap-x-2 font-sans text-[11.5px] font-semibold">
+                    <span>Total</span>
+                    <span className="font-mono">{totalPcs(visibleColorGroups.reduce((t, g) => t + g.qtyPendek, 0))}</span>
+                    <span className="font-mono">{totalPcs(visibleColorGroups.reduce((t, g) => t + g.qtyPanjang, 0))}</span>
+                    <span className="font-mono">
+                      {visibleColorGroups.reduce((t, g) => t + g.arrivedRoll, 0)}/{visibleColorGroups.reduce((t, g) => t + g.totalRoll, 0)}
+                    </span>
+                    <span>
+                      {visibleColorGroups.filter((g) => g.complete).length}/{visibleColorGroups.length} lengkap
+                    </span>
+                    <span />
+                  </div>
+                )}
               </div>
               </div>
             )}
@@ -841,7 +850,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                       {pendingRolls.length === 0 && !q && (
                         <div className="px-4 py-6 text-center font-sans text-[13px] text-text-muted md:hidden">Semua roll warna ini sudah diterima.</div>
                       )}
-                      {matchedRolls.length === 0 && <div className="px-4 py-6 text-center font-sans text-[12px] text-text-muted">Tidak ada code roll yang cocok pada warna ini.</div>}
+                      {matchedRolls.length === 0 && <div className="px-4 py-6 text-center font-sans text-[12px] text-text-muted">Tidak ada data untuk code roll “{rollQuery.trim()}”.</div>}
                       {/* HP: hanya roll yang BELUM diterima yang tampil, kecuali sedang dicari. */}
                       {combinedRolls.map((r) => {
                         const key = rollKey(r.lengan, r.idx);
@@ -898,13 +907,13 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                             <span data-label="Berat kotor (kg)" className="font-mono">{formatDecimal(r.grossKg)}</span>
                             <PicText label={arrival?.receivedBy} />
                             <span data-label="Tanggal terima" className={"font-mono text-[11px] text-text-muted " + (arrival ? "" : "max-md:!hidden")}>{arrival ? formatDate(arrival.arrivedAt) : "—"}</span>
-                            <span className={"flex items-center justify-center " + (adaAksi ? "" : "md:!justify-end ") + (arrival ? "" : "max-md:!hidden")}>
-                              <StatusPill tone={arrival ? "success" : "warning"} className="justify-center border" style={lencanaSeragam("Diterima".length)}>
-                                {arrival ? "Diterima" : "Belum"}
+                            <span className={"flex items-center justify-center " + (arrival ? "" : "max-md:!hidden")}>
+                              <StatusPill tone={arrival ? "success" : "warning"} className="justify-center border" style={lencanaSeragam("Good Receive".length)}>
+                                {arrival ? "Good Receive" : "Belum"}
                               </StatusPill>
                             </span>
                             {adaAksi && (
-                              <span className={"flex items-center justify-end " + (arrival ? "max-md:!hidden" : "")}>
+                              <span className={"flex items-center justify-end md:!justify-center " + (arrival ? "max-md:!hidden" : "")}>
                                 {!arrival && (
                                   <Button onClick={() => markArrived(r.lengan, r.idx)} disabled={!code.codeRoll.trim() || !!conflictMsg} variant="accent" size="sm" className="w-[96px] max-md:min-h-11 max-md:w-full max-md:rounded-full max-md:text-[13px]">
                                     Terima
@@ -913,7 +922,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                               </span>
                             )}
                             {sysadminMode && (
-                              <span className="flex items-center justify-end">
+                              <span className="flex items-center justify-end md:!justify-center">
                                 {arrival && selectedInvoice && (
                                   <SysadminActionsBar
                                     compact
@@ -973,13 +982,13 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                               <span data-label="Warna" className="text-[11.5px] text-text-muted">{b.warna || "—"}</span>
                               <span data-label="Berat (kg)" className="font-mono">{formatDecimal(b.beratKg)}</span>
                               <span data-label="Tanggal terima" className={"font-mono text-[11px] text-text-muted " + (receipt ? "" : "max-md:!hidden")}>{receipt ? formatDate(receipt.receivedAt) : "—"}</span>
-                              <span className={"flex items-center justify-center " + (adaAksi ? "" : "md:!justify-end ") + (receipt ? "" : "max-md:!hidden")}>
-                                <StatusPill tone={receipt ? "success" : "warning"} className="justify-center border" style={lencanaSeragam("Diterima".length)}>
-                                  {receipt ? "Diterima" : "Belum"}
+                              <span className={"flex items-center justify-center " + (receipt ? "" : "max-md:!hidden")}>
+                                <StatusPill tone={receipt ? "success" : "warning"} className="justify-center border" style={lencanaSeragam("Good Receive".length)}>
+                                  {receipt ? "Good Receive" : "Belum"}
                                 </StatusPill>
                               </span>
                               {adaAksi && (
-                                <span className={"flex items-center justify-end " + (receipt ? "max-md:!hidden" : "")}>
+                                <span className={"flex items-center justify-end md:!justify-center " + (receipt ? "max-md:!hidden" : "")}>
                                   {!receipt && (
                                     <Button onClick={() => receiveRawMaterialAddBuy(selectedInvoice.id, b.id)} variant="accent" size="sm" className="w-[96px] max-md:min-h-11 max-md:w-full max-md:rounded-full max-md:text-[13px]">
                                       Terima

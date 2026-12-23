@@ -2360,3 +2360,7 @@ Owner: model tabel dan tabel rincian seperti PO Produksi Saya; keterangan PO di 
 Owner: status bukan simbol lagi dan terpisah dari aksi; popup digulir saja, bergaya tabel PO Produksi Saya, tanpa kolom Roll, tanggal dan status terpisah.
 - `app/vendor-maklon/receiving/page.tsx`: tabel warna 6 kolom (status tulisan + Aksi); popup tanpa paginasi, kolom Tanggal terima / Status / Aksi (Aksi hanya kalau ada yang belum diterima). Nomor roll hanya tampil di HP. Alur terima tidak diubah.
 
+## Good Receive vendor: tabel warna polos, tombol "Terima", status "Good Receive", keterangan tanpa data (2026-12-23, tanpa migration) [gr-polos]
+- `app/globals.css`: kolom terakhir `.vp-tabel` rata tengah; `.vp-polos` = hanya garis baris, sel putih.
+- `app/vendor-maklon/receiving/page.tsx`: tombol baris warna selalu "Terima"; status roll/item "Good Receive" (rata tengah); filter/pencarian tanpa hasil menampilkan satu baris "Tidak ada data untuk ..." tanpa baris Total.
+
