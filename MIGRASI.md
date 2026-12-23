@@ -2386,3 +2386,6 @@ Kode aduan yang dipakai warna Reguler dan Tunik sekaligus dulu seluruhnya masuk 
 ## Produksi vendor: tabel popup detail resting dan cutting (2026-12-23, tanpa migration) [popup-roll]
 - `components/mrp/roll-detail-modal.tsx`: tabel berjudul gelap tanpa garis kolom, judul dan isi rata tengah, baris total biru sejajar kolom, "Per size" jadi "Aduan pola"; label yield bergaris tepi 1px. Tampilan HP tidak berubah.
 
+## Produksi vendor: urutan Input Resting dan Cutting (2026-12-23, tanpa migration) [sesi-urut]
+- `components/mrp/production-cutting-tab.tsx`: baris diurutkan dari waktu resting paling baru; di "Semua" urutan itu berlaku di dalam tiap kategori.
+

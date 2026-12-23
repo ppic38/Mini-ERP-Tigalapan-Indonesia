@@ -768,7 +768,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   const sessionKategoriList = Array.from(new Set(lenganSessions.flatMap((g) => g.batches.map((b) => jenisRoll(g, b))))).sort(compareJenis);
   const activeKategori = sessionKategori === "SEMUA" || (sessionKategori && sessionKategoriList.includes(sessionKategori)) ? sessionKategori : (sessionKategoriList[0] ?? "SEMUA");
   const kategoriSessions = lenganSessions.filter((g) => activeKategori === "SEMUA" || g.batches.some((b) => jenisRoll(g, b) === activeKategori));
-  // Pilihan kode aduan mengikuti lengan + kategori, urut seperti di tabel; kode yang tidak ada lagi di situ dianggap "semua".
+  // Pilihan kode aduan mengikuti lengan + kategori, urut per kategori lalu kode; kode yang tidak ada lagi di situ dianggap "semua".
   const sessionKodeOptions = Array.from(new Set(sortByJenis(kategoriSessions, (g) => jenisRoll(g, g.batches[0])).map((g) => g.kode))).map((kode) => ({
     kode,
     belum: kategoriSessions.filter((g) => g.kode === kode && g.batches.some(batchNeedsCuttingInput)).length,
@@ -783,11 +783,14 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   }));
   const sessionCuttingDone = (g: (typeof visibleSessions)[number]) => g.batches.every((b) => !!b.cuttingAt && !batchNeedsCuttingInput(b));
   const sessionRestingDates = Array.from(new Set(visibleSessions.map((g) => localDateString(new Date(g.restingAt))))).sort().reverse();
-  const filteredSessions = visibleSessions.filter(
-    (g) =>
-      (sessionStatusFilter === "ALL" || (sessionStatusFilter === "SUDAH") === sessionCuttingDone(g)) &&
-      (!sessionDateFilter || localDateString(new Date(g.restingAt)) === sessionDateFilter)
-  );
+  // Yang paling baru dimasukkan ke resting di paling atas (owner 2026-12-23); di "Semua" tetap dikelompokkan per kategori.
+  const filteredSessions = visibleSessions
+    .filter(
+      (g) =>
+        (sessionStatusFilter === "ALL" || (sessionStatusFilter === "SUDAH") === sessionCuttingDone(g)) &&
+        (!sessionDateFilter || localDateString(new Date(g.restingAt)) === sessionDateFilter)
+    )
+    .sort((a, b) => (Date.parse(b.restingAt) || 0) - (Date.parse(a.restingAt) || 0));
   const sessionLenganTabs = (["PENDEK", "PANJANG"] as const).map((l) => ({
     key: l,
     label: l === "PENDEK" ? "Lengan Pendek" : "Lengan Panjang",
