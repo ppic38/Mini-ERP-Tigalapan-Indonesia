@@ -2331,3 +2331,7 @@ Owner memindahkan project dari:
 ## PO Produksi Saya: perataan tabel, lebar status, tab artikel (2026-12-23, tanpa migration) [po-produksi-tab]
 Owner: kolom paling kiri rata kiri, paling kanan rata kanan, kolom di antaranya rata tengah; status selebar status terpanjang dengan garis tepi 1px; panel Target hasil jadi per kategori & harga maklon dihapus; jenis artikel dipilih lewat tab.
 - `app/vendor-maklon/po-produksi/page.tsx`: tabel memakai `spreadAlign`; rincian PO berisi tab `{No MRP} (Total)` + satu tab per jenis (Reguler/Rib/Tunik/Kids), kartu dan pohon warna mengikuti tab. Di HP tampilan kartu tetap seperti semula.
+
+## PO Produksi Saya: satu MRP terbuka, tabel warna bergulir + kebutuhan roll (2026-12-23, tanpa migration) [po-produksi-tabel]
+Owner: hanya satu kartu MRP yang bisa dibuka; tabel warna bisa digulir dengan judul gelap seperti tabel panel samping; kolom Kebutuhan roll (semua vendor); urutan di tab Total mengikuti urutan artikel; kolom Size dihapus.
+- `app/vendor-maklon/po-produksi/page.tsx`: `singleExpand`; `AduanDetailTree` judul + Total menempel, tinggi maksimum 460px; tab Total memakai `sortByJenis`. Rincian size tetap muncul saat baris lengan dibuka.

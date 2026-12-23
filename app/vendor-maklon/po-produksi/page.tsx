@@ -13,7 +13,6 @@ import { StatusPill, type PillTone } from "@/components/ui/status-pill";
 import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
 import { VendorAuthGuard } from "@/components/mrp/vendor-auth-guard";
 import { useMrpStore } from "@/lib/mrp/store";
-import { isSafetyStockVendor } from "@/lib/mrp/safetyStock";
 import { addDays, formatDate, formatDecimal, formatPcs, formatRupiah, maklonMaterialStageBadge, maklonPoBadgeWithApproval, maklonPoDisplayStatus, materialReceivedForMaklon, mrpDetailFor, compareNewestFirst } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import type { AduanPolaRow, MaklonPO, MaterialPO, RawMaterialInvoice, VendorInvoice } from "@/lib/mrp/types";
@@ -29,7 +28,7 @@ import { jenisTampilanOfKategori, kategoriMentahOf, sortByJenis } from "@/lib/mr
  *  baris Lengan baru buka daftar Size-nya -- state expand PER BARIS PO (jadi komponen terpisah
  *  dengan hooks sendiri, bukan lagi inline di dalam renderExpanded seperti sebelumnya karena hooks
  *  tidak boleh dipanggil dari callback biasa). */
-function AduanDetailTree({ rows, showRoll = false }: { rows: AduanPolaRow[]; showRoll?: boolean }) {
+function AduanDetailTree({ rows }: { rows: AduanPolaRow[] }) {
   const [openWarna, setOpenWarna] = useState<Set<string>>(new Set());
   const [openLengan, setOpenLengan] = useState<Set<string>>(new Set());
 
@@ -54,7 +53,7 @@ function AduanDetailTree({ rows, showRoll = false }: { rows: AduanPolaRow[]; sho
   // size-nya sama (1 warna/lengan bisa berasal dari >1 kode aduan) -- lihat catatan lengkap di
   // commit sebelumnya (grouping-nya sendiri, bukan bagian yang diubah di sini).
   const warnaMap = new Map<string, Map<string, Map<string, number>>>();
-  // Kebutuhan roll (owner 2026-12-22, Konveksi Makassar): jatah roll baris aduan, dijumlah per warna·lengan.
+  // Kebutuhan roll: jatah roll baris aduan, dijumlah per warna·lengan (semua vendor sejak owner 2026-12-23).
   const rollMap = new Map<string, number>();
   for (const a of rows) {
     rollMap.set(a.warna + "|" + a.lengan, (rollMap.get(a.warna + "|" + a.lengan) ?? 0) + a.qtyRoll);
@@ -90,86 +89,80 @@ function AduanDetailTree({ rows, showRoll = false }: { rows: AduanPolaRow[]; sho
   const grandRoll = warnaAggs.reduce((s, w) => s + w.roll, 0);
   // Jumlah roll: bilangan bulat ditulis tanpa desimal; kosong ditulis "—".
   const fmtRoll = (n: number) => (n <= 0 ? "—" : Math.abs(n - Math.round(n)) < 0.0001 ? String(Math.round(n)) : formatDecimal(n));
-  const gridCols = showRoll ? "grid-cols-4" : "grid-cols-3";
+  // Tampilan mengikuti tabel di panel samping (owner 2026-12-23): judul gelap, garis antarkolom dan antarbaris. Judul dan Total tetap terlihat saat digulir.
+  const gridCols = "grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]";
+  const th = "border-r border-[#334155] px-3 py-2 last:border-r-0";
+  const td = "border-r border-[#CBD5DF] px-3 py-2 last:border-r-0";
 
   return (
-    <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white">
-      <div className={"grid gap-x-2 bg-[#F2F4F7] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted " + gridCols}>
-        <span>Warna / Lengan</span>
-        <span className="text-center">Size</span>
-        {showRoll && <span className="text-center">Kebutuhan roll</span>}
-        <span className="text-right">Qty (pcs)</span>
-      </div>
-      {warnaAggs.map((w) => {
-        const warnaOpen = openWarna.has(w.warna);
-        return (
-          <div key={w.warna}>
-            <button
-              type="button"
-              onClick={() => toggleWarna(w.warna)}
-              className={"grid w-full gap-x-2 border-t border-[#E4E8EE] bg-[#FAFBFC] px-3 py-1.5 text-left font-sans text-[11.5px] font-semibold text-text-primary hover:bg-[#F2F4F7] " + gridCols}
-            >
-              <span className="flex items-center gap-1.5">
-                {warnaOpen ? <ChevronDown className="h-3 w-3 flex-none text-text-muted" /> : <ChevronRight className="h-3 w-3 flex-none text-text-muted" />}
-                {w.warna}
-              </span>
-              <span />
-              {showRoll && <span className="text-center font-mono">{fmtRoll(w.roll)}</span>}
-              <span className="text-right font-mono">{formatPcs(w.qty)}</span>
-            </button>
-            {warnaOpen &&
-              w.lengans.map((l) => {
-                const lenganKey = w.warna + "|" + l.lengan;
-                const lenganOpen = openLengan.has(lenganKey);
-                return (
-                  <div key={l.lengan}>
-                    <button
-                      type="button"
-                      onClick={() => toggleLengan(lenganKey)}
-                      className={"grid w-full gap-x-2 border-t border-[#F1F4F7] py-1.5 pl-5 pr-3 text-left font-sans text-[11px] font-medium text-[#31414F] hover:bg-[#FAFBFC] " + gridCols}
-                    >
-                      <span className="flex items-center gap-1.5">
-                        {lenganOpen ? <ChevronDown className="h-3 w-3 flex-none text-text-muted" /> : <ChevronRight className="h-3 w-3 flex-none text-text-muted" />}
-                        {l.lengan}
-                      </span>
-                      <span />
-                      {showRoll && <span className="text-center font-mono">{fmtRoll(l.roll)}</span>}
-                      <span className="text-right font-mono">{formatPcs(l.qty)}</span>
-                    </button>
-                    {/* Item revisi 2026-09-22 (owner: "buat dalam satu baris saja yang size2 list
-                       itu", lalu "perbaiki tampilannya, itu kayak tidak bisa didetect baik2") --
-                       versi teks-gabung-koma dulu (col-span di grid-cols-3) kelihatan mengambang di
-                       tengah, susah dipisahkan per size sekilas. Sekarang tiap size jadi chip
-                       kecil terpisah (bukan lagi grid 3 kolom yang sempit -- baris penuh, rata kiri
-                       sejajar indentasi Lengan di atasnya), wrap ke bawah kalau size-nya banyak,
-                       tapi tetap 1 blok ringkas (bukan 1 baris tabel per size seperti sebelum revisi
-                       ini sama sekali). */}
-                    {lenganOpen && (
-                      <div className="border-t border-[#F1F4F7] bg-[#FCFCFD] px-3 py-2 pl-9">
-                        <div className="flex flex-wrap gap-1.5">
-                          {l.sizes.map((s) => (
-                            <span
-                              key={s.size}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E8EE] bg-white px-2 py-1 font-mono text-[11px] text-[#31414F]"
-                            >
-                              <span className="font-semibold text-text-primary">{s.size}</span>
-                              <span className="text-text-muted">{formatPcs(s.qty)}</span>
-                            </span>
-                          ))}
+    <div className="overflow-hidden rounded-md border border-[#CBD5DF] bg-white">
+      <div className="max-h-[min(460px,60vh)] overflow-y-auto">
+        <div className={"sticky top-0 z-10 bg-[#0E1525] font-sans text-[10px] font-semibold uppercase tracking-wider text-white " + gridCols}>
+          <span className={th}>Warna / Lengan</span>
+          <span className={th + " text-center"}>Kebutuhan roll</span>
+          <span className={th + " text-right"}>Qty (pcs)</span>
+        </div>
+        {warnaAggs.map((w) => {
+          const warnaOpen = openWarna.has(w.warna);
+          return (
+            <div key={w.warna}>
+              <button
+                type="button"
+                onClick={() => toggleWarna(w.warna)}
+                className={"w-full border-b border-[#CBD5DF] text-left font-sans text-[11.5px] font-semibold text-text-primary hover:bg-[#F2F4F7] " + gridCols}
+              >
+                <span className={td + " flex items-center gap-1.5"}>
+                  {warnaOpen ? <ChevronDown className="h-3 w-3 flex-none text-text-muted" /> : <ChevronRight className="h-3 w-3 flex-none text-text-muted" />}
+                  {w.warna}
+                </span>
+                <span className={td + " text-center font-mono"}>{fmtRoll(w.roll)}</span>
+                <span className={td + " text-right font-mono"}>{formatPcs(w.qty)}</span>
+              </button>
+              {warnaOpen &&
+                w.lengans.map((l) => {
+                  const lenganKey = w.warna + "|" + l.lengan;
+                  const lenganOpen = openLengan.has(lenganKey);
+                  return (
+                    <div key={l.lengan}>
+                      <button
+                        type="button"
+                        onClick={() => toggleLengan(lenganKey)}
+                        className={"w-full border-b border-[#CBD5DF] bg-[#FAFBFC] text-left font-sans text-[11px] font-medium text-[#31414F] hover:bg-[#F2F4F7] " + gridCols}
+                      >
+                        <span className={td + " flex items-center gap-1.5 !pl-7"}>
+                          {lenganOpen ? <ChevronDown className="h-3 w-3 flex-none text-text-muted" /> : <ChevronRight className="h-3 w-3 flex-none text-text-muted" />}
+                          {l.lengan}
+                        </span>
+                        <span className={td + " text-center font-mono"}>{fmtRoll(l.roll)}</span>
+                        <span className={td + " text-right font-mono"}>{formatPcs(l.qty)}</span>
+                      </button>
+                      {/* Item revisi 2026-09-22 (owner): tiap size jadi chip kecil terpisah, satu blok ringkas di bawah baris Lengan. */}
+                      {lenganOpen && (
+                        <div className="border-b border-[#CBD5DF] bg-[#FCFCFD] px-3 py-2 pl-11">
+                          <div className="flex flex-wrap gap-1.5">
+                            {l.sizes.map((s) => (
+                              <span
+                                key={s.size}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E8EE] bg-white px-2 py-1 font-mono text-[11px] text-[#31414F]"
+                              >
+                                <span className="font-semibold text-text-primary">{s.size}</span>
+                                <span className="text-text-muted">{formatPcs(s.qty)}</span>
+                              </span>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-          </div>
-        );
-      })}
-      <div className={"grid gap-x-2 border-t-2 border-accent-blue bg-info-bg px-3 py-1.5 font-sans text-[11.5px] font-semibold text-info-fg " + gridCols}>
-        <span>Total</span>
-        <span />
-        {showRoll && <span className="text-center font-mono">{fmtRoll(grandRoll)}</span>}
-        <span className="text-right font-mono">{formatPcs(grandTotal)}</span>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          );
+        })}
+        <div className={"sticky bottom-0 border-t-2 border-accent-blue bg-info-bg font-sans text-[11.5px] font-semibold text-info-fg " + gridCols}>
+          <span className={td}>Total</span>
+          <span className={td + " text-center font-mono"}>{fmtRoll(grandRoll)}</span>
+          <span className={td + " text-right font-mono"}>{formatPcs(grandTotal)}</span>
+        </div>
       </div>
     </div>
   );
@@ -215,7 +208,7 @@ function LenganQtyCards({ rows, detail }: { rows: AduanPolaRow[]; detail?: MrpDe
 
 /** Rincian satu PO (owner 2026-12-23): tab "{No MRP} (Total)" lalu satu tab per jenis artikel (Reguler, Rib, Tunik, Kids, dst).
  *  Kartu qty per jenis lengan dan pohon warna mengikuti tab yang dipilih. Murni tampilan; PO tetap satu. */
-function PoArtikelTabs({ mrpId, rows, jenisOfRow, detail, showRoll }: { mrpId: string; rows: AduanPolaRow[]; jenisOfRow: (a: AduanPolaRow) => string; detail?: MrpDetail; showRoll: boolean }) {
+function PoArtikelTabs({ mrpId, rows, jenisOfRow, detail }: { mrpId: string; rows: AduanPolaRow[]; jenisOfRow: (a: AduanPolaRow) => string; detail?: MrpDetail }) {
   const [active, setActive] = useState("TOTAL");
   const byJenis = new Map<string, AduanPolaRow[]>();
   for (const a of rows) {
@@ -230,14 +223,15 @@ function PoArtikelTabs({ mrpId, rows, jenisOfRow, detail, showRoll }: { mrpId: s
     ...sortByJenis(Array.from(byJenis.keys()), (j) => j).map((j) => ({ key: j, label: `${mrpId} ${judul(j)}` })),
   ];
   const key = byJenis.has(active) ? active : "TOTAL";
-  const shown = byJenis.get(key) ?? rows;
+  // Tab Total: warna diurutkan mengikuti urutan tab artikel (Reguler, Rib, Tunik, Kids).
+  const shown = byJenis.get(key) ?? sortByJenis(rows, jenisOfRow);
   return (
     <>
       <div className="mb-3 overflow-x-auto whitespace-nowrap">
         <Tabs items={items} active={key} onChange={setActive} />
       </div>
       <LenganQtyCards rows={shown} detail={detail} />
-      <AduanDetailTree key={key} rows={shown} showRoll={showRoll} />
+      <AduanDetailTree key={key} rows={shown} />
     </>
   );
 }
@@ -587,6 +581,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
         headerActions={isSheetSyncVendor(vendorId) ? <SheetSyncAllButton links={sheetLinks.links} loaded={sheetLinks.loaded} error={sheetLinks.error} reload={sheetLinks.reload} /> : undefined}
         mobileCards
         spreadAlign
+        singleExpand
         rowClassName={() => "m-grid2 vp-card vp-pop vp-pop-tap vp-po-card"}
         columns={columns}
         rows={myPOs}
@@ -642,7 +637,6 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
                   mrpId={p.mrpId}
                   rows={rows}
                   detail={detail}
-                  showRoll={isSafetyStockVendor(p.vendorProduksi)}
                   jenisOfRow={(a) => jenisTampilanOfKategori(detail?.lenganGroups.find((g) => g.id === a.lenganGroupId)?.kategori ?? kategoriMentahOf(p.mrpId, a.warna, a.lengan, mrpDetails))}
                 />
               </div>
