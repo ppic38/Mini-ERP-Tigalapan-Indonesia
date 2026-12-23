@@ -3,7 +3,7 @@
 import { PicText } from "@/components/mrp/actor-tag";
 import { Fragment, useMemo, useState } from "react";
 import { ColumnMenu, useColumnVisibility } from "@/components/ui/column-menu";
-import { Info } from "lucide-react";
+import { Info, ChevronRight, Lock, Pencil, TriangleAlert } from "lucide-react";
 import { NumberInput } from "@/components/mrp/number-input";
 import { StatusPill } from "@/components/ui/status-pill";
 import { RollTargetNote } from "@/components/mrp/roll-target-note";
@@ -149,18 +149,30 @@ function rollVariance(roll: RestingCandidateRoll, netKg: number) {
 // Revisi 2026-11-10 (owner): kolom tabel ini bisa ditampilkan/disembunyikan lewat menu "Kolom"; PIC Resting dan PIC Cutting tidak tampil bawaan. Kode Aduan, Cutting (tombol input/edit)
 // dan Detail selalu tampil. `min` = lebar minimum kolom (px), dipakai menghitung lebar minimum tabel supaya tabel tidak digulir lebih lebar dari kolom yang tampil.
 const SESSION_COLS: { key: string; label: string; width: string; min: number; fixed?: boolean }[] = [
-  { key: "kode", label: "Kode Aduan", width: "minmax(150px,0.9fr)", min: 150, fixed: true },
-  { key: "warna", label: "Warna", width: "minmax(170px,1fr)", min: 170 },
-  { key: "roll", label: "Roll", width: "minmax(90px,0.5fr)", min: 90 },
-  { key: "resting", label: "Resting", width: "minmax(150px,0.9fr)", min: 150 },
-  { key: "cutting", label: "Cutting", width: "minmax(190px,1.1fr)", min: 190, fixed: true },
+  { key: "kode", label: "Kode", width: "minmax(90px,0.7fr)", min: 90, fixed: true },
+  { key: "warna", label: "Warna", width: "minmax(200px,2fr)", min: 200 },
+  { key: "roll", label: "Roll", width: "minmax(56px,0.4fr)", min: 56 },
+  { key: "resting", label: "Resting", width: "minmax(110px,0.9fr)", min: 110 },
+  { key: "cutting", label: "Cutting", width: "minmax(150px,1fr)", min: 150, fixed: true },
   { key: "picResting", label: "PIC Resting", width: "minmax(120px,0.7fr)", min: 120 },
   { key: "picCutting", label: "PIC Cutting", width: "minmax(120px,0.7fr)", min: 120 },
-  { key: "durasi", label: "Durasi Resting", width: "minmax(140px,0.8fr)", min: 140 },
-  { key: "hasil", label: "Hasil Aduan / Yield", width: "minmax(210px,1.2fr)", min: 210 },
-  { key: "detail", label: "Detail", width: "minmax(100px,0.6fr)", min: 100, fixed: true },
+  { key: "hasil", label: "Hasil / target", width: "minmax(110px,0.9fr)", min: 110 },
+  // "yield" ikut tampil/sembunyi bersama "hasil" (tidak punya pilihan sendiri di menu Kolom).
+  { key: "yield", label: "Yield", width: "minmax(76px,0.6fr)", min: 76 },
+  { key: "detail", label: "", width: "44px", min: 44, fixed: true },
 ];
-const SESSION_COLS_DEFAULT = ["warna", "roll", "resting", "durasi", "hasil"];
+const SESSION_COLS_DEFAULT = ["warna", "roll", "resting", "hasil"];
+const SESSION_HEAD_ALIGN: Record<string, string> = { roll: "text-center", resting: "text-center", cutting: "text-center", hasil: "text-right", yield: "text-center" };
+
+/** Tanggal tanpa tahun + jam ("08/12 11.10"); tanggal lengkap muncul saat disorot. */
+function TglJam({ iso }: { iso: string }) {
+  const d = new Date(iso);
+  return (
+    <span title={formatDateTime(iso)} className="whitespace-nowrap">
+      {d.toLocaleDateString("id-ID", { day: "2-digit", month: "2-digit" })} <span className="text-text-muted">{d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</span>
+    </span>
+  );
+}
 
 // Kolom sub-tabel PER ROLL (ditampilkan begitu 1 baris grup di atas di-expand) -- Warna | Code
 // roll | Gramasi | Setting | Cutting | Hasil Aduan/Yield | Detail Size.
@@ -182,10 +194,9 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   const rollsInResiSet = useMemo(() => rollsInResi(deliveryKolis), [deliveryKolis]);
   // Kolom tabel "Input Resting dan Cutting" yang tampil (diingat di browser). Kolom yang disembunyikan hanya hilang di layar lebar; tampilan HP tidak berubah.
   const [sessionCols, toggleSessionCol] = useColumnVisibility("cutting-sesi-kolom-v1", SESSION_COLS_DEFAULT);
-  const visibleSessionCols = SESSION_COLS.filter((c) => c.fixed || sessionCols.has(c.key));
+  const visibleSessionCols = SESSION_COLS.filter((c) => c.fixed || sessionCols.has(c.key === "yield" ? "hasil" : c.key));
   const sessionGrid = visibleSessionCols.map((c) => c.width).join(" ");
-  // Sub-tabel per roll (ditampilkan saat baris dibuka) butuh sekitar 1230px, jadi itu batas bawahnya.
-  const sessionMinW = Math.max(visibleSessionCols.reduce((sum, c) => sum + c.min, 0) + (visibleSessionCols.length - 1) * 20 + 32, 1230);
+  const sessionMinW = visibleSessionCols.reduce((sum, c) => sum + c.min, 0) + (visibleSessionCols.length - 1) * 20 + 32;
   const hideCol = (key: string) => (sessionCols.has(key) ? "" : " lg:hidden");
   const maklonPOs = useMrpStore((s) => s.maklonPOs);
   const invoices = useMrpStore((s) => s.invoices);
@@ -1375,7 +1386,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                 </select>
               )}
               <span className="max-lg:hidden">
-                <ColumnMenu columns={SESSION_COLS.filter((c) => !c.fixed)} visible={sessionCols} onToggle={toggleSessionCol} />
+                <ColumnMenu columns={SESSION_COLS.filter((c) => !c.fixed && c.key !== "yield")} visible={sessionCols} onToggle={toggleSessionCol} />
               </span>
             </div>
           </div>
@@ -1431,11 +1442,11 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
               <>
             <div className="md:sticky md:top-0 md:z-10 md:bg-surface-card">
               <div
-                className="m-hide grid gap-x-5 border-b-2 border-accent-blue bg-info-bg px-4 py-[9px] font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg"
+                className="m-hide grid gap-x-5 border-b border-border-subtle px-4 py-[10px] font-sans text-[10.5px] font-semibold uppercase tracking-wider text-text-muted"
                 style={{ gridTemplateColumns: sessionGrid, minWidth: sessionMinW }}
               >
                 {visibleSessionCols.map((c) => (
-                  <span key={c.key} className={c.key === "roll" || c.key === "detail" ? "text-center" : undefined}>
+                  <span key={c.key} className={SESSION_HEAD_ALIGN[c.key]}>
                     {c.label}
                   </span>
                 ))}
@@ -1472,37 +1483,40 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                 <Fragment key={g.key}>
                 {bannerS && activeKategori === "SEMUA" && <KategoriBanner label={kelompokLabel(g.mrpId, jenisS)} />}
                 <div className="border-b border-[#F1F4F7] last:border-b-0">
-                  <div className="vp-sess m-stack m-grid2 grid items-center gap-x-5 px-4 py-[11px] font-sans text-xs text-[#31414F]" style={{ gridTemplateColumns: sessionGrid, minWidth: sessionMinW }}>
-                    <span className="flex flex-col gap-0.5">
-                      <span className="font-mono font-medium">
-                        {g.kode}
-                        <span className="max-md:hidden"> · {g.lengan}</span>
-                      </span>
+                  {/* Layar lebar: klik di mana saja pada baris (selain tombol) membuka daftar roll. HP: tetap lewat tombol "Lihat roll". */}
+                  <div
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement).closest("button, a, input, select, label") || !window.matchMedia("(min-width: 64rem)").matches) return;
+                      toggleSessionExpanded(g.key);
+                    }}
+                    className="vp-sess m-stack m-grid2 grid items-center gap-x-5 bg-surface-card px-4 py-[13px] font-sans text-xs text-[#31414F] transition-colors md:cursor-pointer md:hover:bg-[#EEF4FF] dark:md:hover:bg-white/5"
+                    style={{ gridTemplateColumns: sessionGrid, minWidth: sessionMinW }}
+                  >
+                    <span className="font-mono font-medium">
+                      {g.kode}
                       {g.partTotal > 1 && (
-                        <span className="w-fit rounded bg-[#F1F5F9] px-1.5 py-[1px] font-sans text-[10px] font-medium text-[#475569]">
-                          Resting ke-{g.partNo} dari {g.partTotal}
+                        <span title={`Resting ke-${g.partNo} dari ${g.partTotal}`} className="ml-1.5 font-normal text-text-muted">
+                          #{g.partNo}
                         </span>
                       )}
                     </span>
                     <span data-label="Warna" className={"max-md:col-span-full" + hideCol("warna")}>{distinctWarna}</span>
                     <span data-label="Roll" className={"text-center font-mono" + hideCol("roll")}>{g.batches.length}</span>
-                    <span data-label="Resting" className={"font-mono text-[11px]" + hideCol("resting")}>{formatDateTime(g.restingAt)}</span>
-                    <span data-label="Cutting" className="font-mono text-[11px] max-md:col-span-full">
+                    <span data-label="Resting" className={"font-mono text-[11px] md:text-center" + hideCol("resting")}>
+                      <TglJam iso={g.restingAt} />
+                    </span>
+                    <span data-label="Cutting" className="font-mono text-[11px] max-md:col-span-full md:text-center">
                       {sessionComplete ? (
-                        <span className="flex items-center gap-1.5">
-                          {formatDateTime(earliestCuttingAt ?? g.restingAt)}
+                        <span className="inline-flex items-center gap-1.5">
+                          <TglJam iso={earliestCuttingAt ?? g.restingAt} />
                           {(() => {
                             const lockedBatches = g.batches.filter((b) => batchCuttingLocked(b, rollsInResiSet));
                             const lockedCount = lockedBatches.length;
                             const lockReason = batchLockReasonText(lockedBatches, rollsInResiSet);
                             if (lockedCount === g.batches.length) {
                               return (
-                                <span
-                                  title="Hasil cutting tidak bisa diedit lagi: roll sudah masuk resi pengiriman."
-                                  className="flex flex-col font-sans text-[10.5px] font-semibold text-text-muted"
-                                >
-                                  <span>Terkunci 🔒</span>
-                                  <span className="text-[10px] font-normal">{lockReason}</span>
+                                <span role="img" aria-label="Terkunci" title={`Terkunci: ${lockReason}. Hasil cutting tidak bisa diedit lagi.`} className="text-text-muted opacity-60">
+                                  <Lock size={12} />
                                 </span>
                               );
                             }
@@ -1510,14 +1524,16 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                               <>
                                 <button
                                   onClick={() => openCuttingGroupModal(g.key, true)}
+                                  aria-label="Edit hasil cutting sesi ini"
                                   title="Edit hasil cutting sesi ini"
-                                  className="font-sans text-[10.5px] font-semibold text-action-primary underline"
+                                  className="rounded p-1 text-action-primary max-md:p-2"
                                 >
-                                  Edit ✎
+                                  <Pencil size={12} />
                                 </button>
                                 {lockedCount > 0 && (
-                                  <span title={`Tidak bisa diedit: ${lockReason}.`} className="font-sans text-[10px] text-text-muted">
-                                    {lockedCount} roll terkunci ({lockReason})
+                                  <span title={`${lockedCount} roll tidak bisa diedit: ${lockReason}.`} className="inline-flex items-center gap-0.5 text-[10px] text-text-muted">
+                                    <Lock size={11} />
+                                    {lockedCount}
                                   </span>
                                 )}
                               </>
@@ -1526,39 +1542,56 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                         </span>
                       ) : (
                         <Button onClick={() => openCuttingGroupModal(g.key)} variant="primary" size="xs" className="max-md:min-h-10 max-md:w-full max-md:rounded-full max-md:text-[12.5px]">
-                          {anyMissingCuttingAt ? "Input Hasil Cutting →" : "Perbaiki Hasil Cutting →"}
+                          {anyMissingCuttingAt ? "Input hasil" : "Perbaiki hasil"}
                         </Button>
+                      )}
+                      {durasiKurang && (
+                        <span
+                          role="img"
+                          aria-label="Durasi resting kurang dari target"
+                          title={`Durasi resting kurang dari target: ${formatDuration(g.restingAt, earliestCuttingAt ?? g.restingAt)}`}
+                          className="ml-1.5 inline-block align-middle text-warning-fg"
+                        >
+                          <TriangleAlert size={13} />
+                        </span>
                       )}
                     </span>
                     {sessionCols.has("picResting") && <PicText label={uniqueNames(g.batches.map((b) => b.restingBy))} />}
                     {sessionCols.has("picCutting") && <PicText label={sessionComplete ? uniqueNames(g.batches.map((b) => b.cuttingBy)) : undefined} />}
-                    {sessionCols.has("durasi") && (
-                      <span data-label="Durasi resting" className="flex flex-col items-start gap-1">
-                        <span className="font-mono text-[11px] text-text-muted">{formatDuration(g.restingAt, earliestCuttingAt ?? new Date().toISOString())}</span>
-                        {durasiKurang && <StatusPill tone="warning">KURANG DARI TARGET</StatusPill>}
-                      </span>
-                    )}
-                    <span data-label="Hasil / Yield" className={"flex flex-col gap-0.5 font-mono text-[11px]" + hideCol("hasil")}>
-                      {filledCount === 0 ? (
-                        <span className="text-text-muted">Target: {totalTarget} pcs</span>
-                      ) : filledCount < g.batches.length ? (
+                    <span data-label="Hasil / Yield" className={"flex items-center gap-1.5 font-mono text-[11.5px] md:justify-end" + hideCol("hasil")}>
+                      {filledCount > 0 && filledCount < g.batches.length ? (
                         <span className="text-text-muted">
                           {filledCount}/{g.batches.length} roll terisi
                         </span>
                       ) : (
-                        <span className="flex flex-wrap items-center gap-1">
-                          <span>
-                            {totalActual} / {totalTarget} pcs
-                          </span>
-                          {groupYieldPct !== null && <StatusPill tone={groupYieldAlert ? "danger" : "success"}>{groupYieldPct.toFixed(1)}%</StatusPill>}
+                        <span className="whitespace-nowrap">
+                          <b className="font-semibold">{filledCount === 0 ? "–" : totalActual}</b> <span className="text-text-muted">/ {totalTarget}</span>
+                        </span>
+                      )}
+                      {groupYieldPct !== null && (
+                        <span className="md:hidden">
+                          <StatusPill tone={groupYieldAlert ? "danger" : "success"}>{groupYieldPct.toFixed(1)}%</StatusPill>
                         </span>
                       )}
                     </span>
+                    <span className={"text-center max-md:hidden" + hideCol("hasil")}>
+                      {groupYieldPct !== null ? (
+                        <StatusPill tone={groupYieldAlert ? "danger" : "success"}>{groupYieldPct.toFixed(1)}%</StatusPill>
+                      ) : (
+                        <span className="text-text-muted">–</span>
+                      )}
+                    </span>
                     <span className="text-center max-md:[&>button]:w-full">
-                      <Button onClick={() => toggleSessionExpanded(g.key)} variant="accent" size="xs" className="max-md:min-h-10 max-md:rounded-full max-md:text-[12.5px]">
+                      <Button
+                        onClick={() => toggleSessionExpanded(g.key)}
+                        variant="accent"
+                        size="xs"
+                        aria-label="Lihat roll"
+                        className="max-md:min-h-10 max-md:rounded-full max-md:text-[12.5px] md:border-transparent md:bg-transparent md:text-text-muted"
+                      >
                         {/* Desktop membuka popup (RollDetailModal); HP tombol yang sama menjadi latar "Tutup" pop-up .vp-sheet. */}
                         <span className="md:hidden">{isExpanded ? "Tutup" : "Lihat roll →"}</span>
-                        <span className="max-md:hidden">Lihat roll →</span>
+                        <ChevronRight size={15} className="max-md:hidden" />
                       </Button>
                     </span>
                   </div>

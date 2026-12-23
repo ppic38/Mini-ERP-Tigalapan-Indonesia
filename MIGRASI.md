@@ -2377,3 +2377,6 @@ Kode aduan yang dipakai warna Reguler dan Tunik sekaligus dulu seluruhnya masuk 
 ## Produksi vendor: tabel Input Resting dan Cutting digulir + filter aduan pola (2026-12-23, tanpa migration) [sesi-gulir]
 - `components/mrp/production-cutting-tab.tsx`: tabel digulir di dalam kartu pada layar lebar (tinggi maksimal 560px) dengan judul kolom menempel; dropdown aduan pola di kiri tombol Kolom, mengikuti lengan + kategori yang dipilih.
 
+## Produksi vendor: tabel Input Resting dan Cutting diringkas, desain A (2026-12-23, tanpa migration) [sesi-ringkas]
+- `components/mrp/production-cutting-tab.tsx`: kolom Kode, Warna, Roll, Resting, Cutting, Hasil / target, Yield, panah. Kolom Durasi dibuang (ikon peringatan hanya kalau di bawah target), "Terkunci" jadi ikon gembok, "Edit" jadi ikon pensil, tanggal tanpa tahun. Baris putih dengan hover; di layar lebar klik baris membuka daftar roll.
+
