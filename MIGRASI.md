@@ -2371,3 +2371,6 @@ Owner: status bukan simbol lagi dan terpisah dari aksi; popup digulir saja, berg
 Kode aduan yang dipakai warna Reguler dan Tunik sekaligus dulu seluruhnya masuk kategori warna pertama, sehingga jumlah per kategori berbeda dengan Per Warna.
 - `components/mrp/production-cutting-tab.tsx`: kelompok = kategori + kode + lengan; judul panel/popup Resting menyebut kategori. Daftar sesi resting di bawahnya belum diubah (masih memakai warna pertama).
 
+## Produksi vendor: filter kategori di Input Resting dan Cutting (2026-12-23, tanpa migration) [sesi-kategori]
+- `components/mrp/production-cutting-tab.tsx`: filter Reguler/Rib/Tunik/Kids/Semua sebaris dengan tab lengan, rata kanan bersama menu Kolom; badge merah = sesi resting yang hasil cuttingnya belum diinput. Judul kelompok hanya tampil di "Semua". Sesi yang mencampur kategori muncul di tiap kategorinya.
+

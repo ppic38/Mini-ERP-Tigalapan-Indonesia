@@ -54,7 +54,7 @@ import { SysadminBatchActions } from "@/components/sysadmin/batch-corrections";
 import type { AduanPolaRow, Lengan, ProductionBatch, Usia } from "@/lib/mrp/types";
 import { knownSizesForMrp } from "@/components/mrp/rework-parts";
 import { KategoriBanner } from "@/components/vendor-maklon/kategori-banner";
-import { jenisTampilanOf, kelompokLabel, sortByJenis } from "@/lib/mrp/kategoriTampilan";
+import { compareJenis, jenisTampilanOf, kelompokLabel, sortByJenis } from "@/lib/mrp/kategoriTampilan";
 
 /** Item 3.2 (feedback batch 2026-09-04): kompres foto bukti di BROWSER sebelum dikirim ke Server
  *  Action (limit body 1 MB default Next.js, lihat next.config.ts) -- resize ke sisi terpanjang maks
@@ -223,6 +223,8 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   // Tab lengan untuk tabel "Input Resting dan Cutting" (terpisah dari tab tabel Aduan pola).
   // null = otomatis (Pendek kalau ada sesinya, kalau tidak Panjang); terisi begitu user mengklik tab.
   const [sessionLengan, setSessionLengan] = useState<"PENDEK" | "PANJANG" | null>(null);
+  // Filter kategori tabel itu (owner 2026-12-23): null = otomatis (kategori pertama), "SEMUA" = semua kategori.
+  const [sessionKategori, setSessionKategori] = useState<string | null>(null);
   // HP (owner 2026-10-30): filter status cutting & tanggal resting di daftar sesi. Hanya penyaring tampilan; kontrolnya
   // disembunyikan di tablet/desktop, jadi di sana nilainya tetap bawaan (semua).
   const [sessionStatusFilter, setSessionStatusFilter] = useState<"ALL" | "BELUM" | "SUDAH">("ALL");
@@ -425,6 +427,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
     closePick();
     setRestingError(null);
     setSessionLengan(null);
+    setSessionKategori(null);
   }
 
   function pickGroup(key: string) {
@@ -745,7 +748,18 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   // salah satu lengan yang sudah punya sesi resting -- tab tanpa sesi menampilkan keterangan kosong.
   const lenganWithSessions = (["PENDEK", "PANJANG"] as const).filter((l) => scopedSessions.some((g) => g.lengan === l));
   const activeSessionLengan: "PENDEK" | "PANJANG" = sessionLengan ?? lenganWithSessions[0] ?? "PENDEK";
-  const visibleSessions = scopedSessions.filter((g) => g.lengan === activeSessionLengan);
+  const lenganSessions = scopedSessions.filter((g) => g.lengan === activeSessionLengan);
+  // Kategori dilihat per ROLL: sesi lama yang mencampur kategori muncul di tiap kategori yang rollnya ada di situ.
+  const jenisRoll = (g: (typeof lenganSessions)[number], b: ProductionBatch) => jenisTampilanOf(g.mrpId, b.warna, g.lengan, mrpDetails);
+  const sessionKategoriList = Array.from(new Set(lenganSessions.flatMap((g) => g.batches.map((b) => jenisRoll(g, b))))).sort(compareJenis);
+  const activeKategori = sessionKategori === "SEMUA" || (sessionKategori && sessionKategoriList.includes(sessionKategori)) ? sessionKategori : (sessionKategoriList[0] ?? "SEMUA");
+  const visibleSessions = lenganSessions.filter((g) => activeKategori === "SEMUA" || g.batches.some((b) => jenisRoll(g, b) === activeKategori));
+  // Badge merah = jumlah sesi resting (baris) yang hasil cuttingnya belum diinput.
+  const kategoriOptions = [...sessionKategoriList, "SEMUA"].map((k) => ({
+    key: k,
+    label: k.charAt(0) + k.slice(1).toLowerCase(),
+    badge: lenganSessions.filter((g) => g.batches.some((b) => batchNeedsCuttingInput(b) && (k === "SEMUA" || jenisRoll(g, b) === k))).length,
+  }));
   const sessionCuttingDone = (g: (typeof visibleSessions)[number]) => g.batches.every((b) => !!b.cuttingAt && !batchNeedsCuttingInput(b));
   const sessionRestingDates = Array.from(new Set(visibleSessions.map((g) => localDateString(new Date(g.restingAt))))).sort().reverse();
   const filteredSessions = visibleSessions.filter(
@@ -1302,18 +1316,41 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
         </div>
       )}
 
-      <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface-card">
+      {/* Tanpa overflow-hidden supaya menu Kolom tidak terpotong saat barisnya sedikit; sudut bawah dibulatkan oleh pembungkus tabel. */}
+      <div className="rounded-lg border border-border-subtle bg-surface-card">
         <div className={"flex items-center justify-between gap-3 px-4 py-3 font-sans text-[13px] font-semibold text-text-primary " + (selectedMrpId ? "" : "border-b border-border-subtle")}>
           <span>Input Resting dan Cutting</span>
-          {selectedMrpId && (
-            <span className="max-lg:hidden">
-              <ColumnMenu columns={SESSION_COLS.filter((c) => !c.fixed)} visible={sessionCols} onToggle={toggleSessionCol} />
-            </span>
-          )}
         </div>
         {selectedMrpId && (
-          <div className="border-b border-border-subtle px-4">
+          // Satu baris (owner 2026-12-23): tab lengan di kiri; filter kategori dan Kolom di paling kanan.
+          <div className="flex flex-wrap items-stretch justify-between gap-x-3 border-b border-border-subtle px-4 [&>div:first-child]:self-end [&>div:first-child]:border-b-0">
             <Tabs items={sessionLenganTabs} active={activeSessionLengan} onChange={(key) => setSessionLengan(key as "PENDEK" | "PANJANG")} />
+            <div className="ml-auto flex items-center gap-2 py-1.5 max-md:w-full max-md:overflow-x-auto">
+              {sessionKategoriList.length > 0 && (
+                <span role="group" aria-label="Filter kategori" className="inline-flex gap-0.5 rounded-md border border-[#CBD5DF] bg-white p-[2px]">
+                  {kategoriOptions.map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      // Filter tampilan, tetap bisa dipakai di "Mode lihat saja".
+                      data-ro-keep=""
+                      aria-pressed={activeKategori === opt.key}
+                      onClick={() => setSessionKategori(opt.key)}
+                      className={
+                        "flex items-center gap-1.5 whitespace-nowrap rounded-[5px] px-2.5 py-[4px] font-sans text-[11px] font-semibold max-md:min-h-9 max-md:px-3 max-md:text-[12px] " +
+                        (activeKategori === opt.key ? "bg-action-primary text-white" : "text-text-muted hover:text-text-primary")
+                      }
+                    >
+                      {opt.label}
+                      {opt.badge > 0 && <span className="rounded-full bg-danger px-[5px] py-px font-mono text-[9px] font-semibold text-white">{opt.badge}</span>}
+                    </button>
+                  ))}
+                </span>
+              )}
+              <span className="max-lg:hidden">
+                <ColumnMenu columns={SESSION_COLS.filter((c) => !c.fixed)} visible={sessionCols} onToggle={toggleSessionCol} />
+              </span>
+            </div>
           </div>
         )}
         {/* HP saja: filter status cutting (ketuk lagi chip aktif = semua) dan tanggal resting. */}
@@ -1353,7 +1390,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
             </select>
           </div>
         )}
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-b-lg">
           {/* Revisi 2026-09-19: wrapper ini min-width dinamis (sessionMinW, tergantung kolom yang tampil) -- header, baris grup, dan sub-tabel per-roll
               semua berbagi lebar yang SAMA sehingga latar/border-nya tidak terpotong saat digulir. */}
           <div className="m-fluid" style={{ minWidth: sessionMinW }}>
@@ -1403,7 +1440,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
               const groupYieldAlert = groupYieldPct !== null && groupYieldPct < YIELD_ALERT_THRESHOLD_PCT;
               return (
                 <Fragment key={g.key}>
-                {bannerS && <KategoriBanner label={kelompokLabel(g.mrpId, jenisS)} />}
+                {bannerS && activeKategori === "SEMUA" && <KategoriBanner label={kelompokLabel(g.mrpId, jenisS)} />}
                 <div className="border-b border-[#F1F4F7] last:border-b-0">
                   <div className="vp-sess m-stack m-grid2 grid items-center gap-x-5 px-4 py-[11px] font-sans text-xs text-[#31414F]" style={{ gridTemplateColumns: sessionGrid, minWidth: sessionMinW }}>
                     <span className="flex flex-col gap-0.5">
