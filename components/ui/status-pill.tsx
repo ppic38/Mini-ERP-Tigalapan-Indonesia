@@ -14,9 +14,10 @@ const TONE_CLASSES: Record<PillTone, string> = {
   rework: "bg-rework-bg text-rework-fg",
 };
 
-export function StatusPill({ tone, children, className }: { tone: PillTone; children: React.ReactNode; className?: string }) {
+export function StatusPill({ tone, children, className, style }: { tone: PillTone; children: React.ReactNode; className?: string; style?: React.CSSProperties }) {
   return (
     <span
+      style={style}
       className={cn(
         "inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[9.5px] font-semibold leading-none",
         TONE_CLASSES[tone],

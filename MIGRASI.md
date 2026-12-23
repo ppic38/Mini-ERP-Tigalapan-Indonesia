@@ -2327,3 +2327,7 @@ Owner memindahkan project dari:
 - **JANGAN** menyentuh/mengubah apa pun di folder project LAMA (`D:\mini-erp-garmen-pre-firebase`) — itu di luar scope folder ini sama sekali, dan sengaja dibiarkan sebagai arsip.
 - Kalau ada migration SQL baru yang perlu dijalankan di masa depan, ingatkan owner untuk menjalankannya MANUAL di SQL Editor Supabase (project BARU ini) — tidak ada auto-migration, sama seperti pola kerja project lama.
 - Struktur kode, konvensi, dan seluruh riwayat FITUR (bukan migrasi akun) yang sudah dibangun di project lama SEHARUSNYA ikut ter-copy penuh ke folder ini (karena hasil copy folder utuh) — kalau ada pertanyaan soal "kenapa kode ini begini", jawabannya ada di komentar-komentar kode itu sendiri (gaya project ini: komentar panjang menjelaskan alasan keputusan desain, bukan cuma "apa"-nya).
+
+## PO Produksi Saya: perataan tabel, lebar status, tab artikel (2026-12-23, tanpa migration) [po-produksi-tab]
+Owner: kolom paling kiri rata kiri, paling kanan rata kanan, kolom di antaranya rata tengah; status selebar status terpanjang dengan garis tepi 1px; panel Target hasil jadi per kategori & harga maklon dihapus; jenis artikel dipilih lewat tab.
+- `app/vendor-maklon/po-produksi/page.tsx`: tabel memakai `spreadAlign`; rincian PO berisi tab `{No MRP} (Total)` + satu tab per jenis (Reguler/Rib/Tunik/Kids), kartu dan pohon warna mengikuti tab. Di HP tampilan kartu tetap seperti semula.

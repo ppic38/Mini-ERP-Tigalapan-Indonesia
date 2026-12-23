@@ -516,6 +516,8 @@
   /* PO Produksi Saya (.vp-po-page / .vp-po-card): judul + status, lalu Qty dan Target Deadline. Tanpa menu Kolom & Form
      Rasio; Nilai, Tanggal PO, dan Qty vs Kapasitas ada di pop-up. */
   .vp-mobile .vp-po-page .dt-head { display: none; }
+  /* Perataan tengah/kanan hanya untuk tabel layar lebar; di kartu HP isinya tetap rata kiri. */
+  .vp-mobile .m-cards tr.vp-po-card > td[data-label] { text-align: left; }
   .vp-mobile .m-cards tr.vp-po-card > td[data-label="Qty vs Kapasitas"],
   .vp-mobile .m-cards tr.vp-po-card > td[data-label="Nilai"],
   .vp-mobile .m-cards tr.vp-po-card > td[data-label="Tanggal PO"],

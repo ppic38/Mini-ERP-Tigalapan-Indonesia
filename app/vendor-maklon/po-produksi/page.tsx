@@ -14,13 +14,13 @@ import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
 import { VendorAuthGuard } from "@/components/mrp/vendor-auth-guard";
 import { useMrpStore } from "@/lib/mrp/store";
 import { isSafetyStockVendor } from "@/lib/mrp/safetyStock";
-import { addDays, formatDate, formatDecimal, formatPcs, formatRupiah, maklonKategoriBreakdown, maklonMaterialStageBadge, maklonPoBadgeWithApproval, maklonPoDisplayStatus, materialReceivedForMaklon, mrpDetailFor, compareNewestFirst } from "@/lib/mrp/derive";
+import { addDays, formatDate, formatDecimal, formatPcs, formatRupiah, maklonMaterialStageBadge, maklonPoBadgeWithApproval, maklonPoDisplayStatus, materialReceivedForMaklon, mrpDetailFor, compareNewestFirst } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import type { AduanPolaRow, MaklonPO, MaterialPO, RawMaterialInvoice, VendorInvoice } from "@/lib/mrp/types";
 import type { MrpDetail } from "@/lib/mrp/store";
 import { seenPoKey, useMarkPoSeen } from "@/lib/shell/seen-po";
-import { KategoriBanner } from "@/components/vendor-maklon/kategori-banner";
-import { jenisTampilanOfKategori, kategoriMentahOf, kelompokLabel, sortByJenis } from "@/lib/mrp/kategoriTampilan";
+import { Tabs } from "@/components/ui/tabs";
+import { jenisTampilanOfKategori, kategoriMentahOf, sortByJenis } from "@/lib/mrp/kategoriTampilan";
 
 /** Item revisi 2026-09-22 (owner: "astaga buat diclick baru tampil informasinya tiap hierarki") --
  *  dulu (revisi sebelumnya di hari yang sama) langsung tampil SEMUA size sekaligus begitu baris PO
@@ -96,8 +96,8 @@ function AduanDetailTree({ rows, showRoll = false }: { rows: AduanPolaRow[]; sho
     <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white">
       <div className={"grid gap-x-2 bg-[#F2F4F7] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted " + gridCols}>
         <span>Warna / Lengan</span>
-        <span>Size</span>
-        {showRoll && <span className="text-right">Kebutuhan roll</span>}
+        <span className="text-center">Size</span>
+        {showRoll && <span className="text-center">Kebutuhan roll</span>}
         <span className="text-right">Qty (pcs)</span>
       </div>
       {warnaAggs.map((w) => {
@@ -114,7 +114,7 @@ function AduanDetailTree({ rows, showRoll = false }: { rows: AduanPolaRow[]; sho
                 {w.warna}
               </span>
               <span />
-              {showRoll && <span className="text-right font-mono">{fmtRoll(w.roll)}</span>}
+              {showRoll && <span className="text-center font-mono">{fmtRoll(w.roll)}</span>}
               <span className="text-right font-mono">{formatPcs(w.qty)}</span>
             </button>
             {warnaOpen &&
@@ -133,7 +133,7 @@ function AduanDetailTree({ rows, showRoll = false }: { rows: AduanPolaRow[]; sho
                         {l.lengan}
                       </span>
                       <span />
-                      {showRoll && <span className="text-right font-mono">{fmtRoll(l.roll)}</span>}
+                      {showRoll && <span className="text-center font-mono">{fmtRoll(l.roll)}</span>}
                       <span className="text-right font-mono">{formatPcs(l.qty)}</span>
                     </button>
                     {/* Item revisi 2026-09-22 (owner: "buat dalam satu baris saja yang size2 list
@@ -168,7 +168,7 @@ function AduanDetailTree({ rows, showRoll = false }: { rows: AduanPolaRow[]; sho
       <div className={"grid gap-x-2 border-t-2 border-accent-blue bg-info-bg px-3 py-1.5 font-sans text-[11.5px] font-semibold text-info-fg " + gridCols}>
         <span>Total</span>
         <span />
-        {showRoll && <span className="text-right font-mono">{fmtRoll(grandRoll)}</span>}
+        {showRoll && <span className="text-center font-mono">{fmtRoll(grandRoll)}</span>}
         <span className="text-right font-mono">{formatPcs(grandTotal)}</span>
       </div>
     </div>
@@ -186,6 +186,7 @@ function LenganQtyCards({ rows, detail }: { rows: AduanPolaRow[]; detail?: MrpDe
     else totals[wangki ? "wPjg" : "pjg"] += a.qty;
   }
   const total = totals.pdk + totals.pjg + totals.wPdk + totals.wPjg;
+  const nWarna = new Set(rows.filter((a) => a.qty > 0).map((a) => a.warna)).size;
   const cards: { label: string; value: number }[] = [
     { label: "Pendek (PDK)", value: totals.pdk },
     { label: "Panjang (PJG)", value: totals.pjg },
@@ -196,7 +197,7 @@ function LenganQtyCards({ rows, detail }: { rows: AduanPolaRow[]; detail?: MrpDe
     <div className="mb-3">
       <div className="mb-2 flex items-center gap-2">
         <span className="font-sans text-[12px] font-semibold text-text-primary">Qty per jenis lengan</span>
-        <span className="ml-auto font-mono text-[11px] text-text-muted">Total {formatPcs(total)} pcs</span>
+        <span className="ml-auto font-mono text-[11px] text-text-muted">{nWarna} warna · Total {formatPcs(total)} pcs</span>
       </div>
       <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
         {cards.map((c) => (
@@ -212,195 +213,32 @@ function LenganQtyCards({ rows, detail }: { rows: AduanPolaRow[]; detail?: MrpDe
   );
 }
 
-type KategoriRowData = ReturnType<typeof maklonKategoriBreakdown>[number];
-
-const STATUS_PILL: Record<KategoriRowData["status"], { label: string; tone: PillTone }> = {
-  SELESAI: { label: "SELESAI", tone: "success" },
-  BERJALAN: { label: "BERJALAN", tone: "warning" },
-  BELUM: { label: "BELUM MULAI", tone: "neutral" },
-};
-
-function rateOfRow(r: KategoriRowData): number {
-  return r.masterRate ?? r.billedRate;
-}
-
-/** Popup rincian satu kategori: per warna x lengan -> target, hasil jadi (Finish Good), sisa, status, harga maklon,
- *  estimasi maklon (target x harga) dan maklon yang sudah jadi (jadi x harga). */
-function KategoriDetailModal({ kategori, rows, onClose }: { kategori: string; rows: KategoriRowData[]; onClose: () => void }) {
-  const lines = rows.flatMap((r) => r.warna.map((w) => ({ ...w, lengan: r.lengan, tipe: r.tipe, rate: rateOfRow(r), noMaster: r.masterRate === null })));
-  const target = lines.reduce((n, l) => n + l.qty, 0);
-  const jadi = lines.reduce((n, l) => n + l.jadi, 0);
-  const estimasi = lines.reduce((n, l) => n + l.qty * l.rate, 0);
-  const maklonJadi = lines.reduce((n, l) => n + l.jadi * l.rate, 0);
-  const allDone = lines.length > 0 && lines.every((l) => l.status === "SELESAI");
+/** Rincian satu PO (owner 2026-12-23): tab "{No MRP} (Total)" lalu satu tab per jenis artikel (Reguler, Rib, Tunik, Kids, dst).
+ *  Kartu qty per jenis lengan dan pohon warna mengikuti tab yang dipilih. Murni tampilan; PO tetap satu. */
+function PoArtikelTabs({ mrpId, rows, jenisOfRow, detail, showRoll }: { mrpId: string; rows: AduanPolaRow[]; jenisOfRow: (a: AduanPolaRow) => string; detail?: MrpDetail; showRoll: boolean }) {
+  const [active, setActive] = useState("TOTAL");
+  const byJenis = new Map<string, AduanPolaRow[]>();
+  for (const a of rows) {
+    const j = jenisOfRow(a);
+    const list = byJenis.get(j);
+    if (list) list.push(a);
+    else byJenis.set(j, [a]);
+  }
+  const judul = (j: string) => j.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+  const items = [
+    { key: "TOTAL", label: `${mrpId} (Total)` },
+    ...sortByJenis(Array.from(byJenis.keys()), (j) => j).map((j) => ({ key: j, label: `${mrpId} ${judul(j)}` })),
+  ];
+  const key = byJenis.has(active) ? active : "TOTAL";
+  const shown = byJenis.get(key) ?? rows;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B131B]/45 p-4" onClick={onClose}>
-      <div className="flex max-h-[88vh] w-full max-w-[980px] flex-col rounded-lg bg-white shadow-[0_8px_24px_rgba(11,19,27,.2)]" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-start justify-between gap-3 border-b border-border-subtle px-5 py-3.5">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-sans text-[14px] font-semibold text-text-primary">{kategori}</span>
-              <StatusPill tone={allDone ? "success" : "warning"}>{allDone ? "SEMUA SELESAI" : "BELUM SELESAI SEMUA"}</StatusPill>
-            </div>
-            <div className="mt-0.5 font-mono text-[11px] text-text-muted">
-              Jadi {formatPcs(jadi)} / target {formatPcs(target)} pcs · Estimasi {formatRupiah(estimasi)} · Maklon jadi {formatRupiah(maklonJadi)}
-            </div>
-          </div>
-          <button onClick={onClose} className="rounded-md border border-[#CBD5DF] bg-white px-2.5 py-1 font-sans text-[11px] font-semibold text-action-primary">
-            Tutup
-          </button>
-        </div>
-        <div className="flex-1 overflow-auto px-5 py-3">
-          <table className="w-full border-collapse font-sans text-[12px]">
-            <thead>
-              <tr className="border-b border-border-subtle text-left font-mono text-[10px] uppercase tracking-[0.08em] text-text-muted">
-                <th className="py-2 pr-3 font-medium">Warna</th>
-                <th className="py-2 pr-3 font-medium">Lengan</th>
-                <th className="py-2 pr-3 text-right font-medium">Target</th>
-                <th className="py-2 pr-3 text-right font-medium">Jadi (FG)</th>
-                <th className="py-2 pr-3 text-right font-medium">Sisa</th>
-                <th className="py-2 pr-3 font-medium">Status</th>
-                <th className="py-2 pr-3 text-right font-medium">Harga/pc</th>
-                <th className="py-2 pr-3 text-right font-medium">Estimasi maklon</th>
-                <th className="py-2 text-right font-medium">Maklon jadi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((l) => (
-                <tr key={l.warna + "|" + l.lengan} className="border-b border-border-subtle/60 text-text-primary">
-                  <td className="py-2 pr-3 font-medium">{l.warna}</td>
-                  <td className="py-2 pr-3 text-text-secondary">{l.lengan === "PENDEK" ? "Pendek" : "Panjang"}</td>
-                  <td className="py-2 pr-3 text-right font-mono">{formatPcs(l.qty)}</td>
-                  <td className="py-2 pr-3 text-right font-mono">{formatPcs(l.jadi)}</td>
-                  <td className="py-2 pr-3 text-right font-mono text-text-muted">{formatPcs(Math.max(0, l.qty - l.jadi))}</td>
-                  <td className="py-2 pr-3">
-                    <StatusPill tone={STATUS_PILL[l.status].tone}>{STATUS_PILL[l.status].label}</StatusPill>
-                  </td>
-                  <td className={`py-2 pr-3 text-right font-mono ${l.noMaster ? "text-warning-fg" : ""}`} title={l.noMaster ? "Master Data belum punya baris " + l.tipe : l.tipe}>
-                    {formatRupiah(l.rate)}
-                  </td>
-                  <td className="py-2 pr-3 text-right font-mono">{formatRupiah(l.qty * l.rate)}</td>
-                  <td className="py-2 text-right font-mono">{formatRupiah(l.jadi * l.rate)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="border-t-2 border-accent-blue bg-info-bg font-semibold text-info-fg">
-                <td className="px-1 py-2" colSpan={2}>Total</td>
-                <td className="py-2 pr-3 text-right font-mono">{formatPcs(target)}</td>
-                <td className="py-2 pr-3 text-right font-mono">{formatPcs(jadi)}</td>
-                <td className="py-2 pr-3 text-right font-mono">{formatPcs(Math.max(0, target - jadi))}</td>
-                <td colSpan={2} />
-                <td className="py-2 pr-3 text-right font-mono">{formatRupiah(estimasi)}</td>
-                <td className="py-2 text-right font-mono">{formatRupiah(maklonJadi)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
+    <>
+      <div className="mb-3 overflow-x-auto whitespace-nowrap">
+        <Tabs items={items} active={key} onChange={setActive} />
       </div>
-    </div>
-  );
-}
-
-/** Target hasil jadi sebuah PO per kategori (COMBED, KIDS, TUNIK, RIB, dst) x lengan, plus hasil jadi (Finish Good),
- *  status selesai, dan harga maklon Master Data per kategori. Tertutup secara default -- dibuka lewat klik; klik baris
- *  kategori membuka popup rincian per warna. "Dipakai tagihan" = harga per lengan yang saat ini dipakai PO/invoice
- *  (belum membedakan kategori), ditandai kuning kalau beda dari harga Master Data kategori itu. */
-function KategoriTargetPanel({ rows, detail, vendorId, mrpId, jenis }: { rows: AduanPolaRow[]; detail?: MrpDetail; vendorId: string; mrpId: string; jenis?: string }) {
-  const hargaMaklon = useMrpStore((s) => s.hargaMaklon);
-  const productionResults = useMrpStore((s) => s.productionResults);
-  const productionGroupMeta = useMrpStore((s) => s.productionGroupMeta);
-  const [open, setOpen] = useState(false);
-  const [detailKategori, setDetailKategori] = useState<string | null>(null);
-  // Selalu dihitung dari SEMUA baris PO (tarif harga maklon bergantung pada qty kumulatif per lengan), lalu disaring ke satu jenis tampilan bila `jenis` diberikan.
-  const allItems = maklonKategoriBreakdown(hargaMaklon, vendorId, mrpId, rows, detail?.lenganGroups ?? [], productionResults, productionGroupMeta);
-  const items = jenis ? allItems.filter((r) => jenisTampilanOfKategori(r.kategori) === jenis) : allItems;
-  const total = items.reduce((n, r) => n + r.qty, 0);
-  const totalJadi = items.reduce((n, r) => n + r.jadi, 0);
-  const estimasi = items.reduce((n, r) => n + r.qty * rateOfRow(r), 0);
-  const maklonJadi = items.reduce((n, r) => n + r.jadi * rateOfRow(r), 0);
-  const selesai = items.filter((r) => r.status === "SELESAI").length;
-  const allDone = items.length > 0 && selesai === items.length;
-  const adaBeda = items.some((r) => r.masterRate !== null && r.masterRate !== r.billedRate);
-  const adaKosong = items.some((r) => r.masterRate === null);
-  return (
-    <div className="mb-3 rounded-xl border border-border-subtle bg-surface-card">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-2 px-4 py-2.5 text-left">
-        {open ? <ChevronDown className="h-3.5 w-3.5 text-text-muted" /> : <ChevronRight className="h-3.5 w-3.5 text-text-muted" />}
-        <span className="font-sans text-[12px] font-semibold text-text-primary">Target hasil jadi per kategori &amp; harga maklon</span>
-        <StatusPill tone={allDone ? "success" : "warning"}>{allDone ? "SEMUA SELESAI" : `${selesai}/${items.length} SELESAI`}</StatusPill>
-        <span className="ml-auto font-mono text-[11px] text-text-muted">Jadi {formatPcs(totalJadi)} / {formatPcs(total)} pcs</span>
-      </button>
-      {open && (
-        <div className="overflow-x-auto border-t border-border-subtle px-4 pb-3 pt-1">
-          <table className="w-full min-w-[860px] border-collapse font-sans text-[12px]">
-            <thead>
-              <tr className="border-b border-border-subtle text-left font-mono text-[10px] uppercase tracking-[0.08em] text-text-muted">
-                <th className="py-2 pr-3 font-medium">Kategori</th>
-                <th className="py-2 pr-3 font-medium">Lengan</th>
-                <th className="py-2 pr-3 text-right font-medium">Target</th>
-                <th className="py-2 pr-3 text-right font-medium">Jadi (FG)</th>
-                <th className="py-2 pr-3 font-medium">Status</th>
-                <th className="py-2 pr-3 font-medium">Tipe harga</th>
-                <th className="py-2 pr-3 text-right font-medium">Harga master</th>
-                <th className="py-2 pr-3 text-right font-medium">Dipakai tagihan</th>
-                <th className="py-2 pr-3 text-right font-medium">Estimasi maklon</th>
-                <th className="py-2 text-right font-medium">Maklon jadi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((r) => {
-                const beda = r.masterRate !== null && r.masterRate !== r.billedRate;
-                const pct = r.qty > 0 ? Math.min(100, Math.round((r.jadi / r.qty) * 100)) : 0;
-                return (
-                  <tr key={r.kategori + "|" + r.lengan} onClick={() => setDetailKategori(r.kategori)} className="cursor-pointer border-b border-border-subtle/60 text-text-primary hover:bg-info-bg/50" title="Klik untuk rincian per warna">
-                    <td className="py-2 pr-3 font-semibold">{r.kategori}</td>
-                    <td className="py-2 pr-3 text-text-secondary">{r.lengan === "PENDEK" ? "Pendek" : "Panjang"}</td>
-                    <td className="py-2 pr-3 text-right font-mono">{formatPcs(r.qty)}</td>
-                    <td className="py-2 pr-3 text-right">
-                      <div className="font-mono">{formatPcs(r.jadi)} <span className="text-[10px] text-text-muted">{pct}%</span></div>
-                      <div className="ml-auto mt-0.5 h-[3px] w-16 overflow-hidden rounded-full bg-border-subtle">
-                        <div className="h-full bg-accent-blue" style={{ width: `${pct}%` }} />
-                      </div>
-                    </td>
-                    <td className="py-2 pr-3">
-                      <StatusPill tone={STATUS_PILL[r.status].tone}>{STATUS_PILL[r.status].label}</StatusPill>
-                    </td>
-                    <td className="py-2 pr-3">
-                      <span className="rounded bg-info-bg px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-info-fg">{r.tipe}</span>
-                    </td>
-                    <td className="py-2 pr-3 text-right font-mono">
-                      {r.masterRate === null ? <span className="text-warning-fg">belum ada</span> : formatRupiah(r.masterRate)}
-                      {r.masterSource && <span className="ml-1 text-[10px] text-text-muted">{r.masterSource}</span>}
-                    </td>
-                    <td className={`py-2 pr-3 text-right font-mono ${beda ? "text-warning-fg" : "text-text-secondary"}`}>{formatRupiah(r.billedRate)}</td>
-                    <td className="py-2 pr-3 text-right font-mono">{formatRupiah(r.qty * rateOfRow(r))}</td>
-                    <td className="py-2 text-right font-mono">{formatRupiah(r.jadi * rateOfRow(r))}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot>
-              <tr className="border-t-2 border-accent-blue bg-info-bg font-semibold text-info-fg">
-                <td className="px-1 py-2" colSpan={2}>Total</td>
-                <td className="py-2 pr-3 text-right font-mono">{formatPcs(total)}</td>
-                <td className="py-2 pr-3 text-right font-mono">{formatPcs(totalJadi)}</td>
-                <td colSpan={4} />
-                <td className="py-2 pr-3 text-right font-mono">{formatRupiah(estimasi)}</td>
-                <td className="py-2 text-right font-mono">{formatRupiah(maklonJadi)}</td>
-              </tr>
-            </tfoot>
-          </table>
-          {(adaBeda || adaKosong) && (
-            <p className="mt-2 font-sans text-[11px] text-text-muted">
-              {adaBeda && "Harga kuning = harga per lengan yang dipakai tagihan saat ini berbeda dari harga Master Data kategori itu. "}
-              {adaKosong && "\"Belum ada\" = Master Data Harga Maklon vendor ini belum punya baris untuk tipe tersebut (nilai dihitung dengan harga tagihan)."}
-            </p>
-          )}
-        </div>
-      )}
-      {detailKategori && <KategoriDetailModal kategori={detailKategori} rows={items.filter((r) => r.kategori === detailKategori)} onClose={() => setDetailKategori(null)} />}
-    </div>
+      <LenganQtyCards rows={shown} detail={detail} />
+      <AduanDetailTree key={key} rows={shown} showRoll={showRoll} />
+    </>
   );
 }
 
@@ -529,6 +367,9 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
     }
   }
 
+  // Lencana status dibuat selebar status terpanjang di daftar (font mono, jadi 1ch = 1 huruf).
+  const statusChars = Math.max(0, ...myPOs.map((p) => vendorPoStatusBadge(p, vendorInvoices, materialPOs, invoices).label.length));
+
   const columns: ColumnDef<MergedPO>[] = [
     { key: "noPo", label: "No PO", default: false, render: (p) => <span className="font-mono font-medium">{p.parts.map((x) => x.id).join(" + ")}</span> },
     { key: "qty", label: "Qty", default: true, align: "right", render: (p) => formatPcs(p.qty) + " pcs" },
@@ -561,7 +402,15 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
       render: (p) => {
         // Tahap bahan -> PRODUCTION -> SELESAI (Close PO), lihat vendorPoStatusBadge.
         const badge = vendorPoStatusBadge(p, vendorInvoices, materialPOs, invoices);
-        return <StatusPill tone={badge.tone}>{badge.label}</StatusPill>;
+        return (
+          <StatusPill
+            tone={badge.tone}
+            className="justify-center border"
+            style={{ minWidth: `calc(${statusChars}ch + ${statusChars * 0.02}em + 20px)`, borderColor: "color-mix(in srgb, currentColor 35%, transparent)" }}
+          >
+            {badge.label}
+          </StatusPill>
+        );
       },
     },
     // Tgl PO ditampilkan default (ganti No PO — vendor lebih butuh tanggal PO-nya daripada
@@ -737,6 +586,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
         title="PO produksi saya"
         headerActions={isSheetSyncVendor(vendorId) ? <SheetSyncAllButton links={sheetLinks.links} loaded={sheetLinks.loaded} error={sheetLinks.error} reload={sheetLinks.reload} /> : undefined}
         mobileCards
+        spreadAlign
         rowClassName={() => "m-grid2 vp-card vp-pop vp-pop-tap vp-po-card"}
         columns={columns}
         rows={myPOs}
@@ -787,31 +637,14 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
             <>
               {mobileInfo}
               <div className="max-md:hidden">
-                {/* Pengelompokan tampilan per jenis produk (owner 2026-12-09): REGULER (COMBED 24S + 30S), RIB, TUNIK, KIDS. Satu PO tetap satu PO. */}
-                {(() => {
-                  const jenisOfRow = (a: AduanPolaRow) =>
-                    jenisTampilanOfKategori(detail?.lenganGroups.find((g) => g.id === a.lenganGroupId)?.kategori ?? kategoriMentahOf(p.mrpId, a.warna, a.lengan, mrpDetails));
-                  const byJenis = new Map<string, AduanPolaRow[]>();
-                  for (const a of rows) {
-                    const j = jenisOfRow(a);
-                    const list = byJenis.get(j);
-                    if (list) list.push(a);
-                    else byJenis.set(j, [a]);
-                  }
-                  return sortByJenis(Array.from(byJenis.keys()), (j) => j).map((j) => {
-                    const jr = byJenis.get(j) ?? [];
-                    const pcs = jr.reduce((n, a) => n + a.qty, 0);
-                    const nWarna = new Set(jr.map((a) => a.warna)).size;
-                    return (
-                      <div key={j} className="mb-5 last:mb-0">
-                        <KategoriBanner boxed label={kelompokLabel(p.mrpId, j)} info={`${nWarna} warna · ${formatPcs(pcs)} pcs`} />
-                        <LenganQtyCards rows={jr} detail={detail} />
-                        <KategoriTargetPanel rows={rows} detail={detail} vendorId={p.vendorProduksi} mrpId={p.mrpId} jenis={j} />
-                        <AduanDetailTree rows={jr} showRoll={isSafetyStockVendor(p.vendorProduksi)} />
-                      </div>
-                    );
-                  });
-                })()}
+                {/* Jenis artikel (owner 2026-12-09): REGULER (COMBED 24S + 30S), RIB, TUNIK, KIDS -- dipilih lewat tab (owner 2026-12-23). */}
+                <PoArtikelTabs
+                  mrpId={p.mrpId}
+                  rows={rows}
+                  detail={detail}
+                  showRoll={isSafetyStockVendor(p.vendorProduksi)}
+                  jenisOfRow={(a) => jenisTampilanOfKategori(detail?.lenganGroups.find((g) => g.id === a.lenganGroupId)?.kategori ?? kategoriMentahOf(p.mrpId, a.warna, a.lengan, mrpDetails))}
+                />
               </div>
             </>
           );

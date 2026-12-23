@@ -63,7 +63,7 @@ export function useSheetLinks() {
 export function SheetLinkCell({ link, onOpen }: { link?: VendorMrpSheetLink; onOpen: () => void }) {
   const badge = link?.lastStatus ? STATUS_LABEL[link.lastStatus] : null;
   return (
-    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+    <div className="flex items-center justify-center gap-1.5" onClick={(e) => e.stopPropagation()}>
       {link ? (
         <span className={"rounded px-1.5 py-0.5 font-sans text-[10px] font-semibold " + (badge?.cls ?? "bg-info-bg text-info-fg")} title={`Sinkron terakhir: ${fmtTime(link.lastSyncAt)}`}>
           {badge?.text ?? "Tersambung"}
