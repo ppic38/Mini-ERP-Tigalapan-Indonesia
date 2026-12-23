@@ -2364,3 +2364,6 @@ Owner: status bukan simbol lagi dan terpisah dari aksi; popup digulir saja, berg
 - `app/globals.css`: kolom terakhir `.vp-tabel` rata tengah; `.vp-polos` = hanya garis baris, sel putih.
 - `app/vendor-maklon/receiving/page.tsx`: tombol baris warna selalu "Terima"; status roll/item "Good Receive" (rata tengah); filter/pencarian tanpa hasil menampilkan satu baris "Tidak ada data untuk ..." tanpa baris Total.
 
+## Good Receive vendor: garis daftar faktur 2px, ikon cari, tombol "Lihat Detail" (2026-12-23, tanpa migration) [gr-detail]
+- `app/vendor-maklon/receiving/page.tsx`: garis antarbaris daftar faktur dipertebal (desktop); ikon kaca pembesar di "Cari warna" dan "Cari code roll"; tombol baris warna menjadi "Lihat Detail" dan dilebarkan.
+

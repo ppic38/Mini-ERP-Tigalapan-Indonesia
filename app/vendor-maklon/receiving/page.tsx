@@ -2,6 +2,7 @@
 
 import { useSysadminMode } from "@/lib/shell/use-sysadmin-mode";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Search } from "lucide-react";
 import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
 import { alertDialog } from "@/components/ui/confirm-dialog";
 import { AppShell } from "@/components/shell/app-shell";
@@ -503,12 +504,16 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
             <div className="flex flex-wrap items-center justify-end gap-2">
               {colorGroups.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 max-md:w-full max-md:gap-2">
-                  <input
-                    value={colorWarnaQuery}
-                    onChange={(e) => setColorWarnaQuery(e.target.value)}
-                    placeholder="Cari warna…"
-                    className="input h-[30px] w-[140px] !py-1 text-[11px] max-md:hidden"
-                  />
+                  <span className="relative max-md:hidden">
+                    <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
+                    <input
+                      value={colorWarnaQuery}
+                      onChange={(e) => setColorWarnaQuery(e.target.value)}
+                      placeholder="Cari warna…"
+                      aria-label="Cari warna"
+                      className="input h-[30px] w-[170px] !py-1 !pl-8 text-[11px]"
+                    />
+                  </span>
                   {/* HP: hanya chip Belum lengkap & Lengkap; ketuk lagi chip yang aktif = kembali tampil semua (default). */}
                   <div className="vp-chips flex w-full gap-2 md:hidden">
                     {(
@@ -619,7 +624,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                         {disabled ? (
                           "—"
                         ) : (
-                          <span className="rounded border border-[#CBD5DF] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-action-primary max-md:flex max-md:min-h-9 max-md:items-center max-md:rounded-full max-md:px-3.5 max-md:text-[12.5px]">Terima ›</span>
+                          <span className="whitespace-nowrap rounded border border-[#CBD5DF] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-action-primary md:w-[132px] md:py-1 md:text-center max-md:flex max-md:min-h-9 max-md:items-center max-md:rounded-full max-md:px-3.5 max-md:text-[12.5px]">Lihat Detail →</span>
                         )}
                       </span>
                     </button>
@@ -694,6 +699,8 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
           title={`PO material — ${selectedMrpId}`}
           mobileCards
           spreadAlign
+          // Owner 2026-12-23: garis antarbaris dipertebal 1px (desktop; HP memakai kartu).
+          rowClassName={() => "md:!border-b-2 md:last:!border-b-0"}
           singleExpand
           collapseSignal={collapseSignal}
           columns={poColumns}
@@ -811,14 +818,17 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                         <span className="font-sans text-[12px] font-semibold text-text-primary">
                           Roll <span className="font-mono text-[11px] font-normal text-text-muted">({combinedRolls.length - pendingRolls.length}/{combinedRolls.length} diterima)</span>
                         </span>
-                        <input
-                          type="search"
-                          value={rollQuery}
-                          onChange={(e) => setRollQuery(e.target.value)}
-                          placeholder="Cari code roll…"
-                          aria-label="Cari code roll"
-                          className="input ml-auto h-[30px] w-[220px] !py-1 font-mono text-[11px] max-md:ml-0 max-md:h-11 max-md:w-full max-md:text-[14px]"
-                        />
+                        <span className="relative ml-auto max-md:ml-0 max-md:w-full">
+                          <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
+                          <input
+                            type="search"
+                            value={rollQuery}
+                            onChange={(e) => setRollQuery(e.target.value)}
+                            placeholder="Cari code roll…"
+                            aria-label="Cari code roll"
+                            className="input h-[30px] w-[220px] !py-1 !pl-8 font-mono text-[11px] max-md:h-11 max-md:w-full max-md:text-[14px]"
+                          />
+                        </span>
                         {pendingRolls.length > 0 && (
                           <span className="flex items-center gap-3 max-md:w-full max-md:flex-wrap">
                             {rollsMissingCode.length > 0 && <span className="font-sans text-[11px] text-warning-fg">{rollsMissingCode.length} roll belum diisi code roll{viaSj && SHOW_SURAT_JALAN_SCAN ? " (scan/unggah surat jalan, atau isi manual)" : ""}</span>}
