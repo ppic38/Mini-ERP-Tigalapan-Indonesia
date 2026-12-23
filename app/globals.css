@@ -1480,3 +1480,16 @@
 .ro-hidden {
   display: none !important;
 }
+/* Tabel rincian portal vendor (owner 2026-12-23, dipakai Good Receive), sama dengan tabel warna di PO Produksi Saya: judul gelap, garis antarkolom dan
+   antarbaris, kolom pertama rata kiri, terakhir rata kanan, di antaranya tengah; bergulir dengan judul dan Total menempel. Di bawah 1024px tampilan kartu dipakai. */
+@media (width >= 64rem) {
+  .vp-gulir { max-height: min(460px, 60vh); overflow: auto; }
+  .vp-tabel { overflow: hidden; border: 1px solid #cbd5df; border-radius: 6px; background: #fff; }
+  .vp-tabel .vp-tr { align-items: stretch; gap: 0; padding: 0; border-top: 0; border-bottom: 1px solid #cbd5df; }
+  .vp-tabel .vp-tr > * { min-width: 0; align-content: center; padding: 7px 12px; border-right: 1px solid #cbd5df; text-align: center; }
+  .vp-tabel .vp-tr > :first-child { text-align: left; }
+  .vp-tabel .vp-tr > :last-child { border-right: 0; text-align: right; }
+  .vp-tabel .vp-judul { position: sticky; top: 0; z-index: 10; background: #0e1525; color: #fff; font-weight: 600; }
+  .vp-tabel .vp-judul > * { border-right-color: #334155; }
+  .vp-tabel .vp-total { position: sticky; bottom: 0; border-top: 2px solid var(--accent-blue); border-bottom: 0; background: var(--info-bg); color: var(--info-fg); }
+}

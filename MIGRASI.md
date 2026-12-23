@@ -2350,3 +2350,9 @@ Owner: kartu daftar putih dengan pembatas "|", "No. Invoice" jadi "No Faktur", e
 ## Portal Vendor Produksi: sub judul halaman disembunyikan (2026-12-23, tanpa migration) [vendor-tanpa-subjudul]
 Owner: teks di bawah judul halaman dihilangkan di semua halaman vendor produksi.
 - `components/shell/app-shell.tsx`: `subtitle` tidak dirender untuk `role="vendorMaklon"`; modul lain tidak berubah.
+
+## Good Receive vendor: tabel disamakan dengan PO Produksi Saya, popup roll 10 baris + cari code roll (2026-12-23, tanpa migration) [gr-tabel]
+Owner: model tabel dan tabel rincian seperti PO Produksi Saya; keterangan PO di atas tabel warna dihapus; popup Terima Material per 10 baris, bergulir, rata kiri/tengah/kanan, cari code roll, No Faktur menggantikan nomor INV.
+- `app/vendor-maklon/receiving/page.tsx`: `spreadAlign` + lencana seragam; kolom "No. Invoice" jadi "No Faktur"; baris Total di tabel warna; `ROLL_PAGE_SIZE` 10; pencarian code roll (per warna). Alur terima roll tidak diubah.
+- `app/globals.css`: kelas `.vp-tabel` dkk (desktop saja).
+
