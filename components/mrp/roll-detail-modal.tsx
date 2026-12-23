@@ -64,11 +64,12 @@ export function RollDetailModal({
   const totalActual = filledRows.reduce((s, r) => s + r.actualTotal, 0);
   const cuttingColumn = cuttingTimes.size > 1;
   const columns = 6 + (manyWarna ? 1 : 0) + (cuttingColumn ? 1 : 0);
-  // Model tabel panel samping (lihat .side-panel-body di globals.css): judul gelap berteks putih, garis antarkolom dan antarbaris, baris total biru.
-  const th = "whitespace-nowrap border-r border-[#334155] bg-[#0e1525] px-3 py-2 font-sans text-[10px] font-semibold uppercase tracking-wider text-white last:border-r-0";
+  // Judul gelap berteks putih dan baris total biru (model panel samping), tanpa garis kolom; judul dan isi rata tengah.
+  // Bayangan 1px menutup celah gambar antarsel (skala layar pecahan) yang tampak seperti garis kolom.
+  const th = "whitespace-nowrap bg-[#0e1525] shadow-[1px_0_0_#0e1525] px-3 py-2 text-center font-sans text-[10px] font-semibold uppercase tracking-wider text-white";
   const garis = "border-[var(--line-strong,#cbd5df)]";
-  const td = `border-r ${garis} px-3 py-2.5 align-top last:border-r-0`;
-  const tf = `border-r ${garis} border-t-2 border-t-accent-blue bg-info-bg px-3 py-2.5 last:border-r-0`;
+  const td = `${garis} px-3 py-2.5 text-center align-top`;
+  const tf = "border-t-2 border-t-accent-blue bg-info-bg px-3 py-2.5 text-center";
 
   return createPortal(
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0B131B]/45 p-6 max-md:hidden" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -86,17 +87,17 @@ export function RollDetailModal({
         </div>
 
         <div className={`m-4 min-h-0 flex-1 overflow-auto rounded-lg border ${garis}`}>
-          <table className="w-full border-collapse text-[12px] text-[#31414F]">
+          <table className="w-full border-separate border-spacing-0 text-[12px] text-[#31414F]">
             <thead className="sticky top-0">
               <tr>
-                <th className={th + " text-left"}>Code roll</th>
-                {manyWarna && <th className={th + " text-left"}>Warna</th>}
-                <th className={th + " text-right"}>Gramasi</th>
-                <th className={th + " text-right"}>Setting</th>
-                {cuttingColumn && <th className={th + " text-left"}>Cutting</th>}
-                <th className={th + " text-left"}>Per size</th>
-                <th className={th + " text-right"}>Hasil / target</th>
-                <th className={th + " text-right"}>Yield</th>
+                <th className={th}>Code roll</th>
+                {manyWarna && <th className={th}>Warna</th>}
+                <th className={th}>Gramasi</th>
+                <th className={th}>Setting</th>
+                {cuttingColumn && <th className={th}>Cutting</th>}
+                <th className={th}>Aduan pola</th>
+                <th className={th}>Hasil / target</th>
+                <th className={th}>Yield</th>
               </tr>
             </thead>
             <tbody>
@@ -114,11 +115,11 @@ export function RollDetailModal({
                       <SysadminBatchActions batch={b} invoices={invoices} />
                     </td>
                     {manyWarna && <td className={sel + " whitespace-nowrap"}>{b.warna}</td>}
-                    <td className={sel + " whitespace-nowrap text-right font-mono"}>{b.gramasi} gsm</td>
-                    <td className={sel + " text-right font-mono"}>{b.setting || "—"}</td>
+                    <td className={sel + " whitespace-nowrap font-mono"}>{b.gramasi} gsm</td>
+                    <td className={sel + " font-mono"}>{b.setting || "—"}</td>
                     {cuttingColumn && <td className={sel + " whitespace-nowrap font-mono text-[11px]"}>{b.cuttingAt ? formatDateTime(b.cuttingAt) : "—"}</td>}
                     <td className={sel}>
-                      <div className="flex flex-wrap gap-1">
+                      <div className="flex flex-wrap justify-center gap-1">
                         {sizes.map((size) => (
                           <span key={size} className="whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-[2px] font-mono text-[11px] text-[#475569]">
                             <b className="text-text-primary">{size}</b> {filled ? `${b.sizeQty?.[size] ?? 0}/` : ""}
@@ -127,7 +128,7 @@ export function RollDetailModal({
                         ))}
                       </div>
                     </td>
-                    <td className={sel + " whitespace-nowrap text-right"}>
+                    <td className={sel + " whitespace-nowrap"}>
                       <div className="font-mono">
                         {filled ? actualTotal : "—"} / {targetTotal}
                       </div>
@@ -138,12 +139,12 @@ export function RollDetailModal({
                         </div>
                       )}
                     </td>
-                    <td className={sel + " text-right"}>{filled ? <YieldPill actual={actualTotal} target={targetTotal} /> : <span className="text-[11px] text-text-muted">Belum diisi</span>}</td>
+                    <td className={sel}>{filled ? <YieldPill actual={actualTotal} target={targetTotal} /> : <span className="text-[11px] text-text-muted">Belum diisi</span>}</td>
                   </tr>,
                   notes && (
                     <tr key={b.id + "-note"}>
                       <td colSpan={columns} className={`border-b ${garis} px-3 pb-2.5 font-sans text-[11px] text-text-muted`}>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
                           {b.cuttingApproval?.status === "PENDING" && <StatusPill tone="warning">Menunggu persetujuan akun utama</StatusPill>}
                           {b.cuttingApproval?.status === "APPROVED" && <StatusPill tone="success">Disetujui akun utama</StatusPill>}
                           {target.outOfRange && <span className="rounded bg-warning-bg px-1.5 py-[1px] text-warning-fg">Bruto di luar range tabel, perlu dicek</span>}
@@ -163,12 +164,12 @@ export function RollDetailModal({
               })}
             </tbody>
             <tfoot className="sticky bottom-0 bg-white">
-              <tr className="font-semibold text-info-fg">
+              <tr className="bg-info-bg font-semibold text-info-fg">
                 <td className={tf + " whitespace-nowrap"}>{rows.length} roll</td>
                 {Array.from({ length: columns - 3 }, (_, i) => (
                   <td key={i} className={tf} />
                 ))}
-                <td className={tf + " whitespace-nowrap text-right font-mono"}>
+                <td className={tf + " whitespace-nowrap font-mono"}>
                   {allFilled ? totalActual : "—"} / {totalTarget}
                   {!allFilled && (
                     <div className="mt-0.5 font-sans text-[10.5px] font-normal">
@@ -176,7 +177,7 @@ export function RollDetailModal({
                     </div>
                   )}
                 </td>
-                <td className={tf + " text-right font-mono"}>{allFilled ? <YieldPill actual={totalActual} target={totalTarget} /> : "—"}</td>
+                <td className={tf + " font-mono"}>{allFilled ? <YieldPill actual={totalActual} target={totalTarget} /> : "—"}</td>
               </tr>
             </tfoot>
           </table>
