@@ -2356,3 +2356,7 @@ Owner: model tabel dan tabel rincian seperti PO Produksi Saya; keterangan PO di 
 - `app/vendor-maklon/receiving/page.tsx`: `spreadAlign` + lencana seragam; kolom "No. Invoice" jadi "No Faktur"; baris Total di tabel warna; `ROLL_PAGE_SIZE` 10; pencarian code roll (per warna). Alur terima roll tidak diubah.
 - `app/globals.css`: kelas `.vp-tabel` dkk (desktop saja).
 
+## Good Receive vendor: status & aksi dipisah, popup roll tanpa halaman (2026-12-23, tanpa migration) [gr-popup]
+Owner: status bukan simbol lagi dan terpisah dari aksi; popup digulir saja, bergaya tabel PO Produksi Saya, tanpa kolom Roll, tanggal dan status terpisah.
+- `app/vendor-maklon/receiving/page.tsx`: tabel warna 6 kolom (status tulisan + Aksi); popup tanpa paginasi, kolom Tanggal terima / Status / Aksi (Aksi hanya kalau ada yang belum diterima). Nomor roll hanya tampil di HP. Alur terima tidak diubah.
+

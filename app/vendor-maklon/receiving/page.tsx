@@ -49,10 +49,9 @@ type DraftCode = { codeRoll: string };
 const NO_WARNA = "__TANPA_WARNA__";
 const warnaLabel = (w: string) => (w === NO_WARNA ? "Tanpa warna (umum)" : w);
 
-// Kolom popup "Terima Material": Roll/Item | Code roll/Warna | Berat | PIC | Status. Kolom pertama rata kiri, terakhir rata kanan, di antaranya rata tengah
-// (owner 2026-12-23). Tabel item tambahan memakai kolom yang sama supaya lurus dengan tabel roll.
-const RECEIVE_GRID_ROLL = "minmax(80px,1fr) minmax(200px,1.6fr) minmax(120px,1fr) minmax(100px,1fr) minmax(190px,1.2fr)";
-const ROLL_PAGE_SIZE = 10;
+// Kolom popup "Terima Material" (owner 2026-12-23): Code roll/Item | Berat/Warna | PIC/Berat | Tanggal terima | Status, ditambah Aksi kalau masih ada yang belum diterima.
+const kolomTerima = (adaAksi: boolean, sysadmin: boolean) =>
+  "minmax(190px,1.6fr) minmax(110px,1fr) minmax(90px,1fr) minmax(120px,1fr) minmax(130px,1fr)" + (adaAksi ? " minmax(120px,0.9fr)" : "") + (sysadmin ? " 150px" : "");
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -112,17 +111,8 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
   const [collapseSignal, setCollapseSignal] = useState(0);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
-  // Revisi 2026-09-23 (owner: "tidak usah dibagi jadi sub tab tipe lengan ... buat ada halaman-
-  // halaman tabel"): dulu selectedColorKey = SATU lengan aktif (tab Pendek/Panjang, ganti-ganti).
-  // Sekarang Pendek & Panjang tampil sekaligus sebagai 1 list roll gabungan (tidak ada tab lagi),
-  // dipaginasi ROLL_PAGE_SIZE baris/halaman supaya tidak kepanjangan untuk warna dengan banyak roll.
-  const [rollPage, setRollPage] = useState(0);
   // Pencarian code roll di popup Terima Material (owner 2026-12-23): daftar langsung tersaring saat diketik / dipindai.
   const [rollQuery, setRollQuery] = useState("");
-  const resetRollView = () => {
-    setRollPage(0);
-    setRollQuery("");
-  };
   // Revisi 2026-09-20 (owner): daftar "Pilih warna" digabung PER WARNA (bukan per warna·lengan) supaya
   // tidak panjang; kalau 1 warna punya 2 lengan, user memilih sub-tab lengannya (Pendek/Panjang) dulu
   // sebelum menerima bahan. selectedWarna = warna yang dibuka; selectedColorKey = warna|lengan aktif.
@@ -212,7 +202,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
   function closeTerimaMaterial() {
     setSelectedWarna("");
     setDraftCode({});
-    resetRollView();
+    setRollQuery("");
   }
 
   // Auto-generate Code Roll per roll (unik dalam batch ini) begitu warna dipilih — demi kebutuhan
@@ -247,7 +237,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
     setSelectedInvoiceId("");
     setSelectedWarna("");
     setDraftCode({});
-    resetRollView();
+    setRollQuery("");
   }
 
   // Item revisi 2026-09-18 (owner: "ganti redaksi 'Pilih' jadi 'Lihat Detail', bisa di-close lagi
@@ -264,7 +254,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
     setSelectedInvoiceId(id);
     setSelectedWarna("");
     setDraftCode({});
-    resetRollView();
+    setRollQuery("");
     setColorStatusFilter("ALL");
     setColorWarnaQuery("");
   }
@@ -274,7 +264,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
     setSelectedInvoiceId("");
     setSelectedWarna("");
     setDraftCode({});
-    resetRollView();
+    setRollQuery("");
   }
 
   // Revisi 2026-09-20 (owner): TIDAK perlu klik lengan dulu -- begitu warna dipilih, tampilan pertama
@@ -294,7 +284,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
     }
     setSelectedWarna(warna);
     setDraftCode({});
-    resetRollView();
+    setRollQuery("");
   }
 
   // Code roll bawaan dari invoice supplier (upload FABRIKU) = isian awal roll yang belum diterima; vendor TETAP boleh mengubahnya
@@ -313,7 +303,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
     const other = combinedRolls.find(
       (r) => !arrivalFor(r.lengan, r.idx) && !(r.lengan === lengan && r.idx === idx) && draftOf(r.lengan, r.idx).codeRoll.trim().toLowerCase() === norm
     );
-    return other ? `Code roll ${codeRoll.trim()} juga diisi untuk Roll ${other.idx + 1} (${other.lengan}) di layar ini -- code roll tidak boleh sama.` : null;
+    return other ? `Code roll ${codeRoll.trim()} juga diisi untuk roll lain di layar ini -- code roll tidak boleh sama.` : null;
   }
 
   function markArrived(lengan: Lengan, idx: number) {
@@ -333,7 +323,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
     setSelectedInvoiceId("");
     setSelectedWarna("");
     setDraftCode({});
-    resetRollView();
+    setRollQuery("");
     setColorStatusFilter("ALL");
     setColorWarnaQuery("");
     void startProductionColors(maklonPoId, "ALL").catch(() => {});
@@ -581,7 +571,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
             {colorGroups.length === 0 ? null : (
               <div className="vp-tabel mt-3 overflow-hidden rounded-md border border-[#E4E8EE] max-md:rounded-xl max-md:bg-white">
               <div className="vp-gulir">
-                <div className="vp-tr vp-judul m-hide grid grid-cols-5 gap-x-2 border-b border-[#E4E8EE] bg-[#F7F9FB] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted">
+                <div className="vp-tr vp-judul m-hide grid grid-cols-6 gap-x-2 border-b border-[#E4E8EE] bg-[#F7F9FB] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted">
                   <span>Warna</span>
                   <span className="text-right">Qty Pendek (pcs)</span>
                   <span className="text-right">Qty Panjang (pcs)</span>
@@ -592,6 +582,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                      lengkap diterima, jadi ✅-nya kesannya "muncul dari mana-mana". Sekarang ada
                      header "Status" + state awal eksplisit ("○ Belum") sebelum berubah jadi ✅. */}
                   <span className="text-right">Status</span>
+                  <span className="text-right">Aksi</span>
                 </div>
                 {visibleColorGroups.map((g) => {
                   const active = selectedWarna === g.warna;
@@ -603,7 +594,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                       onClick={() => pickWarna(g.warna)}
                       disabled={disabled}
                       className={
-                        "vp-tr vp-color-row m-stack m-grid2 grid w-full grid-cols-5 items-center gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 text-left font-sans text-[11.5px] text-[#31414F] disabled:cursor-not-allowed disabled:opacity-50 max-md:py-2.5 " +
+                        "vp-tr vp-color-row m-stack m-grid2 grid w-full grid-cols-6 items-center gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 text-left font-sans text-[11.5px] text-[#31414F] disabled:cursor-not-allowed disabled:opacity-50 max-md:py-2.5 " +
                         (active ? "bg-info-bg" : "hover:bg-[#FAFBFC]")
                       }
                     >
@@ -613,22 +604,28 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                       <span data-label="Roll diterima" className={"text-right font-mono " + (g.complete ? "text-success-fg" : "")}>
                         {g.totalRoll > 0 ? `${g.arrivedRoll}/${g.totalRoll}` : "tanpa roll"}
                       </span>
-                      <span className="flex items-center justify-end">
-                        {g.complete ? (
-                          <span title="Semua roll/item warna ini sudah diterima">✅</span>
-                        ) : (
-                          <span className="text-text-muted max-md:hidden" title="Belum semua roll/item warna ini diterima">
-                            ○ Belum{g.itemTotal > 0 ? ` (${g.itemReceived}/${g.itemTotal} item)` : ""}
+                      {/* Status (tulisan) dan Aksi terpisah (owner 2026-12-23). HP: status terbaca dari warna angka roll dan label tombol. */}
+                      <span className="flex flex-col items-center justify-center gap-0.5 max-md:!hidden">
+                        <StatusPill tone={g.complete ? "success" : "warning"} className="justify-center border" style={lencanaSeragam("Belum lengkap".length)}>
+                          {g.complete ? "Lengkap" : "Belum lengkap"}
+                        </StatusPill>
+                        {!g.complete && g.itemTotal > 0 && (
+                          <span className="font-sans text-[10px] text-text-muted">
+                            item {g.itemReceived}/{g.itemTotal}
                           </span>
                         )}
-                        {!disabled && (
-                          <span className="ml-2 rounded border border-[#CBD5DF] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-action-primary max-md:flex max-md:min-h-9 max-md:items-center max-md:rounded-full max-md:px-3.5 max-md:text-[12.5px]">{g.complete ? "Lihat" : "Terima"} ›</span>
+                      </span>
+                      <span className="flex items-center justify-end">
+                        {disabled ? (
+                          "—"
+                        ) : (
+                          <span className="rounded border border-[#CBD5DF] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-action-primary max-md:flex max-md:min-h-9 max-md:items-center max-md:rounded-full max-md:px-3.5 max-md:text-[12.5px]">{g.complete ? "Lihat" : "Terima"} ›</span>
                         )}
                       </span>
                     </button>
                   );
                 })}
-                <div className="vp-tr vp-total m-hide grid grid-cols-5 gap-x-2 font-sans text-[11.5px] font-semibold">
+                <div className="vp-tr vp-total m-hide grid grid-cols-6 gap-x-2 font-sans text-[11.5px] font-semibold">
                   <span>Total</span>
                   <span className="font-mono">{totalPcs(visibleColorGroups.reduce((t, g) => t + g.qtyPendek, 0))}</span>
                   <span className="font-mono">{totalPcs(visibleColorGroups.reduce((t, g) => t + g.qtyPanjang, 0))}</span>
@@ -638,6 +635,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                   <span>
                     {visibleColorGroups.filter((g) => g.complete).length}/{visibleColorGroups.length} lengkap
                   </span>
+                  <span />
                 </div>
               </div>
               </div>
@@ -744,13 +742,13 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
           {(combinedRolls.length > 0 || selectedWarnaItems.length > 0) && (
             // Revisi 2026-09-20 (owner: "berantakan, susunan button tidak presisi, buat lebih simpel"):
             // kartu "Terima Material" disusun ulang jadi 2 bagian (Roll, Item Tambahan) yang berbagi
-            // SATU grid kolom (RECEIVE_GRID) -- kolom Aksi lebar tetap & rata kanan, semua tombol
+            // SATU grid kolom (kolomTerima) -- kolom Aksi lebar tetap & rata kanan, semua tombol
             // per baris seragam (lebar/tinggi sama), tombol "Terima semua" ada di bar judul tiap
             // bagian dengan ukuran yang sama.
             //
             // Revisi 2026-09-23 (owner: "tidak usah dibagi jadi sub tab tipe lengan ... karena ini
             // masih penerimaan bahan ... buat halaman-halaman tabel"): tab Pendek/Panjang DIHAPUS --
-            // roll kedua lengan digabung jadi 1 list, dipaginasi ROLL_PAGE_SIZE baris/halaman.
+            // roll kedua lengan digabung jadi 1 list, paginasinya dihapus 2026-12-23, daftar digulir.
             // Revisi 2026-09-29 (owner: "hapus saja yang kolom lengan di menu good receive"): kolom
             // "Lengan" dihapus dari tabel roll (lengan tetap dipakai internal untuk key/aksi per roll).
             // Revisi 2026-10-18 (owner): kartu ini sekarang POPUP yang terbuka saat baris warna di tabel atas diklik (tombol
@@ -782,9 +780,6 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                     const matchedRolls = q
                       ? combinedRolls.filter((r) => [arrivalFor(r.lengan, r.idx)?.codeRoll, r.presetCode, draftCode[rollKey(r.lengan, r.idx)]?.codeRoll].some((c) => c?.toLowerCase().includes(q)))
                       : combinedRolls;
-                    const pageCount = Math.max(1, Math.ceil(matchedRolls.length / ROLL_PAGE_SIZE));
-                    const page = Math.min(rollPage, pageCount - 1);
-                    const pageRolls = matchedRolls.slice(page * ROLL_PAGE_SIZE, page * ROLL_PAGE_SIZE + ROLL_PAGE_SIZE);
                     // Bagian code yang cocok diberi sorotan.
                     const tandai = (text: string) => {
                       const i = q ? text.toLowerCase().indexOf(q) : -1;
@@ -797,6 +792,10 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                         </>
                       );
                     };
+                    const adaAksi = pendingRolls.length > 0;
+                    const kolom = kolomTerima(adaAksi, sysadminMode);
+                    // Desktop: code roll adalah kolom pertama (rata kiri); nomor roll hanya tampil di HP sebagai judul kartu.
+                    const selCode = "md:!justify-start md:!text-left";
                     return (
                     <>
                       <div className="flex items-center justify-between gap-3 border-b border-[#E4E8EE] bg-[#F7F9FB] px-4 py-2 max-md:flex-wrap">
@@ -806,10 +805,7 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                         <input
                           type="search"
                           value={rollQuery}
-                          onChange={(e) => {
-                            setRollQuery(e.target.value);
-                            setRollPage(0);
-                          }}
+                          onChange={(e) => setRollQuery(e.target.value)}
                           placeholder="Cari code roll…"
                           aria-label="Cari code roll"
                           className="input ml-auto h-[30px] w-[220px] !py-1 font-mono text-[11px] max-md:ml-0 max-md:h-11 max-md:w-full max-md:text-[14px]"
@@ -829,46 +825,46 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                           </span>
                         )}
                       </div>
-                      {/* Daftar roll bergulir dengan judul menempel (owner 2026-12-23). HP: ikut digulir bersama popup. */}
-                      <div className="md:max-h-[min(460px,55vh)] md:overflow-y-auto">
-                      <div
-                        className="m-hide sticky top-0 z-10 grid items-center gap-x-4 border-b-2 border-accent-blue bg-info-bg px-4 py-[8px] font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg"
-                        style={{ gridTemplateColumns: RECEIVE_GRID_ROLL + (sysadminMode ? " 150px" : "") }}
-                      >
-                        <span>Roll</span>
-                        <span className="text-center">Code roll</span>
-                        <span className="text-center">Berat kotor (kg)</span>
-                        <span className="text-center">PIC</span>
-                        <span className="text-right">Status</span>
-                        {sysadminMode && <span className="-my-[8px] flex items-center border-l-2 border-accent-purple bg-accent-purple-bg px-2 text-accent-purple">Aksi Sysadmin</span>}
+                      {/* Tabel bergaya PO Produksi Saya, digulir tanpa halaman (owner 2026-12-23). HP: kartu, ikut digulir bersama popup. */}
+                      <div className="md:px-4 md:py-3">
+                      <div className="vp-tabel">
+                      <div className="vp-gulir">
+                      <div className="vp-tr vp-judul m-hide grid font-sans text-[10px] uppercase tracking-wider" style={{ gridTemplateColumns: kolom }}>
+                        <span>Code roll</span>
+                        <span>Berat kotor (kg)</span>
+                        <span>PIC</span>
+                        <span>Tanggal terima</span>
+                        <span>Status</span>
+                        {adaAksi && <span>Aksi</span>}
+                        {sysadminMode && <span>Aksi Sysadmin</span>}
                       </div>
                       {pendingRolls.length === 0 && !q && (
                         <div className="px-4 py-6 text-center font-sans text-[13px] text-text-muted md:hidden">Semua roll warna ini sudah diterima.</div>
                       )}
                       {matchedRolls.length === 0 && <div className="px-4 py-6 text-center font-sans text-[12px] text-text-muted">Tidak ada code roll yang cocok pada warna ini.</div>}
-                      {/* Tablet/desktop: tetap per halaman (baris di luar halaman disembunyikan dengan md:hidden).
-                          HP: tanpa halaman, hanya roll yang BELUM diterima yang tampil. */}
+                      {/* HP: hanya roll yang BELUM diterima yang tampil, kecuali sedang dicari. */}
                       {combinedRolls.map((r) => {
                         const key = rollKey(r.lengan, r.idx);
                         const arrival = arrivalFor(r.lengan, r.idx);
                         const code = draftCode[key] ?? { codeRoll: arrival?.codeRoll ?? r.presetCode };
                         const conflictMsg = !arrival ? codeConflictFor(r.lengan, r.idx, code.codeRoll) : null;
+                        const tersaring = !matchedRolls.includes(r);
                         return (
+                          <Fragment key={key}>
                           <div
-                            key={key}
                             className={
-                              "vp-roll m-stack m-grid2 grid items-center gap-x-4 border-b border-[#F1F4F7] px-4 py-2 font-sans text-xs text-[#31414F] max-md:py-4" +
-                              (!matchedRolls.includes(r) ? " !hidden" : pageRolls.includes(r) ? "" : " md:hidden") +
+                              "vp-tr vp-roll m-stack m-grid2 grid items-center gap-x-4 border-b border-[#F1F4F7] px-4 py-2 font-sans text-xs text-[#31414F] max-md:py-4" +
+                              (tersaring ? " !hidden" : "") +
                               (arrival && !q ? " vp-roll-done" : "")
                             }
-                            style={{ gridTemplateColumns: RECEIVE_GRID_ROLL + (sysadminMode ? " 150px" : "") }}
+                            style={{ gridTemplateColumns: kolom }}
                           >
-                            <span className="font-mono font-medium max-md:text-[13px]">Roll {combinedRolls.indexOf(r) + 1}</span>
+                            <span className="font-mono font-medium max-md:text-[13px] md:!hidden">Roll {combinedRolls.indexOf(r) + 1}</span>
                             {arrival ? (
-                              <span data-label="Code roll" className="text-center font-mono text-[11px] max-md:col-span-full">{arrival.codeRoll ? tandai(arrival.codeRoll) : "—"}</span>
+                              <span data-label="Code roll" className={"font-mono text-[11px] max-md:col-span-full " + selCode}>{arrival.codeRoll ? tandai(arrival.codeRoll) : "—"}</span>
                             ) : !sjFlow ? (
                               // Alur lama (MRP W44 ke bawah): vendor mengisi code roll; yang bawaan invoice supplier boleh diubah.
-                              <span data-label="Code roll" className="flex items-center justify-center max-md:col-span-full">
+                              <span data-label="Code roll" className={"flex items-center max-md:col-span-full " + selCode}>
                                 <input
                                   value={code.codeRoll}
                                   onChange={(e) => setDraftCode((prev) => ({ ...prev, [key]: { ...code, codeRoll: e.target.value } }))}
@@ -883,14 +879,14 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                               </span>
                             ) : r.presetCode ? (
                               // Code roll dari invoice supplier / surat jalan: tampil saja, vendor tidak bisa mengubahnya.
-                              <span data-label="Code roll" className="flex items-center justify-center gap-1.5 max-md:col-span-full">
+                              <span data-label="Code roll" className={"flex items-center gap-1.5 max-md:col-span-full " + selCode}>
                                 <span className="font-mono text-[11px]">{tandai(r.presetCode)}</span>
                                 <span className="whitespace-nowrap text-[10px] font-semibold text-success-fg">{viaSj ? "dari surat jalan" : "dari invoice"}</span>
                               </span>
                             ) : (
                               // Tanpa code dari invoice/surat jalan: vendor mengisi manual. Untuk KNITTO ini JALUR CADANGAN (owner 2026-11-23: Good Receive tetap jalan kalau surat jalan
                               // belum ada / foto tidak terbaca); jalur utama = scan atau unggah surat jalan per invoice.
-                              <span data-label="Code roll" className="flex items-center justify-center max-md:col-span-full">
+                              <span data-label="Code roll" className={"flex items-center max-md:col-span-full " + selCode}>
                                 <input
                                   value={code.codeRoll}
                                   onChange={(e) => setDraftCode((prev) => ({ ...prev, [key]: { ...code, codeRoll: e.target.value } }))}
@@ -899,24 +895,25 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                                 />
                               </span>
                             )}
-                            <span data-label="Berat kotor (kg)" className="text-center font-mono">{formatDecimal(r.grossKg)}</span>
-                            <PicText label={arrival?.receivedBy} className="text-center" />
-                            <span className="flex flex-col items-end gap-1 max-md:items-stretch">
-                              <span className="flex items-center justify-end gap-2 max-md:justify-start">
-                                {arrival ? (
-                                  <>
-                                    <span className="font-mono text-[11px] text-text-muted">{formatDate(arrival.arrivedAt)}</span>
-                                    <StatusPill tone="success">Diterima</StatusPill>
-                                  </>
-                                ) : (
+                            <span data-label="Berat kotor (kg)" className="font-mono">{formatDecimal(r.grossKg)}</span>
+                            <PicText label={arrival?.receivedBy} />
+                            <span data-label="Tanggal terima" className={"font-mono text-[11px] text-text-muted " + (arrival ? "" : "max-md:!hidden")}>{arrival ? formatDate(arrival.arrivedAt) : "—"}</span>
+                            <span className={"flex items-center justify-center " + (adaAksi ? "" : "md:!justify-end ") + (arrival ? "" : "max-md:!hidden")}>
+                              <StatusPill tone={arrival ? "success" : "warning"} className="justify-center border" style={lencanaSeragam("Diterima".length)}>
+                                {arrival ? "Diterima" : "Belum"}
+                              </StatusPill>
+                            </span>
+                            {adaAksi && (
+                              <span className={"flex items-center justify-end " + (arrival ? "max-md:!hidden" : "")}>
+                                {!arrival && (
                                   <Button onClick={() => markArrived(r.lengan, r.idx)} disabled={!code.codeRoll.trim() || !!conflictMsg} variant="accent" size="sm" className="w-[96px] max-md:min-h-11 max-md:w-full max-md:rounded-full max-md:text-[13px]">
                                     Terima
                                   </Button>
                                 )}
                               </span>
-                            </span>
+                            )}
                             {sysadminMode && (
-                              <span className="-my-2 flex items-center border-l-2 border-accent-purple/40 bg-accent-purple-bg px-2 py-2">
+                              <span className="flex items-center justify-end">
                                 {arrival && selectedInvoice && (
                                   <SysadminActionsBar
                                     compact
@@ -925,105 +922,79 @@ function ReceivingContent({ vendorId }: { vendorId: string }) {
                                 )}
                               </span>
                             )}
-                            {conflictMsg && (
-                              <div style={{ gridColumn: "1 / -1" }} className="rounded-md border border-[#F0C9C9] bg-danger-bg px-3 py-1.5 font-sans text-[11px] leading-[1.5] text-danger-fg">
-                                {conflictMsg}
-                              </div>
-                            )}
                           </div>
+                          {conflictMsg && !tersaring && (
+                            <div className="border-b border-[#F0C9C9] bg-danger-bg px-3 py-1.5 font-sans text-[11px] leading-[1.5] text-danger-fg">{conflictMsg}</div>
+                          )}
+                          </Fragment>
                         );
                       })}
                       </div>
-                      {pageCount > 1 && (
-                        <div className="flex items-center justify-between gap-2 border-t border-[#F1F4F7] bg-[#FAFBFC] px-4 py-2 font-sans text-[11px] text-text-muted max-md:hidden">
-                          <span>
-                            Halaman {page + 1} dari {pageCount} — {matchedRolls.length} {q ? "roll cocok" : "roll total"}
-                          </span>
-                          <span className="flex flex-wrap items-center gap-1">
-                            <button
-                              onClick={() => setRollPage(Math.max(0, page - 1))}
-                              disabled={page === 0}
-                              className="rounded-md border border-[#CBD5DF] px-2.5 py-1 font-semibold text-action-primary disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              ← Sebelumnya
-                            </button>
-                            {Array.from({ length: pageCount }, (_, i) => i).map((i) => (
-                              <button
-                                key={i}
-                                onClick={() => setRollPage(i)}
-                                className={
-                                  "rounded-md border px-2.5 py-1 font-semibold " +
-                                  (i === page ? "border-action-primary bg-action-primary text-white" : "border-[#CBD5DF] text-action-primary")
-                                }
-                              >
-                                {i + 1}
-                              </button>
-                            ))}
-                            <button
-                              onClick={() => setRollPage(Math.min(pageCount - 1, page + 1))}
-                              disabled={page >= pageCount - 1}
-                              className="rounded-md border border-[#CBD5DF] px-2.5 py-1 font-semibold text-action-primary disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              Berikutnya →
-                            </button>
-                          </span>
-                        </div>
-                      )}
+                      </div>
+                      </div>
                     </>
                     );
                   })()}
 
-                  {selectedWarnaItems.length > 0 && (
+                  {selectedWarnaItems.length > 0 && (() => {
+                    const adaAksi = pendingAddBuyIds.length > 0;
+                    const kolom = kolomTerima(adaAksi, false);
+                    return (
                     <>
                       <div className={"flex items-center justify-between gap-3 border-b border-[#E4E8EE] bg-[#F7F9FB] px-4 py-2 max-md:flex-wrap " + (combinedRolls.length > 0 ? "border-t border-t-[#E4E8EE]" : "")}>
                         <span className="font-sans text-[12px] font-semibold text-text-primary">
                           Item Tambahan <span className="text-[11px] font-normal text-text-muted">(Rib, Kerah, Manset)</span>
                         </span>
-                        {pendingAddBuyIds.length > 0 && (
+                        {adaAksi && (
                           <Button onClick={receiveAllAddBuys} variant="primary" size="sm" className="min-w-[170px] max-md:min-h-11 max-md:w-full max-md:rounded-full max-md:text-[13px]">
                             Terima semua item ({pendingAddBuyIds.length})
                           </Button>
                         )}
                       </div>
-                      <div
-                        className="m-hide grid items-center gap-x-4 border-b-2 border-accent-blue bg-info-bg px-4 py-[8px] font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg"
-                        style={{ gridTemplateColumns: RECEIVE_GRID_ROLL }}
-                      >
-                        <span>Item</span>
-                        <span className="text-center">Warna</span>
-                        <span className="text-center">Berat (kg)</span>
-                        <span />
-                        <span className="text-right">Status</span>
-                      </div>
-                      {selectedWarnaItems.map((b) => {
-                        const receipt = selectedInvoice.addBuyReceipts[b.id];
-                        return (
-                          <div
-                            key={b.id}
-                            className="m-stack m-grid2 grid items-center gap-x-4 border-b border-[#F1F4F7] px-4 py-2 font-sans text-xs text-[#31414F] last:border-b-0 max-md:py-3"
-                            style={{ gridTemplateColumns: RECEIVE_GRID_ROLL }}
-                          >
-                            <span className="font-medium">{b.item}</span>
-                            <span data-label="Warna" className="text-center text-[11.5px] text-text-muted">{b.warna || "—"}</span>
-                            <span data-label="Berat (kg)" className="text-center font-mono">{formatDecimal(b.beratKg)}</span>
-                            <span className="max-md:hidden" />
-                            <span className="flex items-center justify-end gap-2 max-md:justify-start">
-                              {receipt ? (
-                                <>
-                                  <span className="font-mono text-[11px] text-text-muted">{formatDate(receipt.receivedAt)}</span>
-                                  <StatusPill tone="success">Diterima</StatusPill>
-                                </>
-                              ) : (
-                                <Button onClick={() => receiveRawMaterialAddBuy(selectedInvoice.id, b.id)} variant="accent" size="sm" className="w-[96px] max-md:min-h-11 max-md:w-full max-md:rounded-full max-md:text-[13px]">
-                                  Terima
-                                </Button>
+                      <div className="md:px-4 md:py-3">
+                      <div className="vp-tabel">
+                        <div className="vp-tr vp-judul m-hide grid font-sans text-[10px] uppercase tracking-wider" style={{ gridTemplateColumns: kolom }}>
+                          <span>Item</span>
+                          <span>Warna</span>
+                          <span>Berat (kg)</span>
+                          <span>Tanggal terima</span>
+                          <span>Status</span>
+                          {adaAksi && <span>Aksi</span>}
+                        </div>
+                        {selectedWarnaItems.map((b) => {
+                          const receipt = selectedInvoice.addBuyReceipts[b.id];
+                          return (
+                            <div
+                              key={b.id}
+                              className="vp-tr m-stack m-grid2 grid items-center gap-x-4 border-b border-[#F1F4F7] px-4 py-2 font-sans text-xs text-[#31414F] last:border-b-0 max-md:py-3"
+                              style={{ gridTemplateColumns: kolom }}
+                            >
+                              <span className="font-medium">{b.item}</span>
+                              <span data-label="Warna" className="text-[11.5px] text-text-muted">{b.warna || "—"}</span>
+                              <span data-label="Berat (kg)" className="font-mono">{formatDecimal(b.beratKg)}</span>
+                              <span data-label="Tanggal terima" className={"font-mono text-[11px] text-text-muted " + (receipt ? "" : "max-md:!hidden")}>{receipt ? formatDate(receipt.receivedAt) : "—"}</span>
+                              <span className={"flex items-center justify-center " + (adaAksi ? "" : "md:!justify-end ") + (receipt ? "" : "max-md:!hidden")}>
+                                <StatusPill tone={receipt ? "success" : "warning"} className="justify-center border" style={lencanaSeragam("Diterima".length)}>
+                                  {receipt ? "Diterima" : "Belum"}
+                                </StatusPill>
+                              </span>
+                              {adaAksi && (
+                                <span className={"flex items-center justify-end " + (receipt ? "max-md:!hidden" : "")}>
+                                  {!receipt && (
+                                    <Button onClick={() => receiveRawMaterialAddBuy(selectedInvoice.id, b.id)} variant="accent" size="sm" className="w-[96px] max-md:min-h-11 max-md:w-full max-md:rounded-full max-md:text-[13px]">
+                                      Terima
+                                    </Button>
+                                  )}
+                                </span>
                               )}
-                            </span>
-                          </div>
-                        );
-                      })}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      </div>
                     </>
-                  )}
+                    );
+                  })()}
                 </div>
               </div>
               {selectedInvoice && (
