@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { CircleAlert, CircleCheck, Link2, Minus, RefreshCw, TriangleAlert, type LucideIcon } from "lucide-react";
 import { getVendorSheetLinksAction, removeVendorSheetLinkAction, saveVendorSheetLinkAction, syncVendorSheetNowAction } from "@/lib/mrp/actions";
 import { unwrapAction } from "@/lib/mrp/action-result";
 import { useMrpStore } from "@/lib/mrp/store";
@@ -10,11 +10,29 @@ import type { SheetSyncSummary, VendorMrpSheetLink } from "@/lib/mrp/vendorSheet
 // Sinkron spreadsheet vendor (owner 2026-11-16, khusus BAYU): SATU spreadsheet "Publish to web" = SATU MRP. Tautan disimpan per MRP dan dibaca otomatis (dipicu halaman
 // ERP, lihat StoreHydrator); tombol sinkron per MRP atau semua MRP untuk memaksa membaca ulang saat ada yang tidak sinkron.
 
-const STATUS_LABEL: Record<string, { text: string; cls: string }> = {
-  OK: { text: "Sinkron", cls: "bg-success-bg text-success-fg" },
-  ADA_MASALAH: { text: "Perlu diperiksa", cls: "bg-warning-bg text-warning-fg" },
-  GAGAL: { text: "Gagal", cls: "bg-danger-bg text-danger-fg" },
-};
+/** Simbol status tautan spreadsheet (owner 2026-12-23: simbol saja). Satu daftar dipakai sel tabel dan penjelasan "i" di judul kolom. */
+const STATUS_ICON = {
+  OK: { text: "Sinkron", Icon: CircleCheck, cls: "text-success-fg", arti: "Spreadsheet terbaca dan sudah sama dengan ERP." },
+  ADA_MASALAH: { text: "Perlu diperiksa", Icon: CircleAlert, cls: "text-warning-fg", arti: "Ada baris bermasalah, perubahan yang masih menunggu, atau tab yang tidak ditemukan. Klik Atur untuk melihat rinciannya." },
+  GAGAL: { text: "Gagal", Icon: TriangleAlert, cls: "text-danger-fg", arti: "Sinkron terakhir gagal. Klik Atur untuk melihat sebabnya." },
+  TERSAMBUNG: { text: "Tersambung", Icon: Link2, cls: "text-info-fg", arti: "Tautan sudah disimpan, belum pernah disinkron." },
+  KOSONG: { text: "Belum ada", Icon: Minus, cls: "text-text-muted", arti: "MRP ini belum punya tautan spreadsheet." },
+} satisfies Record<string, { text: string; Icon: LucideIcon; cls: string; arti: string }>;
+
+export function SheetStatusLegend() {
+  return (
+    <div className="flex flex-col gap-2">
+      {Object.values(STATUS_ICON).map(({ text, Icon, cls, arti }) => (
+        <div key={text} className="flex items-start gap-2">
+          <Icon size={16} className={"mt-0.5 flex-none " + cls} />
+          <span>
+            <span className="font-semibold text-text-primary">{text}.</span> {arti}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function fmtTime(iso: string | null) {
   if (!iso) return "belum pernah";
@@ -59,23 +77,17 @@ export function useSheetLinks() {
   return { links, loaded, error, reload };
 }
 
-/** Isi sel kolom "Spreadsheet" per MRP: status tautan + tombol Atur. Status dan tombol masing-masing berlebar tetap (owner 2026-12-23), jadi lurus dari atas ke bawah. */
+/** Isi sel kolom "Spreadsheet" per MRP: simbol status + tombol Atur, masing-masing berlebar tetap supaya lurus dari atas ke bawah.
+ *  Di HP/tablet tegak (kartu, tanpa judul kolom berikon "i") nama statusnya ikut ditulis. */
 export function SheetLinkCell({ link, onOpen }: { link?: VendorMrpSheetLink; onOpen: () => void }) {
-  const badge = link?.lastStatus ? STATUS_LABEL[link.lastStatus] : null;
+  const status = !link ? "KOSONG" : link.lastStatus && link.lastStatus in STATUS_ICON ? (link.lastStatus as keyof typeof STATUS_ICON) : "TERSAMBUNG";
+  const { text, Icon, cls } = STATUS_ICON[status];
+  const keterangan = link ? `${text} · sinkron terakhir: ${fmtTime(link.lastSyncAt)}` : text;
   return (
     <div className="flex items-center justify-center gap-2" onClick={(e) => e.stopPropagation()}>
-      <span className="flex w-[108px] flex-none justify-center">
-        {link ? (
-          <span
-            className={"w-full whitespace-nowrap rounded-full border px-1.5 py-0.5 text-center font-sans text-[10px] font-semibold " + (badge?.cls ?? "bg-info-bg text-info-fg")}
-            style={{ borderColor: "color-mix(in srgb, currentColor 35%, transparent)" }}
-            title={`Sinkron terakhir: ${fmtTime(link.lastSyncAt)}`}
-          >
-            {badge?.text ?? "Tersambung"}
-          </span>
-        ) : (
-          <span className="whitespace-nowrap font-sans text-[10.5px] text-text-muted">Belum ada</span>
-        )}
+      <span className={"flex min-w-6 flex-none items-center justify-center gap-1.5 " + cls} title={keterangan} role="img" aria-label={keterangan}>
+        <Icon size={17} />
+        <span className="font-sans text-[10.5px] font-semibold lg:hidden">{text}</span>
       </span>
       <button onClick={onOpen} className="w-[64px] flex-none rounded-md border border-[#CBD5DF] py-0.5 text-center font-sans text-[10.5px] font-semibold text-action-primary hover:bg-[#F2F4F7]">
         {link ? "Atur" : "Tambah"}
@@ -245,14 +257,19 @@ export function SheetLinkDialog({ mrpId, link, onClose, onChanged }: { mrpId: st
   }
 
   const summary = lastRun ?? link?.summary ?? null;
-  const badge = link?.lastStatus ? STATUS_LABEL[link.lastStatus] : null;
+  const badge = link?.lastStatus && link.lastStatus in STATUS_ICON ? STATUS_ICON[link.lastStatus as keyof typeof STATUS_ICON] : null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B131B]/45 p-4" onClick={onClose}>
       <div className="flex max-h-[90vh] w-full max-w-[640px] flex-col overflow-hidden rounded-[9px] bg-white shadow-[0_12px_32px_rgba(11,19,27,.28)]" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2.5 bg-info-bg px-5 py-3">
           <span className="h-2 w-2 rounded-full bg-accent-blue" />
           <span className="font-sans text-xs font-semibold text-info-fg">Spreadsheet MRP {mrpId}</span>
-          {badge && <span className={"rounded px-2 py-0.5 font-sans text-[10.5px] font-semibold " + badge.cls}>{badge.text}</span>}
+          {badge && (
+            <span className={"inline-flex items-center gap-1 font-sans text-[10.5px] font-semibold " + badge.cls}>
+              <badge.Icon size={14} />
+              {badge.text}
+            </span>
+          )}
           {link && <span className="ml-auto font-sans text-[10.5px] text-text-muted">Sinkron terakhir: {fmtTime(link.lastSyncAt)}</span>}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">

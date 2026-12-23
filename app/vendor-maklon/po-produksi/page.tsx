@@ -7,7 +7,7 @@ import { ChevronDown, ChevronRight, Download } from "lucide-react";
 import { exportMaklonPoRasioExcel, poPartsOfVendor } from "@/lib/mrp/exportPoExcel";
 import { exportVendorSheetTemplate } from "@/lib/mrp/exportVendorSheetTemplate";
 import { isSheetSyncVendor } from "@/lib/mrp/vendorSheet";
-import { SheetLinkCell, SheetLinkDialog, SheetSyncAllButton, useSheetLinks } from "@/components/vendor-maklon/sheet-sync-card";
+import { SheetLinkCell, SheetLinkDialog, SheetStatusLegend, SheetSyncAllButton, useSheetLinks } from "@/components/vendor-maklon/sheet-sync-card";
 import { AppShell } from "@/components/shell/app-shell";
 import { StatusPill, type PillTone } from "@/components/ui/status-pill";
 import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
@@ -535,6 +535,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
             key: "spreadsheet",
             label: "Spreadsheet",
             default: true,
+            info: { title: "Arti simbol spreadsheet", body: <SheetStatusLegend /> },
             render: (p: MergedPO) => <SheetLinkCell link={sheetLinks.links.find((l) => l.mrpId === p.mrpId.toUpperCase())} onOpen={() => setSheetDialogMrp(p.mrpId)} />,
           } as ColumnDef<MergedPO>,
           {
