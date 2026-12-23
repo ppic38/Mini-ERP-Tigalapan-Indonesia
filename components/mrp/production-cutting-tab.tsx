@@ -225,6 +225,8 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   const [sessionLengan, setSessionLengan] = useState<"PENDEK" | "PANJANG" | null>(null);
   // Filter kategori tabel itu (owner 2026-12-23): null = otomatis (kategori pertama), "SEMUA" = semua kategori.
   const [sessionKategori, setSessionKategori] = useState<string | null>(null);
+  // Filter kode aduan pola tabel itu; "" = semua.
+  const [sessionKode, setSessionKode] = useState("");
   // HP (owner 2026-10-30): filter status cutting & tanggal resting di daftar sesi. Hanya penyaring tampilan; kontrolnya
   // disembunyikan di tablet/desktop, jadi di sana nilainya tetap bawaan (semua).
   const [sessionStatusFilter, setSessionStatusFilter] = useState<"ALL" | "BELUM" | "SUDAH">("ALL");
@@ -428,6 +430,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
     setRestingError(null);
     setSessionLengan(null);
     setSessionKategori(null);
+    setSessionKode("");
   }
 
   function pickGroup(key: string) {
@@ -753,7 +756,14 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
   const jenisRoll = (g: (typeof lenganSessions)[number], b: ProductionBatch) => jenisTampilanOf(g.mrpId, b.warna, g.lengan, mrpDetails);
   const sessionKategoriList = Array.from(new Set(lenganSessions.flatMap((g) => g.batches.map((b) => jenisRoll(g, b))))).sort(compareJenis);
   const activeKategori = sessionKategori === "SEMUA" || (sessionKategori && sessionKategoriList.includes(sessionKategori)) ? sessionKategori : (sessionKategoriList[0] ?? "SEMUA");
-  const visibleSessions = lenganSessions.filter((g) => activeKategori === "SEMUA" || g.batches.some((b) => jenisRoll(g, b) === activeKategori));
+  const kategoriSessions = lenganSessions.filter((g) => activeKategori === "SEMUA" || g.batches.some((b) => jenisRoll(g, b) === activeKategori));
+  // Pilihan kode aduan mengikuti lengan + kategori, urut seperti di tabel; kode yang tidak ada lagi di situ dianggap "semua".
+  const sessionKodeOptions = Array.from(new Set(sortByJenis(kategoriSessions, (g) => jenisRoll(g, g.batches[0])).map((g) => g.kode))).map((kode) => ({
+    kode,
+    belum: kategoriSessions.filter((g) => g.kode === kode && g.batches.some(batchNeedsCuttingInput)).length,
+  }));
+  const activeKode = sessionKodeOptions.some((o) => o.kode === sessionKode) ? sessionKode : "";
+  const visibleSessions = kategoriSessions.filter((g) => !activeKode || g.kode === activeKode);
   // Badge merah = jumlah sesi resting (baris) yang hasil cuttingnya belum diinput.
   const kategoriOptions = [...sessionKategoriList, "SEMUA"].map((k) => ({
     key: k,
@@ -1325,7 +1335,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
           // Satu baris (owner 2026-12-23): tab lengan di kiri; filter kategori dan Kolom di paling kanan.
           <div className="flex flex-wrap items-stretch justify-between gap-x-3 border-b border-border-subtle px-4 [&>div:first-child]:self-end [&>div:first-child]:border-b-0">
             <Tabs items={sessionLenganTabs} active={activeSessionLengan} onChange={(key) => setSessionLengan(key as "PENDEK" | "PANJANG")} />
-            <div className="ml-auto flex items-center gap-2 py-1.5 max-md:w-full max-md:overflow-x-auto">
+            <div className="ml-auto flex items-center gap-2 py-1.5 max-md:w-full max-md:flex-wrap">
               {sessionKategoriList.length > 0 && (
                 <span role="group" aria-label="Filter kategori" className="inline-flex gap-0.5 rounded-md border border-[#CBD5DF] bg-white p-[2px]">
                   {kategoriOptions.map((opt) => (
@@ -1346,6 +1356,23 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                     </button>
                   ))}
                 </span>
+              )}
+              {sessionKodeOptions.length > 0 && (
+                <select
+                  value={activeKode}
+                  onChange={(e) => setSessionKode(e.target.value)}
+                  data-ro-keep=""
+                  aria-label="Filter aduan pola"
+                  className="rounded-md border border-[#CBD5DF] bg-white px-2 py-[5px] font-sans text-[11px] font-semibold text-text-primary max-md:min-h-10 max-md:w-full max-md:text-[13px]"
+                >
+                  <option value="">Semua aduan pola</option>
+                  {sessionKodeOptions.map((o) => (
+                    <option key={o.kode} value={o.kode}>
+                      {o.kode}
+                      {o.belum > 0 ? ` · ${o.belum} belum input` : ""}
+                    </option>
+                  ))}
+                </select>
               )}
               <span className="max-lg:hidden">
                 <ColumnMenu columns={SESSION_COLS.filter((c) => !c.fixed)} visible={sessionCols} onToggle={toggleSessionCol} />
@@ -1390,7 +1417,8 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
             </select>
           </div>
         )}
-        <div className="overflow-x-auto rounded-b-lg">
+        {/* Digulir di dalam kartu (layar lebar) dengan judul kolom menempel di atas; ganti filter = kembali ke baris pertama. */}
+        <div key={`${selectedMrpId}|${activeSessionLengan}|${activeKategori}|${activeKode}`} className="overflow-x-auto rounded-b-lg md:max-h-[min(560px,70vh)] md:overflow-auto">
           {/* Revisi 2026-09-19: wrapper ini min-width dinamis (sessionMinW, tergantung kolom yang tampil) -- header, baris grup, dan sub-tabel per-roll
               semua berbagi lebar yang SAMA sehingga latar/border-nya tidak terpotong saat digulir. */}
           <div className="m-fluid" style={{ minWidth: sessionMinW }}>
@@ -1401,15 +1429,17 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
             )}
             {selectedMrpId && (
               <>
-            <div
-              className="m-hide grid gap-x-5 border-b-2 border-accent-blue bg-info-bg px-4 py-[9px] font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg"
-              style={{ gridTemplateColumns: sessionGrid, minWidth: sessionMinW }}
-            >
-              {visibleSessionCols.map((c) => (
-                <span key={c.key} className={c.key === "roll" || c.key === "detail" ? "text-center" : undefined}>
-                  {c.label}
-                </span>
-              ))}
+            <div className="md:sticky md:top-0 md:z-10 md:bg-surface-card">
+              <div
+                className="m-hide grid gap-x-5 border-b-2 border-accent-blue bg-info-bg px-4 py-[9px] font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg"
+                style={{ gridTemplateColumns: sessionGrid, minWidth: sessionMinW }}
+              >
+                {visibleSessionCols.map((c) => (
+                  <span key={c.key} className={c.key === "roll" || c.key === "detail" ? "text-center" : undefined}>
+                    {c.label}
+                  </span>
+                ))}
+              </div>
             </div>
                     {visibleSessions.length === 0 && (
                       <div className="px-4 py-5 text-center font-sans text-xs text-text-muted">

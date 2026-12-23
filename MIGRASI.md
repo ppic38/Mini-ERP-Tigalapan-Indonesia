@@ -2374,3 +2374,6 @@ Kode aduan yang dipakai warna Reguler dan Tunik sekaligus dulu seluruhnya masuk 
 ## Produksi vendor: filter kategori di Input Resting dan Cutting (2026-12-23, tanpa migration) [sesi-kategori]
 - `components/mrp/production-cutting-tab.tsx`: filter Reguler/Rib/Tunik/Kids/Semua sebaris dengan tab lengan, rata kanan bersama menu Kolom; badge merah = sesi resting yang hasil cuttingnya belum diinput. Judul kelompok hanya tampil di "Semua". Sesi yang mencampur kategori muncul di tiap kategorinya.
 
+## Produksi vendor: tabel Input Resting dan Cutting digulir + filter aduan pola (2026-12-23, tanpa migration) [sesi-gulir]
+- `components/mrp/production-cutting-tab.tsx`: tabel digulir di dalam kartu pada layar lebar (tinggi maksimal 560px) dengan judul kolom menempel; dropdown aduan pola di kiri tombol Kolom, mengikuti lengan + kategori yang dipilih.
+
