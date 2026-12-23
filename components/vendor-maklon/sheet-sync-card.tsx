@@ -59,19 +59,25 @@ export function useSheetLinks() {
   return { links, loaded, error, reload };
 }
 
-/** Isi sel kolom "Spreadsheet" per MRP: status tautan + tombol Atur. */
+/** Isi sel kolom "Spreadsheet" per MRP: status tautan + tombol Atur. Status dan tombol masing-masing berlebar tetap (owner 2026-12-23), jadi lurus dari atas ke bawah. */
 export function SheetLinkCell({ link, onOpen }: { link?: VendorMrpSheetLink; onOpen: () => void }) {
   const badge = link?.lastStatus ? STATUS_LABEL[link.lastStatus] : null;
   return (
-    <div className="flex items-center justify-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-      {link ? (
-        <span className={"rounded px-1.5 py-0.5 font-sans text-[10px] font-semibold " + (badge?.cls ?? "bg-info-bg text-info-fg")} title={`Sinkron terakhir: ${fmtTime(link.lastSyncAt)}`}>
-          {badge?.text ?? "Tersambung"}
-        </span>
-      ) : (
-        <span className="font-sans text-[10.5px] text-text-muted">Belum ada</span>
-      )}
-      <button onClick={onOpen} className="rounded-md border border-[#CBD5DF] px-2 py-0.5 font-sans text-[10.5px] font-semibold text-action-primary hover:bg-[#F2F4F7]">
+    <div className="flex items-center justify-center gap-2" onClick={(e) => e.stopPropagation()}>
+      <span className="flex w-[108px] flex-none justify-center">
+        {link ? (
+          <span
+            className={"w-full whitespace-nowrap rounded-full border px-1.5 py-0.5 text-center font-sans text-[10px] font-semibold " + (badge?.cls ?? "bg-info-bg text-info-fg")}
+            style={{ borderColor: "color-mix(in srgb, currentColor 35%, transparent)" }}
+            title={`Sinkron terakhir: ${fmtTime(link.lastSyncAt)}`}
+          >
+            {badge?.text ?? "Tersambung"}
+          </span>
+        ) : (
+          <span className="whitespace-nowrap font-sans text-[10.5px] text-text-muted">Belum ada</span>
+        )}
+      </span>
+      <button onClick={onOpen} className="w-[64px] flex-none rounded-md border border-[#CBD5DF] py-0.5 text-center font-sans text-[10.5px] font-semibold text-action-primary hover:bg-[#F2F4F7]">
         {link ? "Atur" : "Tambah"}
       </button>
     </div>
