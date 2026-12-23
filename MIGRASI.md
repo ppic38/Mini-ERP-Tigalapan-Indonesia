@@ -2383,3 +2383,6 @@ Kode aduan yang dipakai warna Reguler dan Tunik sekaligus dulu seluruhnya masuk 
 ## Produksi vendor: penyesuaian tabel Input Resting dan Cutting (2026-12-23, tanpa migration) [sesi-header]
 - `components/mrp/production-cutting-tab.tsx`: warna judul kolom kembali biru; tombol "Input Hasil Cutting" / "Perbaiki Hasil Cutting"; label yield bergaris tepi 1px dengan lebar seragam.
 
+## Produksi vendor: tabel popup detail resting dan cutting (2026-12-23, tanpa migration) [popup-roll]
+- `components/mrp/roll-detail-modal.tsx`: tabel mengikuti model panel samping (judul gelap, garis antarkolom, baris total biru sejajar kolom); label yield bergaris tepi 1px. Tampilan HP tidak berubah.
+
