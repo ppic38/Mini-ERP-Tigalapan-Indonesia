@@ -589,10 +589,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
         keyOf={(p) => p.id}
         firstColumnLabel="No. MRP"
         firstColumnRender={(p) => (
-          <span className="font-mono">
-            {p.mrpId}
-            {p.parts.length > 1 && <span className="ml-1.5 font-sans text-[10px] text-text-muted">gabungan {p.parts.length} PO</span>}
-          </span>
+          <span className="font-mono">{p.mrpId}</span>
         )}
         filterDefs={[
           { label: "No MRP", options: Array.from(new Set(myPOs.map((p) => p.mrpId))), test: (p, v) => p.mrpId === v },
