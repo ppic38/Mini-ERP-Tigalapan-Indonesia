@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { AppShell } from "@/components/shell/app-shell";
-import { StatusPill } from "@/components/ui/status-pill";
+import { lencanaSeragam, StatusPill } from "@/components/ui/status-pill";
 import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
 import { VendorAuthGuard } from "@/components/mrp/vendor-auth-guard";
 import { useMrpStore } from "@/lib/mrp/store";
@@ -12,6 +12,7 @@ import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { ownedReceivedRolls, rollMoves, summarizeRollAdjust, type RollAdjustSummary } from "@/lib/mrp/rollAdjust";
 import { isSafetyStockVendor } from "@/lib/mrp/safetyStock";
 import type { Lengan, RawMaterialInvoice } from "@/lib/mrp/types";
+import { jenisTampilanOf, sortByJenis } from "@/lib/mrp/kategoriTampilan";
 import { seenPoKey, useMarkPoSeen } from "@/lib/shell/seen-po";
 // Revisi 2026-09-19: link Bukti PV & Bukti Bayar (revisi 2026-09-06) dicabut lagi dari halaman ini
 // -- owner: vendor produksi tidak perlu melihat lampiran PV/bukti bayar di PO Material Saya.
@@ -121,20 +122,23 @@ function mrpMaterialStatus(totalRoll: number, rollDiterima: number, waitingRoll:
   return { ...badge, remark: REMARK_BY_STATUS[earliest] ?? "—" };
 }
 
-function InvoiceCard({ vendorId, inv }: { vendorId: string; inv: InvoiceSub }) {
+function InvoiceCard({ vendorId, mrpId, inv }: { vendorId: string; mrpId: string; inv: InvoiceSub }) {
+  const mrpDetails = useMrpStore((s) => s.mrpDetails);
   return (
-    <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white">
-      <div className="m-hide grid grid-cols-4 gap-x-2 bg-[#F2F4F7] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted">
+    <div className="flex flex-col gap-2">
+      <div className="vp-tabel">
+      <div className="vp-tr vp-judul m-hide grid grid-cols-4 gap-x-2 bg-[#F2F4F7] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted">
         <span>Tgl Delivery</span>
         <span>Tgl Receiving</span>
         <span>Tgl Start Produksi</span>
         <span>Target Done Produksi</span>
       </div>
-      <div className="m-stack m-grid2 grid grid-cols-4 gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F] max-md:py-2.5">
+      <div className="vp-tr m-stack m-grid2 grid grid-cols-4 gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F] max-md:py-2.5">
         <span data-label="Tgl delivery">{formatDate(inv.deliveredAt)}</span>
         <span data-label="Tgl receiving">{formatDate(inv.receivedAt)}</span>
         <span data-label="Tgl start produksi">{formatDate(inv.productionStart)}</span>
         <span data-label="Target done produksi">{inv.receivedAt ? formatDate(addDays(inv.receivedAt, VENDOR_PRODUKSI[vendorId]?.productionLeadDays ?? 7)) : "—"}</span>
+      </div>
       </div>
       {(() => {
         // Revisi 2026-09-20 (owner: "fokus monitoring material"): 1 baris per WARNA -- roll dipisah
@@ -143,18 +147,21 @@ function InvoiceCard({ vendorId, inv }: { vendorId: string; inv: InvoiceSub }) {
         if (warnaList.length === 0) return null;
         const itemKg = (warna: string, item: string) =>
           inv.addBuys.filter((b) => (b.warna || "") === warna && b.item.trim().toLowerCase() === item).reduce((sum, b) => sum + b.beratKg, 0);
-        const rows = warnaList.map((warna) => {
+        const byWarna = warnaList.map((warna) => {
           const pendek = inv.colorDetail.filter((c) => c.warna === warna && c.lengan === "PENDEK").reduce((sum, c) => sum + c.roll, 0);
           const panjang = inv.colorDetail.filter((c) => c.warna === warna && c.lengan === "PANJANG").reduce((sum, c) => sum + c.roll, 0);
           return { warna, pendek, panjang, total: pendek + panjang, rib: itemKg(warna, "rib"), kerah: itemKg(warna, "kerah"), manset: itemKg(warna, "manset") };
         });
+        // Urutan warna mengikuti urutan artikel (Reguler, Rib, Tunik, Kids), sama dengan PO Produksi Saya.
+        const rows = sortByJenis(byWarna, (r) => jenisTampilanOf(mrpId, r.warna, r.pendek > 0 ? "PENDEK" : "PANJANG", mrpDetails));
         const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((t, r) => t + f(r), 0);
         const cols = "grid-cols-[minmax(150px,1.6fr)_repeat(6,minmax(84px,1fr))]";
         const num = (n: number, kg = false) => (n > 0 ? (kg ? formatDecimal(n) : n) : "—");
         return (
-          <div className="overflow-x-auto">
+          <div className="vp-tabel">
+          <div className="vp-gulir">
             <div className="m-fluid min-w-[760px]">
-              <div className={"m-hide grid gap-x-2 border-t border-[#F1F4F7] bg-[#FAFBFC] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted " + cols}>
+              <div className={"vp-tr vp-judul m-hide grid gap-x-2 border-t border-[#F1F4F7] bg-[#FAFBFC] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted " + cols}>
                 <span>Warna</span>
                 <span className="text-right">Roll (Lengan Pendek)</span>
                 <span className="text-right">Roll (Lengan Panjang)</span>
@@ -164,7 +171,7 @@ function InvoiceCard({ vendorId, inv }: { vendorId: string; inv: InvoiceSub }) {
                 <span className="text-right">Manset (kg)</span>
               </div>
               {rows.map((r) => (
-                <div key={r.warna || "__none"} className={"m-stack m-grid2 grid gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F] max-md:py-2.5 " + cols}>
+                <div key={r.warna || "__none"} className={"vp-tr m-stack m-grid2 grid gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F] max-md:py-2.5 " + cols}>
                   <span className="font-medium">{r.warna || "Tanpa warna"}</span>
                   <span data-label="Roll pendek" className="text-right font-mono">{num(r.pendek)}</span>
                   <span data-label="Roll panjang" className="text-right font-mono">{num(r.panjang)}</span>
@@ -174,7 +181,7 @@ function InvoiceCard({ vendorId, inv }: { vendorId: string; inv: InvoiceSub }) {
                   <span data-label="Manset (kg)" className="text-right font-mono">{num(r.manset, true)}</span>
                 </div>
               ))}
-              <div className={"m-stack m-grid2 grid gap-x-2 border-t-2 border-[#E4E8EE] bg-[#FAFBFC] px-3 py-1.5 font-sans text-[11.5px] font-semibold text-text-primary max-md:py-2.5 " + cols}>
+              <div className={"vp-tr vp-total m-stack m-grid2 grid gap-x-2 border-t-2 border-[#E4E8EE] bg-[#FAFBFC] px-3 py-1.5 font-sans text-[11.5px] font-semibold text-text-primary max-md:py-2.5 " + cols}>
                 <span>Total</span>
                 <span data-label="Roll pendek" className="text-right font-mono">{num(sum((r) => r.pendek))}</span>
                 <span data-label="Roll panjang" className="text-right font-mono">{num(sum((r) => r.panjang))}</span>
@@ -184,6 +191,7 @@ function InvoiceCard({ vendorId, inv }: { vendorId: string; inv: InvoiceSub }) {
                 <span data-label="Manset (kg)" className="text-right font-mono">{num(sum((r) => r.manset), true)}</span>
               </div>
             </div>
+          </div>
           </div>
         );
       })()}
@@ -215,6 +223,7 @@ function fmtRoll(n: number): string {
 /** Rincian penyesuaian roll satu No. MRP (owner 2026-12-22, Konveksi Makassar): dari roll awal sampai roll saat ini, per warna·lengan, supaya jumlah roll
  *  di PO Material / Good Receive bisa dicocokkan dengan Resting dan Cutting. Roll yang ditahan atau dipindah tetap tercatat di invoice MRP pemesannya. */
 function RollAdjustCard({ row }: { row: Row }) {
+  const mrpDetails = useMrpStore((s) => s.mrpDetails);
   const adj = row.adjust;
   if (!adj) return null;
   const list = (m: Record<string, number>) =>
@@ -224,14 +233,14 @@ function RollAdjustCard({ row }: { row: Row }) {
   const cols = "grid-cols-[minmax(150px,1.6fr)_repeat(5,minmax(84px,1fr))]";
   const belumDiterima = Math.max(0, adj.saatIni - (row.rollDiterimaSaatIni ?? 0));
   return (
-    <div className="mb-2.5 overflow-hidden rounded-md border border-[#E4E8EE] bg-white max-md:hidden">
+    <div className="vp-tabel mb-2.5 overflow-hidden rounded-md border border-[#E4E8EE] bg-white max-md:hidden">
       <div className="bg-[#F2F4F7] px-3 py-1.5 font-sans text-[11px] font-medium text-text-primary">
         Penyesuaian roll {row.mrpId}
         <span className="ml-2 font-normal text-text-muted">Roll yang ditahan jadi stok atau dipindah ke MRP lain tetap tercatat di invoice MRP ini, tapi tidak lagi dihitung sebagai roll MRP ini.</span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="vp-gulir">
         <div className="min-w-[720px]">
-          <div className={"grid gap-x-2 bg-[#FAFBFC] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted " + cols}>
+          <div className={"vp-tr vp-judul grid gap-x-2 bg-[#FAFBFC] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted " + cols}>
             <span>Warna · Lengan</span>
             <span className="text-right">Roll awal</span>
             <span className="text-right">Jadi stok</span>
@@ -239,11 +248,11 @@ function RollAdjustCard({ row }: { row: Row }) {
             <span className="text-right">Ditambah dari</span>
             <span className="text-right">Roll saat ini</span>
           </div>
-          {adj.lines.map((l) => {
+          {sortByJenis(adj.lines, (l) => jenisTampilanOf(row.mrpId, l.warna, l.lengan, mrpDetails)).map((l) => {
             const keluar = l.stok + Object.values(l.pindah).reduce((s, n) => s + n, 0);
             const masuk = Object.values(l.masuk).reduce((s, n) => s + n, 0);
             return (
-              <div key={l.warna + "|" + l.lengan} className={"grid gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F] " + cols}>
+              <div key={l.warna + "|" + l.lengan} className={"vp-tr grid gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F] " + cols}>
                 <span className="font-medium">
                   {l.warna} · {l.lengan === "PANJANG" ? "Panjang" : "Pendek"}
                 </span>
@@ -255,7 +264,7 @@ function RollAdjustCard({ row }: { row: Row }) {
               </div>
             );
           })}
-          <div className={"grid gap-x-2 border-t-2 border-[#E4E8EE] bg-[#FAFBFC] px-3 py-1.5 font-sans text-[11.5px] font-semibold text-text-primary " + cols}>
+          <div className={"vp-tr vp-total grid gap-x-2 border-t-2 border-[#E4E8EE] bg-[#FAFBFC] px-3 py-1.5 font-sans text-[11.5px] font-semibold text-text-primary " + cols}>
             <span>Total {row.mrpId}</span>
             <span className="text-right font-mono">{fmtRoll(row.totalRoll)}</span>
             <span className="text-right font-mono">{adj.stok > 0 ? adj.stok : "—"}</span>
@@ -275,6 +284,9 @@ function RollAdjustCard({ row }: { row: Row }) {
 // Rincian per invoice (owner 2026-12-11): nama supplier + No. invoice supplier + status invoice itu; nomor PO tidak ditampilkan.
 function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row }) {
   const [openInvoiceId, setOpenInvoiceId] = useState<string | null>(null);
+  const mrpDetails = useMrpStore((s) => s.mrpDetails);
+  // Lencana tiap invoice selebar label terpanjang di daftar MRP ini.
+  const statusChars = Math.max(0, ...group.pos.flatMap((po) => [...(po.waitingRoll > 0 ? ["PROSES PESANAN"] : []), ...po.invoices.map((inv) => invoiceMaterialStatus(inv).label)]).map((l) => l.length));
 
   // Revisi 2026-12-21 (owner): roll yang sudah dipesan tapi belum ada nomor invoice supplier tetap tampil (kartu PROSES PESANAN), juga
   // kalau PO itu sudah punya invoice lain. Urutan kartu: dari tahap paling awal (proses pesanan) sampai paling akhir (good receive).
@@ -293,11 +305,12 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
             const waitKey = "wait-" + po.poId;
             const isOpen = openInvoiceId === waitKey;
             const warnaList = Array.from(new Set(po.waitingByColor.map((c) => c.warna)));
-            const rows = warnaList.map((warna) => {
+            const byWarna = warnaList.map((warna) => {
               const pendek = po.waitingByColor.filter((c) => c.warna === warna && c.lengan === "PENDEK").reduce((s, c) => s + c.roll, 0);
               const panjang = po.waitingByColor.filter((c) => c.warna === warna && c.lengan === "PANJANG").reduce((s, c) => s + c.roll, 0);
               return { warna, pendek, panjang, total: pendek + panjang };
             });
+            const rows = sortByJenis(byWarna, (r) => jenisTampilanOf(group.mrpId, r.warna, r.pendek > 0 ? "PENDEK" : "PANJANG", mrpDetails));
             const num = (n: number) => (n > 0 ? fmtRoll(n) : "—");
             const cols = "grid-cols-[minmax(150px,1.6fr)_repeat(3,minmax(84px,1fr))]";
             return (
@@ -309,7 +322,9 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                 >
                   {isOpen ? <ChevronDown className="h-3.5 w-3.5 flex-none text-text-muted max-md:hidden" /> : <ChevronRight className="h-3.5 w-3.5 flex-none text-text-muted max-md:hidden" />}
                   <span className="max-md:col-start-1 max-md:row-start-1">{po.supplier}</span>
-                  <StatusPill tone="warning" className="max-md:col-start-1 max-md:row-start-3 max-md:justify-self-start">PROSES PESANAN</StatusPill>
+                  <StatusPill tone="warning" className="justify-center border max-md:col-start-1 max-md:row-start-3 max-md:justify-self-start" style={lencanaSeragam(statusChars)}>
+                    PROSES PESANAN
+                  </StatusPill>
                   <span className="text-text-muted max-md:hidden">Menunggu invoice supplier</span>
                   <span className="ml-auto font-mono text-text-muted max-md:col-start-2 max-md:row-start-1">
                     {fmtRoll(po.waitingRoll)} roll{po.waitingEstPcs > 0 ? " · ≈ " + formatPcs(po.waitingEstPcs) + " pcs" : ""}
@@ -317,21 +332,29 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                 </button>
                 {isOpen && rows.length > 0 && (
                   <div className="border-t border-[#F1F4F7] px-3 py-2 max-md:hidden">
-                    <div className="overflow-hidden rounded-md border border-[#E4E8EE] bg-white">
-                      <div className={"grid gap-x-2 bg-[#FAFBFC] px-3 py-1.5 font-sans text-[10px] font-medium uppercase tracking-wider text-text-muted " + cols}>
-                        <span>Warna</span>
-                        <span className="text-right">Roll (Lengan Pendek)</span>
-                        <span className="text-right">Roll (Lengan Panjang)</span>
-                        <span className="text-right">Total Roll</span>
-                      </div>
-                      {rows.map((r) => (
-                        <div key={r.warna} className={"grid gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F] " + cols}>
-                          <span className="font-medium">{r.warna}</span>
-                          <span className="text-right font-mono">{num(r.pendek)}</span>
-                          <span className="text-right font-mono">{num(r.panjang)}</span>
-                          <span className="text-right font-mono font-semibold">{num(r.total)}</span>
+                    <div className="vp-tabel">
+                      <div className="vp-gulir">
+                        <div className={"vp-tr vp-judul grid font-sans text-[10px] uppercase tracking-wider " + cols}>
+                          <span>Warna</span>
+                          <span>Roll (Lengan Pendek)</span>
+                          <span>Roll (Lengan Panjang)</span>
+                          <span>Total Roll</span>
                         </div>
-                      ))}
+                        {rows.map((r) => (
+                          <div key={r.warna} className={"vp-tr grid font-sans text-[11.5px] text-[#31414F] " + cols}>
+                            <span className="font-medium">{r.warna}</span>
+                            <span className="font-mono">{num(r.pendek)}</span>
+                            <span className="font-mono">{num(r.panjang)}</span>
+                            <span className="font-mono font-semibold">{num(r.total)}</span>
+                          </div>
+                        ))}
+                        <div className={"vp-tr vp-total grid font-sans text-[11.5px] font-semibold " + cols}>
+                          <span>Total</span>
+                          <span className="font-mono">{num(rows.reduce((t, r) => t + r.pendek, 0))}</span>
+                          <span className="font-mono">{num(rows.reduce((t, r) => t + r.panjang, 0))}</span>
+                          <span className="font-mono">{num(rows.reduce((t, r) => t + r.total, 0))}</span>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -357,7 +380,7 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                       <span className="font-mono font-medium text-text-primary">{inv.noInvoiceVendor}</span>
                     </span>
                   )}
-                  <StatusPill tone={invoiceMaterialStatus(inv).tone} className="max-md:col-start-1 max-md:row-start-3 max-md:justify-self-start">
+                  <StatusPill tone={invoiceMaterialStatus(inv).tone} className="justify-center border max-md:col-start-1 max-md:row-start-3 max-md:justify-self-start" style={lencanaSeragam(statusChars)}>
                     {invoiceMaterialStatus(inv).label}
                   </StatusPill>
                   <span className="text-text-muted max-md:hidden">{invoiceMaterialStatus(inv).remark}</span>
@@ -369,7 +392,7 @@ function InvoiceListExpanded({ vendorId, group }: { vendorId: string; group: Row
                 </button>
                 {isOpen && (
                   <div className="border-t border-[#F1F4F7] px-3 py-2 max-md:hidden">
-                    <InvoiceCard vendorId={vendorId} inv={inv} />
+                    <InvoiceCard vendorId={vendorId} mrpId={group.mrpId} inv={inv} />
                   </div>
                 )}
               </div>
@@ -490,6 +513,9 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
 
   // Item revisi 2026-09-17: kolom sekarang di level No. MRP (bukan per PO/invoice lagi, lihat
   // catatan Row/PoRow/InvoiceSub di atas) -- rincian per PO & per invoice dipindah ke expand.
+  // Lencana status selebar status terpanjang di daftar.
+  const statusChars = Math.max(0, ...rows.map((r) => r.status.label.length));
+
   const columns: ColumnDef<Row>[] = [
     { key: "supplier", label: "Supplier", default: false, render: (r) => r.suppliers },
     // Owner 2026-12-11: jumlah roll MRP vs diterima vs diproduksi (diresting).
@@ -510,7 +536,11 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
       : []),
     { key: "rollDiproduksi", label: "Jumlah roll diproduksi", default: true, align: "right", render: (r) => r.rollDiproduksi },
     { key: "targetPcs", label: "Target produksi (pcs)", default: true, align: "right", render: (r) => (r.targetPcs > 0 ? formatPcs(r.targetPcs) + " pcs" : "—") },
-    { key: "status", label: "Status", default: true, render: (r) => <StatusPill tone={r.status.tone}>{r.status.label}</StatusPill> },
+    { key: "status", label: "Status", default: true, render: (r) => (
+      <StatusPill tone={r.status.tone} className="justify-center border" style={lencanaSeragam(statusChars)}>
+        {r.status.label}
+      </StatusPill>
+    ) },
     { key: "remark", label: "Remark", default: false, render: (r) => r.status.remark },
     { key: "poCount", label: "Jumlah PO", default: false, align: "right", render: (r) => r.poCount },
     { key: "invoiceCount", label: "Jumlah Invoice", default: false, align: "right", render: (r) => r.invoiceCount },
@@ -531,6 +561,7 @@ function PoMaterialContent({ vendorId }: { vendorId: string }) {
       <DataTable
         title="PO material tujuan saya"
         mobileCards
+        spreadAlign
         rowClassName={() => "m-grid2 vp-card vp-pop vp-pop-tap vp-mat-card"}
         columns={columns}
         rows={rows}

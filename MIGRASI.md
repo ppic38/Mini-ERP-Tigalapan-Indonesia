@@ -2335,3 +2335,9 @@ Owner: kolom paling kiri rata kiri, paling kanan rata kanan, kolom di antaranya 
 ## PO Produksi Saya: satu MRP terbuka, tabel warna bergulir + kebutuhan roll (2026-12-23, tanpa migration) [po-produksi-tabel]
 Owner: hanya satu kartu MRP yang bisa dibuka; tabel warna bisa digulir dengan judul gelap seperti tabel panel samping; kolom Kebutuhan roll (semua vendor); urutan di tab Total mengikuti urutan artikel; kolom Size dihapus.
 - `app/vendor-maklon/po-produksi/page.tsx`: `singleExpand`; `AduanDetailTree` judul + Total menempel, tinggi maksimum 460px; tab Total memakai `sortByJenis`. Rincian size tetap muncul saat baris lengan dibuka.
+
+## PO Material Saya: tabel disamakan dengan PO Produksi Saya (2026-12-23, tanpa migration) [po-material-tabel]
+Owner: tampilan dan format tabel PO Material Saya sama dengan PO Produksi Saya.
+- `app/vendor-maklon/po-material/page.tsx`: tabel utama `spreadAlign`; lencana status selebar label terpanjang + garis tepi; tabel rincian (tanggal, warna, pesanan, penyesuaian roll) berjudul gelap bergaris, bergulir, warna urut artikel; tabel pesanan mendapat baris Total. Di HP tampilan kartu tetap.
+- `app/globals.css`: kelas `.vp-tabel`, `.vp-tr`, `.vp-judul`, `.vp-total`, `.vp-gulir`.
+- `components/ui/status-pill.tsx`: `lencanaSeragam()` (dipakai juga PO Produksi Saya).

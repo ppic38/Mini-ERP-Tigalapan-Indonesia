@@ -9,7 +9,7 @@ import { exportVendorSheetTemplate } from "@/lib/mrp/exportVendorSheetTemplate";
 import { isSheetSyncVendor } from "@/lib/mrp/vendorSheet";
 import { SheetLinkCell, SheetLinkDialog, SheetStatusLegend, SheetSyncAllButton, useSheetLinks } from "@/components/vendor-maklon/sheet-sync-card";
 import { AppShell } from "@/components/shell/app-shell";
-import { StatusPill, type PillTone } from "@/components/ui/status-pill";
+import { lencanaSeragam, StatusPill, type PillTone } from "@/components/ui/status-pill";
 import { DataTable, type ColumnDef } from "@/components/mrp/data-table";
 import { VendorAuthGuard } from "@/components/mrp/vendor-auth-guard";
 import { useMrpStore } from "@/lib/mrp/store";
@@ -397,11 +397,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
         // Tahap bahan -> PRODUCTION -> SELESAI (Close PO), lihat vendorPoStatusBadge.
         const badge = vendorPoStatusBadge(p, vendorInvoices, materialPOs, invoices);
         return (
-          <StatusPill
-            tone={badge.tone}
-            className="justify-center border"
-            style={{ minWidth: `calc(${statusChars}ch + ${statusChars * 0.02}em + 20px)`, borderColor: "color-mix(in srgb, currentColor 35%, transparent)" }}
-          >
+          <StatusPill tone={badge.tone} className="justify-center border" style={lencanaSeragam(statusChars)}>
             {badge.label}
           </StatusPill>
         );

@@ -28,3 +28,9 @@ export function StatusPill({ tone, children, className, style }: { tone: PillTon
     </span>
   );
 }
+
+/** Lencana selebar sama dengan garis tepi tipis (owner 2026-12-23): `chars` = jumlah huruf label terpanjang di daftarnya.
+ *  Pakai bersama className "justify-center border"; font lencana mono, jadi 1ch = 1 huruf. */
+export function lencanaSeragam(chars: number): React.CSSProperties {
+  return { minWidth: `calc(${chars}ch + ${chars * 0.02}em + 20px)`, borderColor: "color-mix(in srgb, currentColor 35%, transparent)" };
+}
