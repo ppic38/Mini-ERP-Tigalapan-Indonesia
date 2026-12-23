@@ -2347,3 +2347,6 @@ Owner: kartu daftar putih dengan pembatas "|", "No. Invoice" jadi "No Faktur", e
 - `app/vendor-maklon/po-material/page.tsx`: hitungan estimasi pcs dibuang; tabel rincian kembali ke versi sebelumnya (tabel utama dan lencana tetap).
 - `app/globals.css`: kelas `.vp-tabel` dkk dicabut.
 
+## Portal Vendor Produksi: sub judul halaman disembunyikan (2026-12-23, tanpa migration) [vendor-tanpa-subjudul]
+Owner: teks di bawah judul halaman dihilangkan di semua halaman vendor produksi.
+- `components/shell/app-shell.tsx`: `subtitle` tidak dirender untuk `role="vendorMaklon"`; modul lain tidak berubah.
