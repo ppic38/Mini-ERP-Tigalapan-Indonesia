@@ -5,7 +5,7 @@ import { Fragment, useMemo, useState } from "react";
 import { ColumnMenu, useColumnVisibility } from "@/components/ui/column-menu";
 import { Info, ChevronRight, Lock, Pencil, TriangleAlert } from "lucide-react";
 import { NumberInput } from "@/components/mrp/number-input";
-import { StatusPill } from "@/components/ui/status-pill";
+import { StatusPill, lencanaSeragam } from "@/components/ui/status-pill";
 import { RollTargetNote } from "@/components/mrp/roll-target-note";
 import { RollDetailModal } from "@/components/mrp/roll-detail-modal";
 import { estimateRollTarget } from "@/lib/mrp/rollTarget";
@@ -1442,7 +1442,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
               <>
             <div className="md:sticky md:top-0 md:z-10 md:bg-surface-card">
               <div
-                className="m-hide grid gap-x-5 border-b border-border-subtle px-4 py-[10px] font-sans text-[10.5px] font-semibold uppercase tracking-wider text-text-muted"
+                className="m-hide grid gap-x-5 border-b-2 border-accent-blue bg-info-bg px-4 py-[9px] font-sans text-[10.5px] font-medium uppercase tracking-wider text-info-fg"
                 style={{ gridTemplateColumns: sessionGrid, minWidth: sessionMinW }}
               >
                 {visibleSessionCols.map((c) => (
@@ -1542,7 +1542,7 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                         </span>
                       ) : (
                         <Button onClick={() => openCuttingGroupModal(g.key)} variant="primary" size="xs" className="max-md:min-h-10 max-md:w-full max-md:rounded-full max-md:text-[12.5px]">
-                          {anyMissingCuttingAt ? "Input hasil" : "Perbaiki hasil"}
+                          {anyMissingCuttingAt ? "Input Hasil Cutting" : "Perbaiki Hasil Cutting"}
                         </Button>
                       )}
                       {durasiKurang && (
@@ -1570,13 +1570,13 @@ export function ProductionCuttingTab({ vendorId }: { vendorId: string }) {
                       )}
                       {groupYieldPct !== null && (
                         <span className="md:hidden">
-                          <StatusPill tone={groupYieldAlert ? "danger" : "success"}>{groupYieldPct.toFixed(1)}%</StatusPill>
+                          <StatusPill tone={groupYieldAlert ? "danger" : "success"} className="justify-center border" style={lencanaSeragam(6)}>{groupYieldPct.toFixed(1)}%</StatusPill>
                         </span>
                       )}
                     </span>
                     <span className={"text-center max-md:hidden" + hideCol("hasil")}>
                       {groupYieldPct !== null ? (
-                        <StatusPill tone={groupYieldAlert ? "danger" : "success"}>{groupYieldPct.toFixed(1)}%</StatusPill>
+                        <StatusPill tone={groupYieldAlert ? "danger" : "success"} className="justify-center border" style={lencanaSeragam(6)}>{groupYieldPct.toFixed(1)}%</StatusPill>
                       ) : (
                         <span className="text-text-muted">–</span>
                       )}
