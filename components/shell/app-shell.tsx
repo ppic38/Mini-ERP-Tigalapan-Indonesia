@@ -435,10 +435,8 @@ export function AppShell({
                 }
               : role === "vendorMaklon"
                 ? () => {
-                    // Kembali ke tempat vendor ini login: panel login di halaman utama, atau halaman login vendor.
-                    const origin = useVendorAuthStore.getState().loginOrigin;
                     logoutVendor();
-                    router.push(origin === "chooser" ? "/?masuk=vendor" : "/vendor-maklon/login");
+                    router.push("/?masuk=vendor");
                   }
                 : undefined
           }

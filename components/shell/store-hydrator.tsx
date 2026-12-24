@@ -56,14 +56,14 @@ const MAX_VERSION_CHECK_INTERVAL_MS = 600_000;
  *  tiap action memanggil refresh() setelah sukses) TETAP langsung ter-refresh seketika, tidak
  *  menunggu poll.
  *
- *  Di halaman publik (mis. "/" atau "/vendor-maklon/login") belum tentu ada sesi login -- error
+ *  Di halaman publik (mis. "/") belum tentu ada sesi login -- error
  *  "Unauthorized" dari getFlowSnapshotAction di situ SENGAJA ditelan diam-diam, bukan bug. */
 // Halaman login publik: TIDAK memuat snapshot di sini. Dulu snapshot 4-5 MB ikut diambil di halaman login kalau browser
 // masih punya cookie sesi modul lain (mis. tab lain sudah login), dan karena Server Action satu browser berjalan satu
 // per satu, klik "Masuk" ikut antre di belakangnya (terasa seperti login macet di "Memeriksa..."). Login sukses sudah
 // memicu refresh() sendiri (lib/internal-auth-store.ts, lib/mrp/vendor-auth-store.ts); effect di bawah juga langsung
 // mengambil data begitu pengguna pindah ke halaman non-publik tanpa lewat login (mis. tautan "kembali ke modul").
-const PUBLIC_HYDRATE_SKIP = ["/", "/vendor-maklon/login"];
+const PUBLIC_HYDRATE_SKIP = ["/"];
 
 export function StoreHydrator() {
   const pathname = usePathname();

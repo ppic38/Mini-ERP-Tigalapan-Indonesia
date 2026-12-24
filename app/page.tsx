@@ -51,13 +51,12 @@ export default function LoginPage() {
   const login = useInternalAuthStore((s) => s.login);
   const loginByUsername = useInternalAuthStore((s) => s.loginByUsername);
   const logoutVendor = useVendorAuthStore((s) => s.logout);
-  const setLoginOrigin = useVendorAuthStore((s) => s.setLoginOrigin);
   const router = useRouter();
 
   // Revisi 2026-12-09 (owner: login seperti kartu dua panel -- gambar di satu sisi, form di sisi lain -- dan
   // panelnya bergeser saat pindah antara "Tigalapan Team" dan "Vendor Produksi"). Logika login TIDAK diubah:
   // tim internal memakai login()/loginUser() (username opsional + password, lihat catatan migration 0060 & 0094),
-  // vendor memakai VendorLoginForm yang sama seperti /vendor-maklon/login.
+  // vendor memakai VendorLoginForm.
   const [mode, setMode] = useState<Mode>("team");
   // Login utama = Username + Password; server yang menentukan modul mana saja yang boleh dimasuki akun itu
   // (modul induk + tambahan dari Sysadmin), dan pindah modul dilakukan dari sidebar tanpa login ulang.
@@ -75,7 +74,7 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  // Logout vendor yang tadinya login dari halaman ini kembali dengan mode vendor sudah terbuka (?masuk=vendor).
+  // Logout vendor, sesi habis, dan alamat login vendor yang lama datang ke sini dengan ?masuk=vendor: mode vendor langsung terbuka.
   useEffect(() => {
     if (!mounted || typeof window === "undefined") return;
     if (new URLSearchParams(window.location.search).get("masuk") !== "vendor") return;
@@ -306,7 +305,6 @@ export default function LoginPage() {
                     variant="card"
                     autoFocus={false}
                     onSuccess={() => {
-                      setLoginOrigin("chooser");
                       router.push("/vendor-maklon/po-produksi");
                     }}
                   />

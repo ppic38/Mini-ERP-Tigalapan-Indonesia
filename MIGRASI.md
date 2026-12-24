@@ -2395,3 +2395,6 @@ Owner: tombol lampiran resi diklik tetapi tidak muncul tab baru. Celah di `viewA
 
 ## Lampiran tampil di halaman kalau tab baru diblokir (2026-12-24, tanpa migration) [lampiran-halaman]
 Owner: pop-up untuk situs ERP sudah diizinkan di Chrome tetapi tab lampiran tetap diblokir (dugaan ekstensi). Cadangan "unduh + pesan" dari [lampiran-blokir] diganti: `showFilesInPage` (`lib/mrp/clientFiles.ts`) menampilkan lampiran dalam kotak di halaman ERP (isi sama dengan tab preview), ditutup dengan Tutup / Escape / klik latar. Dipakai lampiran resi, bukti bayar, lampiran invoice, bukti denda/temuan, dan lampiran perubahan MRP. Kalau tab baru tidak diblokir, perilaku tidak berubah. Diuji: tsc, eslint, dan di Edge headless dengan gambar contoh (window.open dibuat gagal); PDF di dalam kotak belum diuji.
+
+## Login vendor hanya di halaman utama (2026-12-24, tanpa migration) [login-satu-pintu]
+Owner: halaman `/vendor-maklon/login` masih muncul padahal login sudah pindah ke halaman utama. Halaman itu dihapus; sesi habis, Logout, penjaga halaman vendor, dan proxy sekarang menuju `/?masuk=vendor`. Alamat lama dialihkan di `proxy.ts` (ada sesi vendor: ke halaman kerjanya). `loginOrigin` di vendor-auth-store dihapus. Diuji: tsc, eslint, pengalihan di server lokal; login vendor sungguhan belum dicoba.

@@ -186,8 +186,8 @@ function guardAction<Args extends unknown[], R>(
         if (!redirectingForAuthError) {
           redirectingForAuthError = true;
           await alertDialog({ title: "Sesi berakhir", message: "Sesi login Anda sudah tidak valid/kedaluwarsa. Anda akan diarahkan ke halaman login ulang.", tone: "danger" });
-          // Portal vendor punya halaman login sendiri; modul internal memakai halaman pilih modul ("/").
-          window.location.href = window.location.pathname.startsWith("/vendor-maklon") ? "/vendor-maklon/login" : "/";
+          // Semua login di halaman utama; dari portal vendor langsung dibuka panel Vendor Produksi.
+          window.location.href = window.location.pathname.startsWith("/vendor-maklon") ? "/?masuk=vendor" : "/";
         }
         return undefined as R;
       }

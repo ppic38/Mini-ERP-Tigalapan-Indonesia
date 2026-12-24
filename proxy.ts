@@ -36,7 +36,7 @@ const INTERNAL_ROLE_PREFIXES: [prefix: string, role: InternalRole][] = [
 
 // Logo kop PO (public/tigalapan-logo-kop.png) dimuat browser untuk dicetak ke PDF -- tanpa pengecualian ini
 // proxy mengalihkan requestnya ke "/" (HTML, bukan gambar) sehingga logo tidak pernah muncul di PO.
-const PUBLIC_PATHS = ["/", "/vendor-maklon/login", "/gate-to-gate", "/tigalapan-logo-kop.png"];
+const PUBLIC_PATHS = ["/", "/gate-to-gate", "/tigalapan-logo-kop.png"];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -50,6 +50,12 @@ export async function proxy(request: NextRequest) {
   const session = await readSession(request.cookies);
 
   if (pathname.startsWith("/vendor-maklon")) {
+    // Halaman login vendor yang lama sudah tidak ada (owner 2026-12-24): login hanya di halaman utama. Alamat lamanya
+    // dialihkan supaya bookmark/pintasan lama tetap jalan; yang masih punya sesi langsung ke halaman kerjanya.
+    if (pathname === "/vendor-maklon/login") {
+      const home = session.vendorActor ? firstAllowedVendorUrl(session.vendorActor.allowedPages) : "/vendor-maklon/po-produksi";
+      return NextResponse.redirect(new URL(session.vendorId ? home : "/?masuk=vendor", request.url));
+    }
     // Revisi 2026-09-30 (owner: Sysadmin ikut melihat & mengoreksi Vendor Produksi): Sysadmin boleh
     // membuka halaman portal vendor tanpa login vendor (vendor yang dilihat dipilih di sisi klien,
     // lihat VendorAuthGuard). Hanya akses LIHAT -- Server Action vendor memakai requireVendorSession
@@ -62,7 +68,7 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(new URL("/sysadmin/accounts", request.url));
       // return NextResponse.next();
     }
-    if (!session.vendorId) return NextResponse.redirect(new URL("/vendor-maklon/login", request.url));
+    if (!session.vendorId) return NextResponse.redirect(new URL("/?masuk=vendor", request.url));
     // Akun anggota tim (migration 0057, owner 2026-09-27: "tim cutting, tim finish good,
     // packing") -- dibatasi ke halaman yang diizinkan saja, DAN tidak boleh membuka "Tim Saya"
     // (kelola akun lain) sama sekali walau kebetulan ada di allowedPages. Akun UTAMA vendor

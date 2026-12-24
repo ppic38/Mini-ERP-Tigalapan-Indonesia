@@ -4,8 +4,7 @@ import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
 
-/** Form login Vendor Produksi -- dipakai bersama oleh halaman /vendor-maklon/login dan panel login yang
- *  membesar dari kartu "Vendor Produksi" di halaman pilih modul (app/page.tsx).
+/** Form login Vendor Produksi, dipakai panel "Vendor Produksi" di halaman login utama (app/page.tsx).
  *
  *  SATU form rata (revisi 2026-09-29): "Username" (nama vendor untuk akun utama, atau username anggota tim) +
  *  Password. Server yang menentukan jenis akunnya -- dicoba login() dulu (akun utama), kalau gagal baru
