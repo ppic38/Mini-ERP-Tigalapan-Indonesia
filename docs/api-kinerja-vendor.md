@@ -16,6 +16,10 @@ Parameter opsional:
 | `mrp` | `mrp=W47` | Satu MRP saja |
 | `vendor` | `vendor=BAYU` | Satu vendor (kode atau nama) |
 | `format` | `format=csv` | CSV, satu baris per MRP x vendor. Tanpa ini: JSON |
+| `per` | `per=mrp` | CSV satu baris per MRP (semua vendor digabung) |
+| `desimal` | `desimal=koma` | CSV untuk Excel / Sheets berbahasa Indonesia (pemisah `;`, desimal `,`) |
+
+JSON selalu berisi ketiganya: `ringkasan_mrp`, `ringkasan_vendor`, dan `baris` (MRP x vendor). Contoh cek satu MRP: `?mrp=W47`.
 
 Data diperbarui paling lama tiap 10 menit, jadi menarik lebih sering dari itu tidak ada gunanya.
 
@@ -24,7 +28,7 @@ Jawaban: `401` kunci salah, `503` API belum diaktifkan, `500` gagal membaca data
 ## Excel (Power Query)
 
 1. Data > Get Data > From Other Sources > From Web > **Advanced**.
-2. URL: `https://mini-erp-tigalapan.vercel.app/api/v1/kinerja-vendor?format=csv`
+2. URL: `https://mini-erp-tigalapan.vercel.app/api/v1/kinerja-vendor?format=csv&desimal=koma` (tambahkan `&per=mrp` untuk total per MRP). Excel berbahasa Inggris: hapus `&desimal=koma`.
 3. HTTP request header: nama `Authorization`, nilai `Bearer <kunci Anda>`.
 4. OK, pilih **Anonymous** kalau ditanya cara masuk, lalu Load. Untuk memperbarui: Data > Refresh All.
 
@@ -35,10 +39,11 @@ Extensions > Apps Script, tempel, simpan kunci di Project Settings > Script prop
 ```js
 function tarik() {
   const kunci = PropertiesService.getScriptProperties().getProperty("KUNCI");
-  const csv = UrlFetchApp.fetch("https://mini-erp-tigalapan.vercel.app/api/v1/kinerja-vendor?format=csv", {
+  // desimal=koma untuk spreadsheet berlokal Indonesia; kalau lokalnya Inggris, hapus parameter itu dan ";" di parseCsv.
+  const csv = UrlFetchApp.fetch("https://mini-erp-tigalapan.vercel.app/api/v1/kinerja-vendor?format=csv&desimal=koma", {
     headers: { Authorization: "Bearer " + kunci },
   }).getContentText();
-  const data = Utilities.parseCsv(csv);
+  const data = Utilities.parseCsv(csv, ";");
   const sheet = SpreadsheetApp.getActive().getSheetByName("kinerja") || SpreadsheetApp.getActive().insertSheet("kinerja");
   sheet.clearContents();
   sheet.getRange(1, 1, data.length, data[0].length).setValues(data);

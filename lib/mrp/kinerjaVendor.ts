@@ -43,6 +43,22 @@ export type KinerjaBaris = {
   output_vs_kapasitas_persen: number | null;
 };
 
+export type KinerjaMrp = {
+  mrp: string;
+  jumlah_vendor: number;
+  qty_po: number;
+  target_roll_dicutting: number;
+  hasil_cutting: number;
+  finish_good: number;
+  reject: number;
+  rework: number;
+  yield_cutting_persen: number | null;
+  yield_fg_persen: number | null;
+  reject_rate_persen: number | null;
+  persen_tepat_waktu: number | null;
+  produksi_selesai: boolean;
+};
+
 export type KinerjaRingkasan = {
   vendor_id: string;
   vendor: string;
@@ -191,8 +207,50 @@ export function ringkasPerVendor(data: BarisDanMentah[]): KinerjaRingkasan[] {
   }).sort((a, b) => a.vendor.localeCompare(b.vendor, "id-ID", { numeric: true }));
 }
 
-/** Satu baris per MRP x vendor, pemisah koma (Excel / Google Sheets). */
-export function kinerjaKeCsv(rows: KinerjaBaris[]): string {
+/** Total per MRP (semua vendor digabung). Persen dihitung dari jumlah pcs, bukan rata-rata persen vendor. */
+export function ringkasPerMrp(data: BarisDanMentah[]): KinerjaMrp[] {
+  const perMrp = new Map<string, BarisDanMentah[]>();
+  for (const d of data) perMrp.set(d.baris.mrp, [...(perMrp.get(d.baris.mrp) ?? []), d]);
+  return Array.from(perMrp, ([mrp, list]) => {
+    const total = (f: (d: BarisDanMentah) => number) => list.reduce((a, d) => a + f(d), 0);
+    const fg = total((d) => d.baris.finish_good);
+    const reject = total((d) => d.baris.reject);
+    const tepat = total((d) => d.baris.on_time.tepat_waktu);
+    return {
+      mrp,
+      jumlah_vendor: list.length,
+      qty_po: total((d) => d.baris.qty_po),
+      target_roll_dicutting: total((d) => d.baris.target_roll_dicutting),
+      hasil_cutting: total((d) => d.baris.hasil_cutting),
+      finish_good: fg,
+      reject,
+      rework: total((d) => d.baris.rework),
+      yield_cutting_persen: persen(total((d) => d.baris.hasil_cutting), total((d) => d.baris.target_roll_dicutting)),
+      yield_fg_persen: persen(total((d) => d.mentah.fgRollDitutup), total((d) => d.mentah.cuttingRollDitutup)),
+      reject_rate_persen: persen(reject, fg + reject),
+      persen_tepat_waktu: persen(tepat, tepat + total((d) => d.baris.on_time.terlambat)),
+      produksi_selesai: list.every((d) => d.baris.produksi_selesai),
+    };
+  });
+}
+
+/** `desimalKoma` = untuk Excel / Google Sheets berbahasa Indonesia: pemisah kolom titik koma, desimal koma (kalau tidak, 99.5 terbaca 995). */
+function keCsv(rows: Record<string, unknown>[], desimalKoma: boolean): string {
+  if (rows.length === 0) return "";
+  const pemisah = desimalKoma ? ";" : ",";
+  const kolom = Object.keys(rows[0]);
+  const sel = (v: unknown) => {
+    if (v == null) return "";
+    // Teks yang diawali = + - @ dibaca spreadsheet sebagai rumus.
+    let s = typeof v === "string" && /^[=+\-@]/.test(v) ? "'" + v : String(v);
+    if (desimalKoma && typeof v === "number") s = s.replace(".", ",");
+    return s.includes(pemisah) || /["\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return [kolom.join(pemisah), ...rows.map((r) => kolom.map((k) => sel(r[k])).join(pemisah))].join("\r\n");
+}
+
+/** Satu baris per MRP x vendor. */
+export function kinerjaKeCsv(rows: KinerjaBaris[], desimalKoma: boolean): string {
   const datar = rows.map(({ on_time, ...r }) => ({
     ...r,
     grup_dinilai: on_time.grup,
@@ -203,15 +261,12 @@ export function kinerjaKeCsv(rows: KinerjaBaris[]): string {
     grup_selesai_tanpa_tanggal: on_time.selesai_tanpa_tanggal,
     persen_tepat_waktu: on_time.persen_tepat_waktu,
   }));
-  if (datar.length === 0) return "";
-  const kolom = Object.keys(datar[0]) as (keyof (typeof datar)[number])[];
-  const sel = (v: unknown) => {
-    if (v == null) return "";
-    // Teks yang diawali = + - @ dibaca spreadsheet sebagai rumus.
-    const s = typeof v === "string" && /^[=+\-@]/.test(v) ? "'" + v : String(v);
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  return [kolom.join(","), ...datar.map((r) => kolom.map((k) => sel(r[k])).join(","))].join("\r\n");
+  return keCsv(datar, desimalKoma);
+}
+
+/** Satu baris per MRP. */
+export function mrpKeCsv(rows: KinerjaMrp[], desimalKoma: boolean): string {
+  return keCsv(rows, desimalKoma);
 }
 
 /** Hari ini menurut waktu Indonesia Barat (server Vercel berjalan di UTC). */
