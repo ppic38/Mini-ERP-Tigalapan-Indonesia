@@ -3,7 +3,7 @@ import { persist } from "zustand/middleware";
 import type { InternalRole } from "./internal-auth";
 import type { ModulePerms } from "./auth/perms";
 import { loginInternalAction, loginInternalByUsernameAction, loginInternalUserAction, logoutInternalAction } from "./auth/actions";
-import { useMrpStore } from "./mrp/store";
+import { registerSnapshotVendorScope, useMrpStore } from "./mrp/store";
 
 // Revisi 2026-09-29 (migration 0060, owner: "procurement ternyata ada dua orang, fulan dan fulin
 // ... biar tau siapa PIC-nya") -- `actors` menyimpan identitas anggota tim PER ROLE kalau login
@@ -128,3 +128,5 @@ export const useInternalAuthStore = create<InternalAuthState>()(
     { name: "internal-auth-v1" }
   )
 );
+
+registerSnapshotVendorScope(() => useInternalAuthStore.getState().activeIdentity === "vendor");

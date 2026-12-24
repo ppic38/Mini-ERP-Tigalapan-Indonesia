@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { loginVendorAction, loginVendorUserAction, logoutVendorAction } from "../auth/actions";
+import { loginVendorAction, loginVendorUserAction, logoutVendorAction, openVendorAsSupervisorAction } from "../auth/actions";
 import { useMrpStore, markIntentionalLogout, clearIntentionalLogout } from "./store";
 import { useInternalAuthStore } from "../internal-auth-store";
 
@@ -23,6 +23,12 @@ export type VendorActorInfo = { username: string; name: string; allowedPages: st
 type VendorAuthState = {
   loggedInVendorId: string | null;
   actor: VendorActorInfo | null;
+  /** Portal vendor ini dibuka akun INTERNAL sebagai pengawas (migration 0107): `null` = bukan pengawas (vendor sendiri),
+   *  `{ canWrite: false }` = hanya Read (tombol aksi disembunyikan; server menolak semua aksi). Hanya untuk tampilan. */
+  supervisor: { canWrite: boolean } | null;
+  setSupervisorCanWrite: (canWrite: boolean) => void;
+  /** Buka portal vendor sebagai pengawas (hak dicek server dari akun bernama yang sedang login). */
+  openAsSupervisor: (vendorId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   /** Login akun UTAMA berbasis ketik nama vendor (bukan dropdown/select) — `nameOrId`
    *  dicocokkan case-insensitive ke `name` ATAU kode vendor di server (lihat loginVendorAction). */
   login: (nameOrId: string, password: string) => Promise<boolean>;
@@ -36,11 +42,22 @@ export const useVendorAuthStore = create<VendorAuthState>()(
     (set) => ({
       loggedInVendorId: null,
       actor: null,
+      supervisor: null,
+      setSupervisorCanWrite: (canWrite) => set((st) => (st.supervisor ? { supervisor: { canWrite } } : st)),
+      openAsSupervisor: async (vendorId) => {
+        const result = await openVendorAsSupervisorAction(vendorId);
+        if (!result.ok) return { ok: false, error: result.error };
+        clearIntentionalLogout();
+        set({ loggedInVendorId: result.vendorId ?? null, actor: result.actor ?? null, supervisor: { canWrite: result.canWrite === true } });
+        useInternalAuthStore.getState().setActiveIdentity("vendor");
+        void useMrpStore.getState().refresh();
+        return { ok: true };
+      },
       login: async (nameOrId, password) => {
         const result = await loginVendorAction(nameOrId, password);
         if (!result.ok) return false;
         clearIntentionalLogout();
-        set({ loggedInVendorId: result.vendorId ?? null, actor: null });
+        set({ loggedInVendorId: result.vendorId ?? null, actor: null, supervisor: null });
         // Login vendor = identitas aktif di browser ini pindah ke vendor (lihat ActiveIdentity di
         // lib/internal-auth-store.ts) -- supaya sesi Sysadmin yang lupa di-logout tidak membuat portal
         // vendor tampil sebagai Sysadmin.
@@ -54,7 +71,7 @@ export const useVendorAuthStore = create<VendorAuthState>()(
         const result = await loginVendorUserAction(username, password);
         if (!result.ok) return false;
         clearIntentionalLogout();
-        set({ loggedInVendorId: result.vendorId ?? null, actor: result.actor ?? null });
+        set({ loggedInVendorId: result.vendorId ?? null, actor: result.actor ?? null, supervisor: null });
         useInternalAuthStore.getState().setActiveIdentity("vendor");
         void useMrpStore.getState().refresh();
         return true;
@@ -62,7 +79,7 @@ export const useVendorAuthStore = create<VendorAuthState>()(
       logout: () => {
         markIntentionalLogout();
         void logoutVendorAction();
-        set({ loggedInVendorId: null, actor: null });
+        set({ loggedInVendorId: null, actor: null, supervisor: null });
         const internal = useInternalAuthStore.getState();
         if (internal.activeIdentity === "vendor") internal.setActiveIdentity(null);
       },

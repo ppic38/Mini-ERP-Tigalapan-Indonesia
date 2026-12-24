@@ -209,7 +209,15 @@ async function requireVendorSession(): Promise<string> {
   if (forced) return forced.vendorId;
   const session = await requireSession();
   if (!session.vendorId) throw vendorOnlyError(session);
+  assertSupervisorMayWrite(session.vendorActor);
   return session.vendorId;
+}
+
+/** Pengawas vendor (akun internal yang membuka portal vendor, migration 0107) dengan akses Read saja tidak boleh menjalankan aksi vendor apa pun. */
+function assertSupervisorMayWrite(actor: { supervisor?: { canWrite: boolean } } | null): void {
+  if (actor?.supervisor && !actor.supervisor.canWrite) {
+    throw new Error("Forbidden: akses Anda ke vendor ini hanya Read (melihat). Minta Sysadmin memberi akses Write kalau perlu mengerjakan aksi.");
+  }
 }
 
 /** Sama seperti requireVendorSession, TAPI juga mengembalikan identitas anggota tim yang login
@@ -223,7 +231,12 @@ async function requireVendorSessionWithActor(): Promise<{ vendorId: string; vend
   if (forced) return { vendorId: forced.vendorId, vendorUserId: null, actorName: forced.actorName, actorLabel: forced.actorLabel };
   const session = await requireSession();
   if (!session.vendorId) throw vendorOnlyError(session);
+  assertSupervisorMayWrite(session.vendorActor);
   // `actorLabel` = teks yang disematkan di baris data (migration 0078) supaya daftar di portal vendor bisa menampilkan "oleh siapa".
+  if (session.vendorActor?.supervisor) {
+    // Pengawas bukan baris vendor_users: tanpa id anggota tim, tapi namanya tetap tercatat sebagai pelaku.
+    return { vendorId: session.vendorId, vendorUserId: null, actorName: session.vendorActor.name, actorLabel: `${session.vendorActor.name} (@${session.vendorActor.username}, pengawas)` };
+  }
   if (session.vendorActor) {
     return { vendorId: session.vendorId, vendorUserId: session.vendorActor.vendorUserId, actorName: session.vendorActor.name, actorLabel: `${session.vendorActor.name} (@${session.vendorActor.username})` };
   }
@@ -8889,16 +8902,18 @@ export type FlowSnapshotPayload = Partial<FlowState> & {
 
 /** `clientSliceTokens` = penanda isi bagian yang SUDAH dipegang browser dan belum diubah lokal (lihat store.refresh). Tanpa itu (muat pertama, login, muat ulang paksa)
  *  semua bagian dikirim penuh. Bagian yang isinya sama dengan penanda browser tidak dikirim; browser mempertahankan objek lamanya. */
-export async function getFlowSnapshotAction(clientMasterVersion?: number | null, clientSliceTokens?: SliceTokens | null): Promise<FlowSnapshotPayload> {
-  const payload = await buildFlowSnapshotPayload(clientMasterVersion);
+export async function getFlowSnapshotAction(clientMasterVersion?: number | null, clientSliceTokens?: SliceTokens | null, asVendor?: boolean): Promise<FlowSnapshotPayload> {
+  const payload = await buildFlowSnapshotPayload(clientMasterVersion, asVendor);
   const { dataVersion, masterVersion, weightTolerancePct, ...state } = payload;
   const { changed, tokens } = diffSlices(state as Record<string, unknown>, clientSliceTokens);
   return { ...(changed as Partial<FlowState>), dataVersion, masterVersion, weightTolerancePct, sliceTokens: tokens };
 }
 
-async function buildFlowSnapshotPayload(clientMasterVersion?: number | null): Promise<Omit<FlowSnapshotPayload, "sliceTokens">> {
+async function buildFlowSnapshotPayload(clientMasterVersion?: number | null, asVendor?: boolean): Promise<Omit<FlowSnapshotPayload, "sliceTokens">> {
   const session = await requireSession();
-  const vendorOnly = !!session.vendorId && session.internalRoles.length === 0;
+  // `asVendor` (browser sedang menampilkan portal vendor): pengawas vendor (akun internal, migration 0107) yang membuka portal vendor
+  // menerima data seperti vendor itu sendiri -- dipotong ke vendor tersebut, tanpa tabel harga. Hanya dihormati untuk sesi pengawas; parameter ini hanya bisa MENGURANGI data.
+  const vendorOnly = !!session.vendorId && (session.internalRoles.length === 0 || (asVendor === true && !!session.vendorActor?.supervisor));
   // Versi dibaca SEBELUM snapshot: kalau ada tulisan di sela-selanya, versi yang tersimpan di client
   // lebih lama dari data sebenarnya -> pengecekan berikutnya melihat "berubah" dan refetch (aman).
   const dataVersion = await readDataVersion();

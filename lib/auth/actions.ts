@@ -6,6 +6,7 @@ import { supabaseServer } from "../supabase/server";
 import { createInternalSessionToken, createVendorSessionToken, sessionCookieOptions, INTERNAL_SESSION_COOKIE, VENDOR_SESSION_COOKIE, readSession, requireSession } from "./session";
 import { INTERNAL_ACCOUNTS, type InternalRole } from "../internal-auth";
 import { FULL_PERMS, permsFromRow, type ModulePerms } from "./perms";
+import { VALID_VENDOR_PAGES } from "../mrp/vendorPages";
 
 type ModulePermsMap = Partial<Record<InternalRole, ModulePerms>>;
 
@@ -190,6 +191,9 @@ async function issueNamedSession(match: { id: string; username: string; name: st
   ];
   const token = await createInternalSessionToken(roles, actors);
   cookieStore.set(INTERNAL_SESSION_COOKIE, token, sessionCookieOptions);
+  // Portal vendor yang dibuka sebagai pengawas oleh akun LAIN tidak ikut terbawa ke akun yang baru login.
+  const sup = existing.vendorActor?.supervisor;
+  if (sup && sup.internalUserId !== match.id) cookieStore.delete(VENDOR_SESSION_COOKIE);
   return granted;
 }
 
@@ -275,6 +279,8 @@ export async function logoutInternalAction(role: InternalRole): Promise<void> {
   const leaving = new Set<InternalRole>([role, ...existing.internalActors.filter((a) => userId && a.internalUserId === userId).map((a) => a.role)]);
   const remaining = existing.internalRoles.filter((r) => !leaving.has(r));
   const remainingActors = existing.internalActors.filter((a) => !leaving.has(a.role));
+  // Keluar dari akun yang sedang membuka portal vendor sebagai pengawas = portal vendor itu ikut tertutup.
+  if (userId && existing.vendorActor?.supervisor?.internalUserId === userId) cookieStore.delete(VENDOR_SESSION_COOKIE);
   if (remaining.length === 0) {
     cookieStore.delete(INTERNAL_SESSION_COOKIE);
   } else {
@@ -285,4 +291,81 @@ export async function logoutInternalAction(role: InternalRole): Promise<void> {
 /** Logout vendor -- cookie terpisah, tidak menyentuh sesi role internal manapun. */
 export async function logoutVendorAction(): Promise<void> {
   (await cookies()).delete(VENDOR_SESSION_COOKIE);
+}
+
+// =========================================================================
+// Pemberi akses & pengawas vendor (migration 0107, owner 2026-12-24)
+// =========================================================================
+
+export type MyVendorAccess = { vendorId: string; vendorName: string; canWrite: boolean };
+export type MyAccessInfo = { canGrantAccess: boolean; vendors: MyVendorAccess[] };
+
+/** Akun bernama yang sedang login di browser ini (dari cookie sesi), atau null (login lewat password master/modul). */
+async function currentNamedUser(): Promise<{ id: string; username: string; name: string } | null> {
+  const session = await requireSession();
+  const actor = session.internalActors[0];
+  return actor ? { id: actor.internalUserId, username: actor.username, name: actor.name } : null;
+}
+
+/** Hak tambahan akun yang sedang login: boleh mengatur akses akun lain, dan portal vendor mana yang boleh dibuka sebagai pengawas.
+ *  Hanya untuk tampilan menu; penjaga sebenarnya di server (aksi pemberi akses / openVendorAsSupervisorAction). Galat (mis. migration 0107 belum
+ *  dijalankan) = tidak ada hak tambahan. */
+export async function getMyAccessInfoAction(): Promise<MyAccessInfo> {
+  const none: MyAccessInfo = { canGrantAccess: false, vendors: [] };
+  try {
+    const who = await currentNamedUser();
+    if (!who) return none;
+    const db = supabaseServer();
+    const [user, access] = await Promise.all([
+      db.from("internal_role_users").select("active,can_grant_access").eq("id", who.id).maybeSingle(),
+      db.from("internal_user_vendor_access").select("vendor_id,can_write").eq("user_id", who.id),
+    ]);
+    if (user.error || !user.data || user.data.active === false) return none;
+    const canGrantAccess = user.data.can_grant_access === true;
+    const rows = access.error ? [] : (access.data ?? []);
+    if (rows.length === 0) return { canGrantAccess, vendors: [] };
+    const { data: names } = await db.from("vendors_produksi").select("id,name").in("id", rows.map((r) => r.vendor_id as string));
+    const nameOf = new Map((names ?? []).map((v) => [v.id as string, v.name as string]));
+    const vendors = rows
+      .filter((r) => nameOf.has(r.vendor_id as string))
+      .map((r) => ({ vendorId: r.vendor_id as string, vendorName: nameOf.get(r.vendor_id as string)!, canWrite: r.can_write === true }))
+      .sort((a, b) => a.vendorName.localeCompare(b.vendorName));
+    return { canGrantAccess, vendors };
+  } catch {
+    return none;
+  }
+}
+
+/** Buka portal vendor sebagai PENGAWAS (tanpa password vendor): hanya untuk akun bernama yang diberi akses vendor itu (internal_user_vendor_access).
+ *  Sesi vendor yang terbentuk membawa penanda pengawas: Read saja = semua aksi vendor ditolak server; Write = boleh mengerjakan aksi vendor dengan nama
+ *  pengawas tercatat sebagai pelakunya. Hak dibaca ulang dari database di tiap permintaan (lihat refreshSupervisorAccess). */
+export async function openVendorAsSupervisorAction(
+  vendorId: string
+): Promise<LoginResult & { vendorId?: string; vendorName?: string; canWrite?: boolean; actor?: { username: string; name: string; allowedPages: string[] } }> {
+  try {
+    const who = await currentNamedUser();
+    if (!who) return { ok: false, error: "Masuk dengan akun bernama untuk membuka portal vendor." };
+    const db = supabaseServer();
+    const [user, access, vendor] = await Promise.all([
+      db.from("internal_role_users").select("active").eq("id", who.id).maybeSingle(),
+      db.from("internal_user_vendor_access").select("can_write").eq("user_id", who.id).eq("vendor_id", vendorId).maybeSingle(),
+      db.from("vendors_produksi").select("id,name").eq("id", vendorId).maybeSingle(),
+    ]);
+    if (user.error || access.error || vendor.error) return { ok: false, error: "Gagal menghubungi server, coba lagi." };
+    if (!user.data || user.data.active === false) return { ok: false, error: "Akun tidak aktif." };
+    if (!access.data || !vendor.data) return { ok: false, error: "Akun Anda tidak punya akses ke vendor ini." };
+    const canWrite = access.data.can_write === true;
+    const allowedPages = Array.from(VALID_VENDOR_PAGES);
+    const token = await createVendorSessionToken(vendor.data.id, {
+      vendorUserId: `pengawas:${who.id}`,
+      username: who.username,
+      name: who.name,
+      allowedPages,
+      supervisor: { internalUserId: who.id, canWrite },
+    });
+    (await cookies()).set(VENDOR_SESSION_COOKIE, token, sessionCookieOptions);
+    return { ok: true, vendorId: vendor.data.id, vendorName: vendor.data.name, canWrite, actor: { username: who.username, name: who.name, allowedPages } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Gagal membuka portal vendor." };
+  }
 }

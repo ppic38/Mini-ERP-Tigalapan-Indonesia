@@ -8,6 +8,7 @@ import { INTERNAL_ACCOUNTS, type InternalRole } from "../internal-auth";
 import { nextReadableId } from "./repo/ids";
 import { readPasswordCopy, savePasswordCopy } from "../auth/password-vault";
 import { FULL_PERMS, permsFromRow, type ModulePerms } from "../auth/perms";
+import { resolveGrantorModules, resolveGrantorVendors } from "../auth/grantorRules";
 import type { AduanPolaRow, Lengan, NotificationAudience } from "./types";
 import { purgeAdjustmentEvidence, purgeAdjustmentEvidenceOfInvoices } from "./adjustmentPurge";
 import { isSplitInvoice, vendorInvoiceParts } from "./vendorInvoiceParts";
@@ -234,7 +235,12 @@ export type InternalRoleUserRow = {
   createdAt: string;
   /** Modul yang boleh dimasuki akun ini + izinnya (modul induk selalu ada; tanpa baris izin = penuh). */
   modules: InternalUserModuleGrant[];
+  /** Akun ini boleh mengatur akses akun lain, sebatas miliknya sendiri (migration 0107). Hanya Sysadmin yang mengubahnya. */
+  canGrantAccess: boolean;
+  /** Portal vendor yang boleh dibuka akun ini sebagai pengawas: Read saja (canWrite false) atau Write (migration 0107). */
+  vendorAccess: VendorGrant[];
 };
+export type VendorGrant = { vendorId: string; canWrite: boolean };
 
 /** Baca baris izin (migration 0094). Tabel belum ada = kosong (semua akun = hanya modul induk, akses penuh). */
 async function readModuleRows(userIds?: string[]): Promise<{ rows: Map<string, Map<string, ModulePerms>>; available: boolean }> {
@@ -259,28 +265,112 @@ function effectiveModules(home: InternalRole, grants: Map<string, ModulePerms> |
   return out;
 }
 
+/** Baca akses vendor pengawas (migration 0107). Tabel belum ada = kosong. */
+async function readVendorAccessRows(userIds?: string[]): Promise<{ rows: Map<string, Map<string, boolean>>; available: boolean }> {
+  let q = supabaseServer().from("internal_user_vendor_access").select("user_id,vendor_id,can_write");
+  if (userIds) q = q.in("user_id", userIds);
+  const { data, error } = await q;
+  const rows = new Map<string, Map<string, boolean>>();
+  if (error) return { rows, available: false };
+  for (const r of data ?? []) {
+    const m = rows.get(r.user_id) ?? new Map<string, boolean>();
+    m.set(r.vendor_id, r.can_write === true);
+    rows.set(r.user_id, m);
+  }
+  return { rows, available: true };
+}
+
+function vendorGrantsOf(map: Map<string, boolean> | undefined): VendorGrant[] {
+  return Array.from(map ?? [], ([vendorId, canWrite]) => ({ vendorId, canWrite })).sort((a, b) => a.vendorId.localeCompare(b.vendorId));
+}
+
+/** Baca penanda pemberi akses semua akun (kolom migration 0107). Kolom belum ada = tidak ada pemberi akses. */
+async function readGrantorFlags(): Promise<Set<string>> {
+  const { data, error } = await supabaseServer().from("internal_role_users").select("id").eq("can_grant_access", true);
+  return new Set(error ? [] : (data ?? []).map((r) => r.id as string));
+}
+
+type InternalUserBase = { id: string; role: string; username: string; name: string; active: boolean; created_at: string };
+
+function toInternalUserRows(users: InternalUserBase[], moduleRows: Map<string, Map<string, ModulePerms>>, vendorRows: Map<string, Map<string, boolean>>, grantors: Set<string>): InternalRoleUserRow[] {
+  return users.map((r) => ({
+    id: r.id,
+    role: r.role as InternalRole,
+    username: r.username,
+    name: r.name,
+    active: r.active,
+    createdAt: r.created_at,
+    modules: effectiveModules(r.role as InternalRole, moduleRows.get(r.id)),
+    canGrantAccess: grantors.has(r.id) && r.role !== "sysadmin",
+    vendorAccess: vendorGrantsOf(vendorRows.get(r.id)),
+  }));
+}
+
 export async function listInternalRoleUsersAction(): Promise<ActionResult<InternalRoleUserRow[]>> {
   return toActionResult(async () => {
     await requireSysadmin();
     const { data, error } = await supabaseServer().from("internal_role_users").select("id,role,username,name,active,created_at").order("created_at", { ascending: false });
     if (error) throw new Error(error.message);
-    const { rows } = await readModuleRows();
-    return (data ?? []).map((r) => ({
-      id: r.id,
-      role: r.role as InternalRole,
-      username: r.username,
-      name: r.name,
-      active: r.active,
-      createdAt: r.created_at,
-      modules: effectiveModules(r.role as InternalRole, rows.get(r.id)),
-    }));
+    const [{ rows }, vendorRows, grantors] = await Promise.all([readModuleRows(), readVendorAccessRows(), readGrantorFlags()]);
+    return toInternalUserRows(data ?? [], rows, vendorRows.rows, grantors);
   });
+}
+
+/** Tulis daftar modul akun (hapus yang tidak ada di daftar, simpan sisanya). Dipakai Sysadmin dan pemberi akses. */
+async function writeUserModules(db: ReturnType<typeof supabaseServer>, userId: string, normalized: { role: InternalRole; perms: ModulePerms }[]): Promise<void> {
+  const keep = normalized.map((g) => g.role);
+  const { error: delErr } = await db.from("internal_user_modules").delete().eq("user_id", userId).not("role", "in", `(${keep.join(",")})`);
+  if (delErr) throw new Error(delErr.message);
+  const { error: upErr } = await db.from("internal_user_modules").upsert(
+    normalized.map((g) => ({ user_id: userId, role: g.role, can_create: g.perms.c, can_read: g.perms.r, can_update: g.perms.u, can_delete: g.perms.d, updated_at: new Date().toISOString() })),
+    { onConflict: "user_id,role" }
+  );
+  if (upErr) throw new Error(upErr.message);
+}
+
+/** Tulis daftar vendor pengawas akun (hapus yang tidak ada di daftar). Kosong = semua akses vendor dicabut. */
+async function writeUserVendorAccess(db: ReturnType<typeof supabaseServer>, userId: string, grants: VendorGrant[]): Promise<void> {
+  if (grants.length === 0) {
+    const { error } = await db.from("internal_user_vendor_access").delete().eq("user_id", userId);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  const ids = grants.map((g) => g.vendorId);
+  const { data: known, error: vErr } = await db.from("vendors_produksi").select("id").in("id", ids);
+  if (vErr) throw new Error(vErr.message);
+  const knownIds = new Set((known ?? []).map((v) => v.id as string));
+  const unknown = ids.find((id) => !knownIds.has(id));
+  if (unknown) throw new Error(`Vendor "${unknown}" tidak dikenali.`);
+  const { error: delErr } = await db.from("internal_user_vendor_access").delete().eq("user_id", userId).not("vendor_id", "in", `(${ids.map((i) => `"${i.replace(/"/g, "")}"`).join(",")})`);
+  if (delErr) throw new Error(delErr.message);
+  const { error: upErr } = await db.from("internal_user_vendor_access").upsert(
+    grants.map((g) => ({ user_id: userId, vendor_id: g.vendorId, can_write: g.canWrite, updated_at: new Date().toISOString() })),
+    { onConflict: "user_id,vendor_id" }
+  );
+  if (upErr) throw new Error(upErr.message);
+}
+
+function dedupeVendorGrants(grants: VendorGrant[]): VendorGrant[] {
+  const seen = new Set<string>();
+  for (const g of grants) {
+    if (!g.vendorId.trim()) throw new Error("Vendor tidak valid.");
+    if (seen.has(g.vendorId)) throw new Error("Vendor dobel di daftar.");
+    seen.add(g.vendorId);
+  }
+  return grants.map((g) => ({ vendorId: g.vendorId, canWrite: g.canWrite === true }));
 }
 
 /** Atur modul + izin C/R/U/D satu akun bernama (migration 0094). `grants` = daftar LENGKAP modul yang
  *  boleh dimasuki (modul induk wajib ada dan wajib Read); modul yang tidak ada di daftar dicabut. Sysadmin
- *  tidak bisa diberikan lewat sini. Berlaku seketika untuk sesi yang sedang berjalan (lihat requireSession). */
-export async function sysadminSetInternalUserModulesAction(userId: string, grants: { role: InternalRole; perms: ModulePerms }[], reason: string): Promise<ActionResult<void>> {
+ *  tidak bisa diberikan lewat sini. Berlaku seketika untuk sesi yang sedang berjalan (lihat requireSession).
+ *  `extras` (migration 0107): `canGrantAccess` = akun boleh mengatur akses akun lain (sebatas miliknya; tidak untuk akun
+ *  berinduk Sysadmin), `vendorGrants` = daftar LENGKAP vendor yang boleh dibuka sebagai pengawas (Read / Write). Tidak diisi = tidak diubah. */
+export async function sysadminSetInternalUserModulesAction(
+  userId: string,
+  grants: { role: InternalRole; perms: ModulePerms }[],
+  reason: string,
+  extras?: { canGrantAccess?: boolean; vendorGrants?: VendorGrant[] }
+): Promise<ActionResult<void>> {
   return toActionResult(async () => {
     await requireSysadmin();
     if (!reason.trim()) throw new Error("Alasan wajib diisi.");
@@ -304,21 +394,154 @@ export async function sysadminSetInternalUserModulesAction(userId: string, grant
     const { rows, available } = await readModuleRows([userId]);
     if (!available) throw new Error("Tabel izin belum ada -- jalankan migration 0094_internal_user_modules.sql di Supabase dulu.");
     const before = effectiveModules(home, rows.get(userId));
+    // Migration 0107 belum dijalankan = pengaturan modul tetap jalan seperti dulu; bagian baru (vendor / pemberi akses) baru menuntut migration
+    // kalau memang ada yang mau diaktifkan. Dicek SEBELUM menulis apa pun supaya tidak setengah tersimpan.
+    const vendorTable = await readVendorAccessRows([userId]);
+    const beforeVendors = vendorGrantsOf(vendorTable.rows.get(userId));
+    const wantVendors = extras?.vendorGrants ? dedupeVendorGrants(extras.vendorGrants) : null;
+    if (wantVendors && wantVendors.length > 0 && !vendorTable.available) throw new Error("Tabel akses vendor belum ada -- jalankan migration 0107_delegasi_akses_dan_pengawas_vendor.sql di Supabase dulu.");
+    const grantFlags = await supabaseServer().from("internal_role_users").select("can_grant_access").eq("id", userId).maybeSingle();
+    const grantColumn = !grantFlags.error;
+    const beforeGrantor = grantColumn && grantFlags.data?.can_grant_access === true;
+    const wantGrantor = extras?.canGrantAccess !== undefined ? extras.canGrantAccess && home !== "sysadmin" : beforeGrantor;
+    if (wantGrantor && !grantColumn) throw new Error("Kolom pemberi akses belum ada -- jalankan migration 0107_delegasi_akses_dan_pengawas_vendor.sql di Supabase dulu.");
 
     const normalized = grants.map((g) => ({
       role: g.role,
       // Read adalah syarat: tanpa Read, Create/Update/Delete tidak berarti apa-apa.
       perms: g.perms.r ? g.perms : { c: false, r: false, u: false, d: false },
     }));
-    const keep = normalized.map((g) => g.role);
-    const { error: delErr } = await db.from("internal_user_modules").delete().eq("user_id", userId).not("role", "in", `(${keep.join(",")})`);
-    if (delErr) throw new Error(delErr.message);
-    const { error: upErr } = await db.from("internal_user_modules").upsert(
-      normalized.map((g) => ({ user_id: userId, role: g.role, can_create: g.perms.c, can_read: g.perms.r, can_update: g.perms.u, can_delete: g.perms.d, updated_at: new Date().toISOString() })),
-      { onConflict: "user_id,role" }
+    await writeUserModules(db, userId, normalized);
+
+    let afterVendors = beforeVendors;
+    if (wantVendors && vendorTable.available) {
+      await writeUserVendorAccess(db, userId, wantVendors);
+      afterVendors = wantVendors;
+    }
+    if (grantColumn && wantGrantor !== beforeGrantor) {
+      const { error: gErr } = await db.from("internal_role_users").update({ can_grant_access: wantGrantor }).eq("id", userId);
+      if (gErr) throw new Error(gErr.message);
+    }
+    const afterGrantor = wantGrantor;
+    await writeAuditLog(
+      "SET_INTERNAL_USER_MODULES",
+      "internal_role_users",
+      userId,
+      reason.trim(),
+      { modules: before, vendorAccess: beforeVendors, canGrantAccess: beforeGrantor },
+      { modules: normalized.map((g) => ({ role: g.role, ...g.perms })), vendorAccess: afterVendors, canGrantAccess: afterGrantor }
     );
-    if (upErr) throw new Error(upErr.message);
-    await writeAuditLog("SET_INTERNAL_USER_MODULES", "internal_role_users", userId, reason.trim(), before, normalized.map((g) => ({ role: g.role, ...g.perms })));
+  });
+}
+
+// =========================================================================
+// Pemberi akses (migration 0107, owner 2026-12-24): akun bernama (bukan Sysadmin) yang diberi penanda `can_grant_access` oleh Sysadmin boleh mengatur
+// modul, izin C/R/U/D, dan akses vendor akun lain -- SEBATAS yang dia sendiri punya. Yang dijaga server (UI hanya membantu):
+//   * tidak boleh mengubah akunnya sendiri, akun berinduk Sysadmin, atau akun pemberi akses lain;
+//   * izin yang diberikan di satu modul tidak boleh melebihi izinnya sendiri di modul itu (Read/Create/Update/Delete);
+//   * modul / vendor yang dia tidak punya tidak bisa diubah (tetap seperti semula); akses Write vendor hanya kalau dia sendiri Write;
+//   * tidak ada tambah akun, reset password, atau nonaktifkan akun -- itu tetap Sysadmin;
+//   * wajib alasan, tercatat ke sysadmin_audit_log bersama nama pemberinya.
+// =========================================================================
+
+type GrantorContext = { userId: string; username: string; name: string; home: InternalRole; modules: Map<InternalRole, ModulePerms>; vendors: Map<string, boolean> };
+
+async function requireGrantor(): Promise<GrantorContext> {
+  const session = await requireSession();
+  const actor = session.internalActors[0];
+  if (!actor) throw new Error("Forbidden: hanya untuk akun bernama yang diberi hak mengatur akses.");
+  const db = supabaseServer();
+  const { data: me, error } = await db.from("internal_role_users").select("id,role,username,name,active,can_grant_access").eq("id", actor.internalUserId).maybeSingle();
+  if (error) throw new Error("Fitur pemberi akses belum aktif -- jalankan migration 0107_delegasi_akses_dan_pengawas_vendor.sql di Supabase dulu.");
+  if (!me || !me.active || me.can_grant_access !== true || me.role === "sysadmin") throw new Error("Forbidden: akun Anda tidak diberi hak mengatur akses akun lain.");
+  const home = me.role as InternalRole;
+  const [{ rows }, vendorRows] = await Promise.all([readModuleRows([me.id]), readVendorAccessRows([me.id])]);
+  const modules = new Map<InternalRole, ModulePerms>();
+  for (const g of effectiveModules(home, rows.get(me.id))) if (g.perms.r) modules.set(g.role, g.perms);
+  return { userId: me.id, username: me.username, name: me.name, home, modules, vendors: vendorRows.rows.get(me.id) ?? new Map() };
+}
+
+export type GrantorView = {
+  /** Modul + izin dan vendor yang dipegang pemberi akses ini (batas atas yang bisa dia berikan). */
+  me: { username: string; modules: InternalUserModuleGrant[]; vendors: VendorGrant[] };
+  vendors: VendorAccountRow[];
+  users: InternalRoleUserRow[];
+};
+
+export async function grantorListUsersAction(): Promise<ActionResult<GrantorView>> {
+  return toActionResult(async () => {
+    const me = await requireGrantor();
+    const db = supabaseServer();
+    const [{ data: users, error }, { data: vendors, error: vErr }, { rows }, vendorRows, grantors] = await Promise.all([
+      db.from("internal_role_users").select("id,role,username,name,active,created_at").order("username"),
+      db.from("vendors_produksi").select("id,name").order("name"),
+      readModuleRows(),
+      readVendorAccessRows(),
+      readGrantorFlags(),
+    ]);
+    if (error) throw new Error(error.message);
+    if (vErr) throw new Error(vErr.message);
+    // Akun yang tidak boleh disentuh pemberi akses (dirinya, akun berinduk Sysadmin, pemberi akses lain) tidak ditampilkan.
+    const editable = (users ?? []).filter((u) => u.id !== me.userId && u.role !== "sysadmin" && !grantors.has(u.id));
+    return {
+      me: {
+        username: me.username,
+        modules: Array.from(me.modules, ([role, perms]) => ({ role, perms, home: role === me.home })),
+        vendors: vendorGrantsOf(me.vendors),
+      },
+      vendors: (vendors ?? []).map((v) => ({ id: v.id as string, name: v.name as string })),
+      users: toInternalUserRows(editable, rows, vendorRows.rows, grantors),
+    };
+  });
+}
+
+export async function grantorSetUserAccessAction(userId: string, grants: { role: InternalRole; perms: ModulePerms }[], vendorGrants: VendorGrant[], reason: string): Promise<ActionResult<void>> {
+  return toActionResult(async () => {
+    const me = await requireGrantor();
+    if (!reason.trim()) throw new Error("Alasan wajib diisi.");
+    if (userId === me.userId) throw new Error("Akses akun Anda sendiri hanya bisa diubah Sysadmin.");
+    const db = supabaseServer();
+    const { data: target, error: tErr } = await db.from("internal_role_users").select("id,role,username").eq("id", userId).maybeSingle();
+    if (tErr) throw new Error(tErr.message);
+    if (!target) throw new Error("Akun tidak ditemukan.");
+    if (target.role === "sysadmin") throw new Error("Akun Sysadmin tidak bisa diatur dari sini.");
+    if ((await readGrantorFlags()).has(userId)) throw new Error("Akun pemberi akses lain hanya bisa diatur Sysadmin.");
+    const home = target.role as InternalRole;
+    const label = (r: InternalRole) => INTERNAL_ACCOUNTS.find((a) => a.role === r)?.label ?? r;
+
+    const requested = new Map<InternalRole, ModulePerms | null>();
+    for (const g of grants) {
+      if (!INTERNAL_ACCOUNTS.some((a) => a.role === g.role)) throw new Error("Modul tidak dikenali.");
+      if (g.role === "sysadmin") throw new Error("Modul Sysadmin tidak bisa diberikan.");
+      if (requested.has(g.role)) throw new Error("Modul dobel di daftar.");
+      requested.set(g.role, g.perms.r ? { c: !!g.perms.c, r: true, u: !!g.perms.u, d: !!g.perms.d } : null);
+    }
+    const reqVendors = new Map<string, boolean>();
+    for (const g of dedupeVendorGrants(vendorGrants)) reqVendors.set(g.vendorId, g.canWrite);
+
+    const { rows, available } = await readModuleRows([userId]);
+    if (!available) throw new Error("Tabel izin belum ada -- jalankan migration 0094_internal_user_modules.sql di Supabase dulu.");
+    const vendorTable = await readVendorAccessRows([userId]);
+    if (reqVendors.size > 0 && !vendorTable.available) throw new Error("Tabel akses vendor belum ada -- jalankan migration 0107_delegasi_akses_dan_pengawas_vendor.sql di Supabase dulu.");
+    const beforeModules = effectiveModules(home, rows.get(userId));
+    const current = new Map<InternalRole, ModulePerms>(beforeModules.map((g) => [g.role, g.perms]));
+    const beforeVendors = vendorGrantsOf(vendorTable.rows.get(userId));
+    const currentVendors = new Map(beforeVendors.map((g) => [g.vendorId, g.canWrite]));
+
+    // Modul & vendor: aturan lengkap ada di lib/auth/grantorRules.ts (fungsi murni, diuji terpisah).
+    const finalModules = resolveGrantorModules({ home, current, requested, held: me.modules, label });
+    const finalVendors = resolveGrantorVendors({ current: currentVendors, requested: reqVendors, held: me.vendors });
+
+    await writeUserModules(db, userId, finalModules);
+    if (vendorTable.available) await writeUserVendorAccess(db, userId, finalVendors);
+    await writeAuditLog(
+      "GRANTOR_SET_USER_ACCESS",
+      "internal_role_users",
+      userId,
+      `[oleh pemberi akses ${me.username}] ${reason.trim()}`,
+      { modules: beforeModules, vendorAccess: beforeVendors },
+      { modules: finalModules.map((g) => ({ role: g.role, ...g.perms })), vendorAccess: finalVendors }
+    );
   });
 }
 

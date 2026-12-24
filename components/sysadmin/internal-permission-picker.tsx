@@ -20,7 +20,19 @@ const PERM_ITEMS: { key: keyof ModulePerms; label: string; hint: string }[] = [
  *  setelah modul diklik, pencarian, Select All / Deselect All, Clear All (owner 2026-12-09).
  *  `value[role]` = izin modul itu, `null`/kosong = akun tidak boleh masuk modul itu. Modul induk selalu
  *  aktif dan wajib Read. Sysadmin tidak ditawarkan. */
-export function InternalPermissionPicker({ homeRole, value, onChange }: { homeRole: InternalRole; value: InternalPermValue; onChange: (next: InternalPermValue) => void }) {
+export function InternalPermissionPicker({
+  homeRole,
+  value,
+  onChange,
+  limit,
+}: {
+  homeRole: InternalRole;
+  value: InternalPermValue;
+  onChange: (next: InternalPermValue) => void;
+  /** Batas pemberi akses (migration 0107): modul yang tidak ada di sini terkunci (tidak bisa diubah), dan izin di modul yang ada
+   *  tidak bisa dinyalakan melebihi batas. Tanpa `limit` (Sysadmin) = bebas. Penjaga sebenarnya tetap di server. */
+  limit?: Partial<Record<InternalRole, ModulePerms>>;
+}) {
   const [search, setSearch] = useState("");
   const [activeRole, setActiveRole] = useState<InternalRole | null>(null);
 
@@ -43,14 +55,22 @@ export function InternalPermissionPicker({ homeRole, value, onChange }: { homeRo
   function set(role: InternalRole, p: ModulePerms | null) {
     onChange({ ...value, [role]: p });
   }
+  const lockedModule = (role: InternalRole) => !!limit && !limit[role];
+  /** Izin penuh yang masih boleh diberikan di modul ini (sebatas batas pemberi akses). */
+  const fullFor = (role: InternalRole): ModulePerms => {
+    const l = limit?.[role];
+    return l ? { c: FULL_PERMS.c && l.c, r: true, u: FULL_PERMS.u && l.u, d: FULL_PERMS.d && l.d } : { ...FULL_PERMS };
+  };
+  const permBlocked = (role: InternalRole, key: keyof ModulePerms) => lockedModule(role) || (!!limit && !limit[role]?.[key] && !permsOf(role)?.[key]);
   function toggleModule(role: InternalRole) {
-    if (role === homeRole) return;
-    set(role, permsOf(role) ? null : { ...FULL_PERMS });
+    if (role === homeRole || lockedModule(role)) return;
+    set(role, permsOf(role) ? null : fullFor(role));
   }
   function togglePerm(role: InternalRole, key: keyof ModulePerms) {
     const cur = permsOf(role);
-    if (!cur) return;
+    if (!cur || lockedModule(role)) return;
     if (role === homeRole && key === "r") return;
+    if (!cur[key] && permBlocked(role, key)) return;
     const next = { ...cur, [key]: !cur[key] };
     // Read adalah syarat: mematikan Read mematikan semuanya; menyalakan C/U/D otomatis menyalakan Read.
     if (key === "r" && !next.r) return set(role, null);
@@ -58,15 +78,20 @@ export function InternalPermissionPicker({ homeRole, value, onChange }: { homeRo
     set(role, next);
   }
   function selectAll(role: InternalRole) {
-    set(role, { ...FULL_PERMS });
+    if (lockedModule(role)) return;
+    set(role, fullFor(role));
   }
   function deselectAll(role: InternalRole) {
+    if (lockedModule(role)) return;
     // Modul induk tetap boleh dibaca (kalau tidak, akun tidak bisa login).
     set(role, role === homeRole ? { c: false, r: true, u: false, d: false } : null);
   }
   function clearAll() {
-    const next: InternalPermValue = {};
-    for (const m of modules) next[m.role] = m.role === homeRole ? { c: false, r: true, u: false, d: false } : null;
+    const next: InternalPermValue = { ...value };
+    for (const m of modules) {
+      if (lockedModule(m.role)) continue;
+      next[m.role] = m.role === homeRole ? { c: false, r: true, u: false, d: false } : null;
+    }
     onChange(next);
   }
 
@@ -106,15 +131,16 @@ export function InternalPermissionPicker({ homeRole, value, onChange }: { homeRo
                 <input
                   type="checkbox"
                   checked={selected > 0}
-                  disabled={isHome}
+                  disabled={isHome || lockedModule(m.role)}
                   onClick={(e) => e.stopPropagation()}
                   onChange={() => toggleModule(m.role)}
-                  title={isHome ? "Modul induk selalu aktif" : "Izinkan akun masuk ke modul ini"}
+                  title={lockedModule(m.role) ? "Di luar akses Anda" : isHome ? "Modul induk selalu aktif" : "Izinkan akun masuk ke modul ini"}
                   className="h-3.5 w-3.5 flex-shrink-0"
                 />
                 <span className="flex-1 truncate font-medium">
                   {m.label}
                   {isHome && <span className={cn("ml-1.5 rounded px-1.5 py-px text-[9.5px] font-semibold", isActive ? "bg-white/20" : "bg-[#EEF3F8] text-text-muted")}>induk</span>}
+                  {lockedModule(m.role) && <span className={cn("ml-1.5 rounded px-1.5 py-px text-[9.5px] font-semibold", isActive ? "bg-white/20" : "bg-[#EEF3F8] text-text-muted")}>terkunci</span>}
                 </span>
                 <span
                   className={cn(
@@ -146,11 +172,12 @@ export function InternalPermissionPicker({ homeRole, value, onChange }: { homeRo
                   </button>
                 </div>
               </div>
-              {!activePerms && <div className="mb-2 rounded-md bg-[#F7F9FB] px-2.5 py-1.5 font-sans text-[11px] text-text-muted">Akun belum boleh masuk modul ini. Centang izin di bawah untuk mengaktifkannya.</div>}
+              {lockedModule(active.role) && <div className="mb-2 rounded-md bg-[#F7F9FB] px-2.5 py-1.5 font-sans text-[11px] text-text-muted">Modul ini di luar akses Anda, jadi izinnya tidak bisa diubah.</div>}
+              {!activePerms && !lockedModule(active.role) && <div className="mb-2 rounded-md bg-[#F7F9FB] px-2.5 py-1.5 font-sans text-[11px] text-text-muted">Akun belum boleh masuk modul ini. Centang izin di bawah untuk mengaktifkannya.</div>}
               <div className="grid grid-cols-2 gap-1.5">
                 {PERM_ITEMS.filter((p) => !q || p.label.toLowerCase().includes(q) || active.label.toLowerCase().includes(q)).map((p) => {
                   const checked = !!activePerms?.[p.key];
-                  const locked = active.role === homeRole && p.key === "r";
+                  const locked = (active.role === homeRole && p.key === "r") || permBlocked(active.role, p.key);
                   return (
                     <label
                       key={p.key}

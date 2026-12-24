@@ -24,6 +24,7 @@ export type VendorProfile = {
 async function requireVendorAccount() {
   const session = await requireSession();
   if (!session.vendorId) throw new Error("Forbidden: aksi ini hanya untuk sesi vendor produksi.");
+  if (session.vendorActor?.supervisor) throw new Error("Profil vendor tidak berlaku untuk akses pengawas. Ganti password akun Anda lewat menu Profil di modul internal.");
   return { vendorId: session.vendorId, actor: session.vendorActor };
 }
 

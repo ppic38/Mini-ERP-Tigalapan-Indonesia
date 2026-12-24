@@ -43,6 +43,13 @@ import { poApprovalState, type ApprovalRole, type PoApprovalEntry } from "./poAp
 import type { SkuImportInputRow, SkuImportSummary, WarnaAliasImportInputRow, HargaKainImportInputRow, SavePaymentProposalInput, SafetyRollRef, SafetyOpts } from "./actions";
 import { unwrapAction } from "./action-result";
 
+/** Apakah browser ini sedang menampilkan portal vendor (identitas aktif = vendor). Diisi lib/internal-auth-store.ts (store itu sudah mengimpor
+ *  file ini, jadi tidak bisa diimpor balik). Dikirim ke server supaya pengawas vendor (akun internal, migration 0107) hanya menerima data vendornya. */
+let snapshotAsVendor: () => boolean = () => false;
+export function registerSnapshotVendorScope(fn: () => boolean): void {
+  snapshotAsVendor = fn;
+}
+
 // Setiap Server Action di lib/mrp/actions.ts lempar Error("Unauthorized: ...") / Error("Forbidden:
 // ...") kalau sesi login tidak valid/kedaluwarsa/salah role (lihat requireSession/
 // requireInternalRole di lib/auth/session.ts). Tanpa penanganan ini, error itu jadi unhandled
@@ -976,7 +983,7 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
       // Muat pertama / paksa penuh = tanpa penanda (semua bagian dikirim). Selain itu hanya bagian yang belum diubah lokal yang dipercaya.
       const sendTokens = !opts?.full && st.hydrated ? trustedSliceTokens(st as unknown as Record<string, unknown>) : null;
       const generationAtStart = sliceGeneration;
-      const { busy: _snapshotBusy, dataVersion, masterVersion, weightTolerancePct, sliceTokens, ...snapshot } = await actions.getFlowSnapshotAction(holdsMaster ? lastMasterVersion : null, sendTokens);
+      const { busy: _snapshotBusy, dataVersion, masterVersion, weightTolerancePct, sliceTokens, ...snapshot } = await actions.getFlowSnapshotAction(holdsMaster ? lastMasterVersion : null, sendTokens, snapshotAsVendor());
       // Ada tulisan baru yang mulai selama snapshot di perjalanan -> snapshot ini bisa basi &
       // akan menimpa patch optimistic tulisan itu. Buang, ulangi (maks 4x; kalau tetap ada
       // tulisan terus-menerus, refresh milik tulisan terakhir yang akan menyegarkan).

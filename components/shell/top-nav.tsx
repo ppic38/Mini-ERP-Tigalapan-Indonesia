@@ -3,12 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDown, LayoutGrid, Lock, X } from "lucide-react";
+import { Building2, ChevronDown, KeyRound, LayoutGrid, Lock, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { NavItem } from "@/lib/shell/nav";
 import { MODULES, moduleHomeHref } from "@/lib/shell/modules";
 import { useInternalAuthStore } from "@/lib/internal-auth-store";
 import type { InternalRole } from "@/lib/internal-auth";
+import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
+import { getMyAccessInfoAction, type MyAccessInfo } from "@/lib/auth/actions";
+import { GrantorDialog } from "@/components/access/grantor-dialog";
 
 /** Menu modul di bar atas (kerangka gaya Odoo, redesign paket B1-B3). Hanya tampil di layar lebar (>= lg);
  *  di layar kecil menu tetap lewat laci sidebar yang lama. Isi menu = `nav.ts` yang sama dengan sidebar,
@@ -153,6 +156,33 @@ function ModuleSwitcher({ currentRole, onClose }: { currentRole: InternalRole; o
   const router = useRouter();
   const unlockedRoles = useInternalAuthStore((s) => s.unlockedRoles);
   const setActiveIdentity = useInternalAuthStore((s) => s.setActiveIdentity);
+  const openAsSupervisor = useVendorAuthStore((s) => s.openAsSupervisor);
+  // Hak tambahan akun bernama (migration 0107): portal vendor yang boleh dibuka sebagai pengawas + "Kelola Akses" untuk pemberi akses.
+  const [access, setAccess] = useState<MyAccessInfo | null>(null);
+  const [grantorOpen, setGrantorOpen] = useState(false);
+  const [vendorError, setVendorError] = useState<string | null>(null);
+  const [openingVendor, setOpeningVendor] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getMyAccessInfoAction()
+      .then((info) => {
+        if (alive) setAccess(info);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function openVendor(vendorId: string) {
+    setVendorError(null);
+    setOpeningVendor(vendorId);
+    const res = await openAsSupervisor(vendorId);
+    setOpeningVendor(null);
+    if (!res.ok) return setVendorError(res.error);
+    onClose();
+    router.push("/vendor-maklon/po-produksi");
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -173,6 +203,7 @@ function ModuleSwitcher({ currentRole, onClose }: { currentRole: InternalRole; o
   }
 
   return (
+    <>
     <div
       role="dialog"
       aria-modal="true"
@@ -212,8 +243,47 @@ function ModuleSwitcher({ currentRole, onClose }: { currentRole: InternalRole; o
             );
           })}
         </div>
+        {access && (access.vendors.length > 0 || access.canGrantAccess) && (
+          <div className="mt-8 border-t border-white/15 pt-5">
+            {access.vendors.length > 0 && (
+              <>
+                <div className="mb-3 text-center font-sans text-[12px] font-semibold uppercase tracking-wider text-white/70">Portal Vendor Produksi</div>
+                <div className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4">
+                  {access.vendors.map((v) => (
+                    <button
+                      key={v.vendorId}
+                      type="button"
+                      disabled={openingVendor !== null}
+                      onClick={() => void openVendor(v.vendorId)}
+                      className="group flex flex-col items-center gap-2 rounded-xl px-2 py-3 font-sans hover:bg-white/10 disabled:opacity-60"
+                    >
+                      <span className="flex h-[60px] w-[60px] items-center justify-center rounded-2xl bg-[#EA580C] shadow-[0_8px_20px_rgba(0,0,0,.35)] transition-transform duration-150 group-hover:-translate-y-0.5">
+                        <Building2 size={28} strokeWidth={1.75} className="text-white" />
+                      </span>
+                      <span className="text-center text-[12.5px] font-semibold leading-tight text-white">{openingVendor === v.vendorId ? "Membuka…" : v.vendorName}</span>
+                      <span className="rounded bg-white/15 px-1.5 py-px text-[10px] font-semibold text-white/80">{v.canWrite ? "Write" : "Read"}</span>
+                    </button>
+                  ))}
+                </div>
+                {vendorError && <div className="mt-3 text-center font-sans text-[11.5px] text-[#FCA5A5]">{vendorError}</div>}
+              </>
+            )}
+            {access.canGrantAccess && (
+              <div className={cn("grid grid-cols-3 gap-x-3 sm:grid-cols-4", access.vendors.length > 0 && "mt-6")}>
+                <button type="button" onClick={() => setGrantorOpen(true)} className="group flex flex-col items-center gap-2 rounded-xl px-2 py-3 font-sans hover:bg-white/10">
+                  <span className="flex h-[60px] w-[60px] items-center justify-center rounded-2xl bg-[#0F766E] shadow-[0_8px_20px_rgba(0,0,0,.35)] transition-transform duration-150 group-hover:-translate-y-0.5">
+                    <KeyRound size={28} strokeWidth={1.75} className="text-white" />
+                  </span>
+                  <span className="text-center text-[12.5px] font-semibold leading-tight text-white">Kelola Akses</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         <div className="mt-7 text-center font-sans text-[11.5px] text-white/55">Modul bergembok meminta password dulu.</div>
       </div>
     </div>
+    {grantorOpen && <GrantorDialog onClose={() => setGrantorOpen(false)} />}
+    </>
   );
 }

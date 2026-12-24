@@ -16,7 +16,8 @@ import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
 import { vendorHasPageAccess } from "@/lib/mrp/vendorPages";
 import { seenPoKey, useSeenPoIds } from "@/lib/shell/seen-po";
 import { INTERNAL_ACCOUNTS, type InternalRole } from "@/lib/internal-auth";
-import { getMyModulePermsAction } from "@/lib/auth/actions";
+import { moduleHomeHref } from "@/lib/shell/modules";
+import { getMyAccessInfoAction, getMyModulePermsAction } from "@/lib/auth/actions";
 import { ReadOnlyGuard } from "@/components/shell/read-only-guard";
 import {
   countMaterialClaimsUnresolved,
@@ -103,6 +104,9 @@ export function AppShell({
   const logoutInternal = useInternalAuthStore((s) => s.logout);
   const logoutVendor = useVendorAuthStore((s) => s.logout);
   const vendorActor = useVendorAuthStore((s) => s.actor);
+  // Akun internal yang membuka portal vendor sebagai pengawas (migration 0107). Hak Read/Write dibaca ulang dari server.
+  const vendorSupervisor = useVendorAuthStore((s) => s.supervisor);
+  const setSupervisorCanWrite = useVendorAuthStore((s) => s.setSupervisorCanWrite);
 
   const isGated = GATED_ROLES.includes(role as InternalRole);
   // Revisi 2026-09-29 (owner: Sysadmin "akses ke semua modul ... sidebar bertumpuk ... tidak ingin
@@ -136,6 +140,16 @@ export function AppShell({
     if (mounted && role === "sysadmin" && unlockedRoles.includes("sysadmin") && activeIdentity !== null && activeIdentity !== "sysadmin") setActiveIdentity("sysadmin");
   }, [mounted, role, unlockedRoles, activeIdentity, setActiveIdentity]);
 
+  // Identitas aktif mengikuti halaman yang dibuka (hanya relevan untuk akun yang punya sesi internal DAN portal vendor, yaitu pengawas vendor, migration 0107):
+  // snapshot data dipotong ke vendor hanya kalau identitas aktifnya "vendor" (lihat registerSnapshotVendorScope), jadi membuka halaman modul internal lewat
+  // alamat langsung tidak boleh meninggalkan identitas "vendor", dan sebaliknya.
+  const hasSupervisorSession = !!useVendorAuthStore((s) => s.supervisor);
+  useEffect(() => {
+    if (!mounted || !hasSupervisorSession) return;
+    if (role === "vendorMaklon" && activeIdentity !== "vendor") setActiveIdentity("vendor");
+    else if (isGated && !sysadminMode && authorized && activeIdentity === "vendor") setActiveIdentity(role as InternalRole);
+  }, [mounted, hasSupervisorSession, role, isGated, sysadminMode, authorized, activeIdentity, setActiveIdentity]);
+
   // Izin C/R/U/D akun bernama per modul, untuk "Mode lihat saja" (lihat readOnly di bawah). Diambil ulang dari server saat
   // modul dibuka dan saat jendela kembali fokus (paling sering 15 detik sekali), supaya perubahan Sysadmin ikut terbawa.
   const modulePerms = useInternalAuthStore((s) => s.modulePerms);
@@ -161,6 +175,37 @@ export function AppShell({
       window.removeEventListener("focus", load);
     };
   }, [mounted, isGated, sysadminMode, hasNamedActor, role, setModulePerms]);
+
+  // Pengawas vendor: hak Read/Write diambil ulang dari server saat portal dibuka dan saat jendela kembali fokus (paling sering 15 detik sekali).
+  // Hak dicabut = keluar dari portal vendor. Penjaga sebenarnya tetap di server (requireVendorSession).
+  const isSupervising = role === "vendorMaklon" && !!vendorSupervisor;
+  const supervisedVendorId = useVendorAuthStore((s) => s.loggedInVendorId);
+  useEffect(() => {
+    if (!mounted || !isSupervising || !supervisedVendorId) return;
+    let alive = true;
+    let last = 0;
+    const load = () => {
+      if (Date.now() - last < 15_000) return;
+      last = Date.now();
+      getMyAccessInfoAction()
+        .then((info) => {
+          if (!alive) return;
+          const mine = info.vendors.find((v) => v.vendorId === supervisedVendorId);
+          if (mine) setSupervisorCanWrite(mine.canWrite);
+          else {
+            useVendorAuthStore.getState().logout();
+            router.push("/");
+          }
+        })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener("focus", load);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", load);
+    };
+  }, [mounted, isSupervising, supervisedVendorId, setSupervisorCanWrite, router]);
 
   // Identitas shell: di mode Sysadmin selalu Sysadmin (lihat komentar sysadminMode di atas).
   const shellRole: keyof typeof NAV = sysadminMode ? "sysadmin" : role;
@@ -338,8 +383,9 @@ export function AppShell({
   // "Mode lihat saja" (owner 2026-12-10): akun bernama yang di modul ini HANYA diberi Read -> tombol aksi di semua
   // halaman modul disembunyikan (ReadOnlyGuard). Halaman Profil Saya dikecualikan (ganti password sendiri tetap boleh).
   const pagePerms = isGated && !sysadminMode ? modulePerms[role as InternalRole] : undefined;
+  const supervisorReadOnly = role === "vendorMaklon" && !sysadminMode && vendorSupervisor?.canWrite === false;
   const readOnly =
-    !!pagePerms && pagePerms.r && !pagePerms.c && !pagePerms.u && !pagePerms.d && pathname !== PROFILE_HREF[role as InternalRole];
+    supervisorReadOnly || (!!pagePerms && pagePerms.r && !pagePerms.c && !pagePerms.u && !pagePerms.d && pathname !== PROFILE_HREF[role as InternalRole]);
   // Tampilan HP portal Vendor Produksi (tema oranye minimalis + bar menu bawah, lihat .vp-mobile di globals.css).
   const vendorShell = role === "vendorMaklon" && !sysadminMode;
   // Kerangka menu atas gaya Odoo (redesign paket B, owner 2026-11-16): semua modul internal. TIDAK berlaku untuk
@@ -436,7 +482,12 @@ export function AppShell({
               : role === "vendorMaklon"
                 ? () => {
                     logoutVendor();
-                    router.push("/?masuk=vendor");
+                    // Pengawas (akun internal) kembali ke modulnya sendiri; vendor biasa ke layar masuk vendor.
+                    const home = vendorSupervisor ? (unlockedRoles.find((r) => r !== "sysadmin") ?? unlockedRoles[0]) : undefined;
+                    if (home) {
+                      setActiveIdentity(home);
+                      router.push(moduleHomeHref(home));
+                    } else router.push("/?masuk=vendor");
                   }
                 : undefined
           }
@@ -471,8 +522,10 @@ export function AppShell({
         <div className={"flex min-w-0 flex-1 flex-col gap-3.5 px-4 py-4 sm:px-[22px]" + (vendorShell ? " vp-wrap max-md:gap-5 max-md:pb-28" : "")}>
           {readOnly && (
             <div className="rounded-[10px] border border-[#F5D48A] bg-[#FFF8E6] px-3.5 py-2.5 font-sans text-[12px] text-[#8A5A00]">
-              <span className="font-semibold">Mode lihat saja</span> — akun Anda hanya diberi izin Read di modul{" "}
-              {INTERNAL_ACCOUNTS.find((a) => a.role === role)?.label ?? nav.role}. Tombol tambah, ubah, dan hapus disembunyikan.
+              <span className="font-semibold">Mode lihat saja</span> —{" "}
+              {supervisorReadOnly
+                ? "akses Anda ke vendor ini hanya Read. Tombol aksi disembunyikan."
+                : `akun Anda hanya diberi izin Read di modul ${INTERNAL_ACCOUNTS.find((a) => a.role === role)?.label ?? nav.role}. Tombol tambah, ubah, dan hapus disembunyikan.`}
             </div>
           )}
           {/* [NONAKTIF-SYSADMIN] halaman /sysadmin/* tidak menunggu snapshot data. Mengaktifkan lagi: pakai `hydrated ? (` saja. */}

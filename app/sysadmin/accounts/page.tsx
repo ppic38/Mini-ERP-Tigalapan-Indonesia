@@ -24,6 +24,7 @@ import {
 import { INTERNAL_ACCOUNTS, type InternalRole } from "@/lib/internal-auth";
 import { permsLabel, type ModulePerms } from "@/lib/auth/perms";
 import { InternalPermissionPicker, type InternalPermValue } from "@/components/sysadmin/internal-permission-picker";
+import { VendorAccessPicker, vendorGrantsFromValue, vendorValueFromGrants, type VendorAccessValue } from "@/components/sysadmin/vendor-access-picker";
 
 function fmtTime(iso?: string): string {
   if (!iso) return "—";
@@ -323,9 +324,13 @@ function EditInternalRoleUserModal({
 }
 
 /** Atur modul yang boleh dimasuki satu akun + izin Create / Read / Update / Delete per modul
- *  (migration 0094, owner 2026-12-09). Modul induk selalu ada dan wajib Read. Sysadmin tidak ditawarkan. */
-function UserModulesModal({ member, onClose, onDone }: { member: InternalRoleUserRow; onClose: () => void; onDone: () => void }) {
+ *  (migration 0094, owner 2026-12-09). Modul induk selalu ada dan wajib Read. Sysadmin tidak ditawarkan.
+ *  Migration 0107 (owner 2026-12-24): + portal Vendor Produksi yang boleh dibuka sebagai pengawas (Read / Write per vendor),
+ *  + penanda "boleh mengatur akses akun lain" (sebatas modul miliknya sendiri). */
+function UserModulesModal({ member, vendors, onClose, onDone }: { member: InternalRoleUserRow; vendors: VendorAccountRow[]; onClose: () => void; onDone: () => void }) {
   const [perms, setPerms] = useState<InternalPermValue>(() => Object.fromEntries(member.modules.map((m) => [m.role, m.perms])));
+  const [vendorAccess, setVendorAccess] = useState<VendorAccessValue>(() => vendorValueFromGrants(member.vendorAccess));
+  const [canGrant, setCanGrant] = useState(member.canGrantAccess);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -335,7 +340,7 @@ function UserModulesModal({ member, onClose, onDone }: { member: InternalRoleUse
     const grants = INTERNAL_ACCOUNTS.flatMap((a) => (perms[a.role] ? [{ role: a.role, perms: perms[a.role] as ModulePerms }] : []));
     setSaving(true);
     setError(null);
-    const res = await sysadminSetInternalUserModulesAction(member.id, grants, reason.trim());
+    const res = await sysadminSetInternalUserModulesAction(member.id, grants, reason.trim(), { vendorGrants: vendorGrantsFromValue(vendorAccess), canGrantAccess: member.role === "sysadmin" ? false : canGrant });
     setSaving(false);
     if (!res.ok) return setError(res.error);
     onDone();
@@ -344,16 +349,37 @@ function UserModulesModal({ member, onClose, onDone }: { member: InternalRoleUse
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B131B]/45 p-4" onClick={onClose}>
-      <div className="w-full max-w-[620px] rounded-lg bg-white shadow-[0_8px_24px_rgba(11,19,27,.2)]" onClick={(e) => e.stopPropagation()}>
+      <div className="flex max-h-[92vh] w-full max-w-[620px] flex-col rounded-lg bg-white shadow-[0_8px_24px_rgba(11,19,27,.2)]" onClick={(e) => e.stopPropagation()}>
         <div className="border-b border-border-subtle px-5 py-3.5 font-sans text-[13px] font-semibold text-text-primary">
           Akses Modul & Izin — <span className="font-mono">{member.username}</span>
         </div>
-        <div className="flex flex-col gap-3 px-5 py-4">
+        <div className="flex flex-col gap-3 overflow-y-auto px-5 py-4">
           <p className="font-sans text-[11.5px] leading-relaxed text-text-muted">
             Satu akun bisa membuka beberapa modul sekaligus. Klik modul untuk mengatur izinnya: Read (melihat), Create (menambah), Update (mengubah), Delete (menghapus/membatalkan).
             Modul induk ({INTERNAL_ACCOUNTS.find((a) => a.role === member.role)?.label}) selalu ada dan wajib Read. Perubahan berlaku seketika.
           </p>
           <InternalPermissionPicker homeRole={member.role} value={perms} onChange={setPerms} />
+
+          <div className="mt-1 border-t border-border-subtle pt-3">
+            <div className="mb-1 font-sans text-[12px] font-semibold text-text-primary">Portal Vendor Produksi</div>
+            <p className="mb-2 font-sans text-[11.5px] leading-relaxed text-text-muted">
+              Centang vendor yang boleh dibuka akun ini (tanpa password vendor). Read = hanya melihat; Write = boleh mengerjakan aksi vendor itu, tercatat atas nama akun ini.
+            </p>
+            <VendorAccessPicker vendors={vendors} value={vendorAccess} onChange={setVendorAccess} />
+          </div>
+
+          {member.role !== "sysadmin" && (
+            <label className="mt-1 flex items-start gap-2 rounded-md border border-[#E4E9EE] px-3 py-2.5 font-sans text-[12px] text-[#31414F]">
+              <input type="checkbox" checked={canGrant} onChange={(e) => setCanGrant(e.target.checked)} className="mt-0.5 h-3.5 w-3.5" />
+              <span>
+                <span className="font-semibold">Boleh mengatur akses akun lain</span>
+                <span className="block text-[11px] leading-relaxed text-text-muted">
+                  Hanya sebatas modul, izin, dan vendor yang akun ini punya sendiri. Tidak bisa mengubah akunnya sendiri, akun Sysadmin, atau akun pemberi akses lain, dan tidak bisa menambah akun atau reset password.
+                </span>
+              </span>
+            </label>
+          )}
+
           <div>
             <div className="mb-1 font-sans text-[10.5px] font-medium uppercase tracking-wider text-text-muted">Alasan (wajib, tercatat ke log audit)</div>
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} className="input w-full" />
@@ -500,6 +526,12 @@ export default function SysadminAccountsPage() {
                       {INTERNAL_ACCOUNTS.find((a) => a.role === x.role)?.label ?? x.role} · <span className="font-mono">{permsLabel(x.perms)}</span>
                     </span>
                   ))}
+                  {m.vendorAccess.length > 0 && (
+                    <span title={m.vendorAccess.map((v) => `${vendorAccounts?.find((x) => x.id === v.vendorId)?.name ?? v.vendorId} (${v.canWrite ? "Write" : "Read"})`).join(", ")} className="rounded border border-[#F0C79A] bg-[#FFF6EC] px-1.5 py-px text-[10.5px]">
+                      Vendor · {m.vendorAccess.length}
+                    </span>
+                  )}
+                  {m.canGrantAccess && <span className="rounded border border-[#B7E0C4] bg-[#EEF9F1] px-1.5 py-px text-[10.5px]">Pemberi akses</span>}
                 </span>
                 <span className={m.active ? "font-semibold text-success-fg" : "text-text-muted"}>{m.active ? "Aktif" : "Nonaktif"}</span>
                 <span className="flex items-center justify-end gap-2">
@@ -582,7 +614,7 @@ export default function SysadminAccountsPage() {
       )}
 
       {showAddInternalUser && <AddInternalRoleUserModal role={selectedRole} onClose={() => setShowAddInternalUser(false)} onDone={reload} />}
-      {modulesUser && <UserModulesModal member={modulesUser} onClose={() => setModulesUser(null)} onDone={reload} />}
+      {modulesUser && <UserModulesModal member={modulesUser} vendors={vendorAccounts ?? []} onClose={() => setModulesUser(null)} onDone={reload} />}
       {editingInternalUser && (
         <EditInternalRoleUserModal
           member={editingInternalUser}

@@ -28,7 +28,15 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
  *  adalah akun sub-user (vendor_users), bukan akun utama vendor. `allowedPages` = daftar path yang
  *  boleh diakses (dicek proxy.ts); array kosong berarti tidak ada halaman kerja yang diizinkan
  *  (jarang terjadi, tapi tidak dianggap "akses penuh" seperti akun utama). */
-export type VendorActor = { vendorUserId: string; username: string; name: string; allowedPages: string[] };
+export type VendorActor = {
+  vendorUserId: string;
+  username: string;
+  name: string;
+  allowedPages: string[];
+  /** Akun INTERNAL yang membuka portal vendor ini sebagai "pengawas" (migration 0107, owner 2026-12-24): bukan anggota tim vendor.
+   *  `canWrite` false = hanya Read (semua aksi vendor ditolak server). Dibaca ulang dari database di requireSession. */
+  supervisor?: { internalUserId: string; canWrite: boolean };
+};
 
 /** Identitas anggota tim modul internal (owner 2026-09-29, migration 0060) -- HANYA ada untuk role
  *  yang login-nya lewat akun sub-user (internal_role_users), bukan akun utama modul (password
@@ -99,7 +107,9 @@ function parseVendorActor(raw: unknown): VendorActor | null {
   if (!raw || typeof raw !== "object") return null;
   const a = raw as Record<string, unknown>;
   if (typeof a.vendorUserId !== "string" || typeof a.username !== "string" || typeof a.name !== "string" || !Array.isArray(a.allowedPages)) return null;
-  return { vendorUserId: a.vendorUserId, username: a.username, name: a.name, allowedPages: a.allowedPages.filter((p): p is string => typeof p === "string") };
+  const sup = a.supervisor && typeof a.supervisor === "object" ? (a.supervisor as Record<string, unknown>) : null;
+  const supervisor = sup && typeof sup.internalUserId === "string" ? { internalUserId: sup.internalUserId, canWrite: sup.canWrite === true } : undefined;
+  return { vendorUserId: a.vendorUserId, username: a.username, name: a.name, allowedPages: a.allowedPages.filter((p): p is string => typeof p === "string"), ...(supervisor ? { supervisor } : {}) };
 }
 
 async function verifyVendorToken(token: string | undefined): Promise<{ vendorId: string; vendorActor: VendorActor | null } | null> {
@@ -143,7 +153,7 @@ export async function requireSession(): Promise<Session> {
   }
   // Akun bernama yang izinnya dibatasi/multi-modul: izin dibaca ulang dari database supaya perubahan
   // Sysadmin (cabut modul, ubah C/R/U/D, nonaktifkan akun) berlaku seketika, tidak menunggu login ulang.
-  const session = await refreshRestrictedActors(raw);
+  const session = await refreshSupervisorAccess(await refreshRestrictedActors(raw));
   if (session.internalRoles.length === 0 && !session.vendorId) {
     throw new Error("Unauthorized: akses akun ini sudah dicabut oleh Sysadmin. Silakan login ulang.");
   }
@@ -210,6 +220,38 @@ async function refreshRestrictedActors(session: Session): Promise<Session> {
   }
   if (dropped.size === 0 && actors.every((a, i) => a === session.internalActors[i])) return session;
   return { ...session, internalActors: actors, internalRoles: session.internalRoles.filter((r) => !dropped.has(r)) };
+}
+
+type SupervisorCacheEntry = { at: number; active: boolean; canWrite: Map<string, boolean> };
+const supervisorCache = new Map<string, SupervisorCacheEntry>();
+
+/** Pengawas vendor (akun internal yang membuka portal vendor, migration 0107): hak vendor itu dibaca ulang dari database
+ *  supaya pencabutan / perubahan Read-Write oleh Sysadmin (atau pemberi akses) berlaku seketika. Akses dicabut = sesi vendor
+ *  dibuang dari sesi ini. Galat database (mis. migration belum dijalankan) = pakai isi cookie apa adanya. */
+async function refreshSupervisorAccess(session: Session): Promise<Session> {
+  const actor = session.vendorActor;
+  const sup = actor?.supervisor;
+  if (!actor || !sup || !session.vendorId) return session;
+  const now = Date.now();
+  let entry = supervisorCache.get(sup.internalUserId);
+  if (!entry || now - entry.at > GRANT_CACHE_MS) {
+    try {
+      const { supabaseServer } = await import("../supabase/server");
+      const db = supabaseServer();
+      const [user, access] = await Promise.all([
+        db.from("internal_role_users").select("id,active").eq("id", sup.internalUserId).maybeSingle(),
+        db.from("internal_user_vendor_access").select("vendor_id,can_write").eq("user_id", sup.internalUserId),
+      ]);
+      if (user.error || access.error) return session;
+      entry = { at: now, active: !!user.data && user.data.active !== false, canWrite: new Map((access.data ?? []).map((r) => [r.vendor_id as string, r.can_write === true])) };
+      supervisorCache.set(sup.internalUserId, entry);
+    } catch {
+      return session;
+    }
+  }
+  if (!entry.active || !entry.canWrite.has(session.vendorId)) return { ...session, vendorId: null, vendorActor: null };
+  const canWrite = entry.canWrite.get(session.vendorId) === true;
+  return canWrite === sup.canWrite ? session : { ...session, vendorActor: { ...actor, supervisor: { ...sup, canWrite } } };
 }
 
 export function requireInternalRole(session: Session, role: InternalRole, op?: InternalOp): void {
