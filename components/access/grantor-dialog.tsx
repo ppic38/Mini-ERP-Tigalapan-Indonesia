@@ -35,7 +35,7 @@ export function GrantorDialog({ onClose }: { onClose: () => void }) {
   const vendorName = (id: string) => view?.vendors.find((v) => v.id === id)?.name ?? id;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0B131B]/50 p-4" onClick={onClose}>
+    <div data-ro-keep="" className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0B131B]/50 p-4" onClick={onClose}>
       <div className="flex max-h-[92vh] w-full max-w-[760px] flex-col rounded-lg bg-white shadow-[0_8px_24px_rgba(11,19,27,.2)]" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
           <div className="font-sans text-[13px] font-semibold text-text-primary">Kelola Akses</div>

@@ -17,7 +17,8 @@ import { vendorHasPageAccess } from "@/lib/mrp/vendorPages";
 import { seenPoKey, useSeenPoIds } from "@/lib/shell/seen-po";
 import { INTERNAL_ACCOUNTS, type InternalRole } from "@/lib/internal-auth";
 import { moduleHomeHref } from "@/lib/shell/modules";
-import { getMyAccessInfoAction, getMyModulePermsAction } from "@/lib/auth/actions";
+import { getMyAccessInfoAction, getMyModulePermsAction, type MyAccessInfo } from "@/lib/auth/actions";
+import { GrantorDialog } from "@/components/access/grantor-dialog";
 import { ReadOnlyGuard } from "@/components/shell/read-only-guard";
 import {
   countMaterialClaimsUnresolved,
@@ -139,6 +140,27 @@ export function AppShell({
   useEffect(() => {
     if (mounted && role === "sysadmin" && unlockedRoles.includes("sysadmin") && activeIdentity !== null && activeIdentity !== "sysadmin") setActiveIdentity("sysadmin");
   }, [mounted, role, unlockedRoles, activeIdentity, setActiveIdentity]);
+
+  // Hak tambahan akun bernama modul internal (migration 0107): portal vendor yang boleh dibuka sebagai pengawas + Kelola Akses (pemberi akses).
+  // Hanya untuk menampilkan menu di sidebar; penjaga sebenarnya di server.
+  const openAsSupervisor = useVendorAuthStore((s) => s.openAsSupervisor);
+  const [accessInfo, setAccessInfo] = useState<MyAccessInfo | null>(null);
+  const [grantorOpen, setGrantorOpen] = useState(false);
+  const [openingVendor, setOpeningVendor] = useState<string | null>(null);
+  const [vendorOpenError, setVendorOpenError] = useState<string | null>(null);
+  const showAccessMenu = isGated && !sysadminMode && !!internalActors[role as InternalRole];
+  useEffect(() => {
+    if (!mounted || !showAccessMenu) return;
+    let alive = true;
+    getMyAccessInfoAction()
+      .then((info) => {
+        if (alive) setAccessInfo(info);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [mounted, showAccessMenu, role]);
 
   // Identitas aktif mengikuti halaman yang dibuka (hanya relevan untuk akun yang punya sesi internal DAN portal vendor, yaitu pengawas vendor, migration 0107):
   // snapshot data dipotong ke vendor hanya kalau identitas aktifnya "vendor" (lihat registerSnapshotVendorScope), jadi membuka halaman modul internal lewat
@@ -397,6 +419,7 @@ export function AppShell({
       {/* < lg: sidebar jadi laci; latar gelap menutupnya saat disentuh. */}
       {navOpen && <div className="fixed inset-0 z-30 bg-black/50 lg:hidden" onClick={() => setNavOpen(false)} aria-hidden />}
       {readOnly && <ReadOnlyGuard />}
+      {grantorOpen && <GrantorDialog onClose={() => setGrantorOpen(false)} />}
       {/* data-ro-keep: sidebar & topbar tidak pernah disentuh "Mode lihat saja"; `contents` = tidak mengubah tata letak. */}
       <div data-ro-keep="" className="contents">
       <Sidebar
@@ -421,6 +444,26 @@ export function AppShell({
                   if (!target) return;
                   setActiveIdentity(target.role);
                   router.push(target.homeHref);
+                },
+              }
+            : undefined
+        }
+        accessExtras={
+          showAccessMenu && accessInfo && (accessInfo.vendors.length > 0 || accessInfo.canGrantAccess)
+            ? {
+                vendors: accessInfo.vendors.map((v) => ({ id: v.vendorId, label: v.vendorName, canWrite: v.canWrite })),
+                busyId: openingVendor,
+                error: vendorOpenError,
+                canGrant: accessInfo.canGrantAccess,
+                onOpenGrantor: () => setGrantorOpen(true),
+                onOpenVendor: (id) => {
+                  setVendorOpenError(null);
+                  setOpeningVendor(id);
+                  void openAsSupervisor(id).then((res) => {
+                    setOpeningVendor(null);
+                    if (res.ok) router.push("/vendor-maklon/po-produksi");
+                    else setVendorOpenError(res.error);
+                  });
                 },
               }
             : undefined

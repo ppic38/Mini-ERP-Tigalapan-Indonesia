@@ -149,7 +149,10 @@ export function Sidebar({
   drawerOnly = false,
   collapsible = false,
   moduleSwitch,
+  accessExtras,
 }: {
+  /** Hak tambahan akun bernama (migration 0107): portal vendor yang boleh dibuka sebagai pengawas + menu Kelola Akses untuk pemberi akses. */
+  accessExtras?: { vendors: { id: string; label: string; canWrite: boolean }[]; onOpenVendor: (id: string) => void; busyId: string | null; error: string | null; canGrant: boolean; onOpenGrantor: () => void };
   /** Pindah modul tanpa login ulang (owner 2026-12-09): satu akun bisa membuka beberapa modul. Hanya tampil kalau ada
    *  lebih dari satu modul yang terbuka di sesi ini. Kosong = tidak tampil. */
   moduleSwitch?: { current: string; modules: { role: string; label: string }[]; onSwitch: (role: string) => void };
@@ -284,6 +287,49 @@ export function Sidebar({
               </button>
             ))}
           </div>
+        </div>
+      )}
+      {accessExtras && (accessExtras.vendors.length > 0 || accessExtras.canGrant) && (
+        <div className={cn("border-b border-white/8 px-2.5 pb-2.5 pt-2.5", collapsed && "lg:hidden")}>
+          {accessExtras.vendors.length > 0 && (
+            <>
+              <div className="mb-1.5 flex items-center gap-1.5 px-1 font-sans text-[10px] font-semibold uppercase tracking-wider text-[#7C89A6]">
+                <Repeat size={11} />
+                Portal vendor produksi
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {accessExtras.vendors.map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    disabled={accessExtras.busyId !== null}
+                    onClick={() => {
+                      onClose?.();
+                      accessExtras.onOpenVendor(v.id);
+                    }}
+                    title={v.canWrite ? "Akses Write" : "Akses Read (hanya melihat)"}
+                    className="rounded-md bg-[#EA580C]/25 px-2 py-1 font-sans text-[11px] font-semibold text-[#FDBA74] transition-colors hover:bg-[#EA580C]/45 hover:text-white disabled:opacity-60"
+                  >
+                    {accessExtras.busyId === v.id ? "Membuka…" : v.label}
+                    <span className="ml-1 text-[9.5px] font-medium opacity-70">{v.canWrite ? "W" : "R"}</span>
+                  </button>
+                ))}
+              </div>
+              {accessExtras.error && <div className="mt-1.5 px-1 font-sans text-[10.5px] text-[#FCA5A5]">{accessExtras.error}</div>}
+            </>
+          )}
+          {accessExtras.canGrant && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose?.();
+                accessExtras.onOpenGrantor();
+              }}
+              className={cn("w-full rounded-md bg-white/8 px-2 py-1.5 text-left font-sans text-[11px] font-semibold text-[#9AA4BE] transition-colors hover:bg-white/15 hover:text-white", accessExtras.vendors.length > 0 && "mt-2")}
+            >
+              Kelola Akses
+            </button>
+          )}
         </div>
       )}
       <div className={cn("flex flex-col gap-0.5 p-2.5", collapsed && "lg:px-1.5")}>
