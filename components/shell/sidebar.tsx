@@ -25,7 +25,6 @@ import {
   BookOpen,
   PanelLeftClose,
   PanelLeftOpen,
-  Repeat,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -148,14 +147,13 @@ export function Sidebar({
   boxedHrefs,
   drawerOnly = false,
   collapsible = false,
-  moduleSwitch,
+  onGroupNavigate,
   accessExtras,
 }: {
   /** Hak tambahan akun bernama (migration 0107): portal vendor yang boleh dibuka sebagai pengawas + menu Kelola Akses untuk pemberi akses. */
   accessExtras?: { vendors: { id: string; label: string; canWrite: boolean }[]; onOpenVendor: (id: string) => void; busyId: string | null; error: string | null; canGrant: boolean; onOpenGrantor: () => void };
-  /** Pindah modul tanpa login ulang (owner 2026-12-09): satu akun bisa membuka beberapa modul. Hanya tampil kalau ada
-   *  lebih dari satu modul yang terbuka di sesi ini. Kosong = tidak tampil. */
-  moduleSwitch?: { current: string; modules: { role: string; label: string }[]; onSwitch: (role: string) => void };
+  /** Menu di dalam grup diklik -- akun dengan beberapa modul memakainya untuk mengganti identitas modul tanpa login ulang. */
+  onGroupNavigate?: (groupKey: NavGroup["key"]) => void;
   /** Tombol lipat sidebar jadi ikon saja (hanya layar lebar; di HP sidebar tetap laci penuh). Pilihan diingat per browser. Bawaan false = perilaku lama. */
   collapsible?: boolean;
   /** Kerangka menu atas (gaya Odoo): sidebar hanya dipakai sebagai laci di layar kecil dan disembunyikan di
@@ -172,7 +170,7 @@ export function Sidebar({
   mobileOpen?: boolean;
   onClose?: () => void;
   items: NavItem[];
-  /** Mode Sysadmin (owner 2026-09-29): sidebar BERTUMPUK -- tiap modul jadi grup yang bisa
+  /** Sidebar BERTUMPUK (Mode Sysadmin owner 2026-09-29; akun dengan beberapa modul owner 2026-12-24) -- tiap modul jadi grup yang bisa
    *  dibuka/ditutup. Kalau diisi, `items` diabaikan. */
   groups?: NavGroup[];
   /** Grup yang dibuka otomatis kalau `activeHref` tidak cocok dengan menu mana pun (halaman
@@ -189,11 +187,11 @@ export function Sidebar({
   // user (localStorage, best-effort -- AppShell baru merender Sidebar setelah mount di client, jadi
   // aman dibaca di sini). Sidebar ikut mount ulang tiap pindah halaman, jadi grup aktif yang baru
   // ditutup akan terbuka lagi begitu user membuka halaman lain di modul itu.
-  const activeGroup = groups?.find((g) => (activeHref ? g.items.some((i) => i.href === activeHref) : false))?.key ?? activeGroupKey;
+  const hasActive = (g: NavGroup) => !!activeHref && g.items.some((i) => i.href === activeHref);
+  const activeGroup = (groups?.find((g) => g.key === activeGroupKey && hasActive(g)) ?? groups?.find(hasActive))?.key ?? activeGroupKey;
   const [openKeys, setOpenKeys] = useState<string[]>(() => {
-    if (!groups) return [];
     const stored = readOpenGroups();
-    return activeGroup && !stored.includes(activeGroup) ? [...stored, activeGroup] : stored;
+    return groups && activeGroup && !stored.includes(activeGroup) ? [...stored, activeGroup] : stored;
   });
   const [collapsedPref, setCollapsedPref] = useState<boolean>(() => (collapsible ? readCollapsed() : false));
   const collapsed = collapsible && collapsedPref;
@@ -231,6 +229,52 @@ export function Sidebar({
     });
   }
 
+  // Portal vendor yang boleh dibuka akun ini (pengawas, migration 0107): grup berkotak oranye seperti "Vendor Produksi" di sidebar bertumpuk.
+  const vendorKey = "vendorMaklon";
+  const vendorGroup = accessExtras && accessExtras.vendors.length > 0 && (
+    <div className={cn("mt-1.5 flex flex-col gap-0.5 rounded-[10px] border p-1", ACCENT_STYLES.orange.box)}>
+      <button
+        type="button"
+        onClick={() => toggleGroup(vendorKey)}
+        aria-expanded={isOpen(vendorKey)}
+        className={cn("flex items-center gap-1.5 rounded-[8px] px-2 py-2 text-left font-sans text-[11px] font-semibold uppercase tracking-wider text-white", collapsed && "lg:hidden")}
+      >
+        {isOpen(vendorKey) ? <ChevronDown size={13} className="flex-shrink-0" /> : <ChevronRight size={13} className="flex-shrink-0" />}
+        <span className="flex-1">Vendor Produksi</span>
+      </button>
+      {collapsed && (
+        <button
+          type="button"
+          onClick={() => expandGroup(vendorKey)}
+          title="Vendor Produksi"
+          aria-label="Buka menu Vendor Produksi"
+          className="hidden h-8 items-center justify-center rounded-[8px] font-sans text-[10px] font-bold tracking-wide text-white lg:flex"
+        >
+          {GROUP_ABBR[vendorKey]}
+        </button>
+      )}
+      {isOpen(vendorKey) &&
+        accessExtras.vendors.map((v) => (
+          <button
+            key={v.id}
+            type="button"
+            disabled={accessExtras.busyId !== null}
+            onClick={() => {
+              onClose?.();
+              accessExtras.onOpenVendor(v.id);
+            }}
+            title={v.canWrite ? "Akses Write" : "Akses Read (hanya melihat)"}
+            className={cn("flex items-center gap-2.5 rounded-[8px] py-2 pl-4 pr-3 text-left font-sans text-[12.5px] font-medium text-[#9AA4BE] hover:text-white disabled:opacity-60", collapsed && "lg:hidden")}
+          >
+            <Building2 size={15} strokeWidth={2} className="flex-shrink-0 opacity-90" />
+            <span className="flex-1">{accessExtras.busyId === v.id ? "Membuka…" : v.label}</span>
+            <span className="flex-shrink-0 font-mono text-[9.5px] opacity-70">{v.canWrite ? "W" : "R"}</span>
+          </button>
+        ))}
+      {accessExtras.error && <div className={cn("px-2 pb-1 font-sans text-[10.5px] text-[#FCA5A5]", collapsed && "lg:hidden")}>{accessExtras.error}</div>}
+    </div>
+  );
+
   return (
     <div
       className={cn(
@@ -261,77 +305,6 @@ export function Sidebar({
           </button>
         )}
       </div>
-      {moduleSwitch && moduleSwitch.modules.length > 1 && (
-        <div className={cn("border-b border-white/8 px-2.5 pb-2.5 pt-2.5", collapsed && "lg:hidden")}>
-          <div className="mb-1.5 flex items-center gap-1.5 px-1 font-sans text-[10px] font-semibold uppercase tracking-wider text-[#7C89A6]">
-            <Repeat size={11} />
-            Pindah modul
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {moduleSwitch.modules.map((m) => (
-              <button
-                key={m.role}
-                type="button"
-                onClick={() => {
-                  if (m.role !== moduleSwitch.current) {
-                    onClose?.();
-                    moduleSwitch.onSwitch(m.role);
-                  }
-                }}
-                className={cn(
-                  "rounded-md px-2 py-1 font-sans text-[11px] font-semibold transition-colors",
-                  m.role === moduleSwitch.current ? "bg-accent-blue text-white" : "bg-white/8 text-[#9AA4BE] hover:bg-white/15 hover:text-white"
-                )}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {accessExtras && (accessExtras.vendors.length > 0 || accessExtras.canGrant) && (
-        <div className={cn("border-b border-white/8 px-2.5 pb-2.5 pt-2.5", collapsed && "lg:hidden")}>
-          {accessExtras.vendors.length > 0 && (
-            <>
-              <div className="mb-1.5 flex items-center gap-1.5 px-1 font-sans text-[10px] font-semibold uppercase tracking-wider text-[#7C89A6]">
-                <Repeat size={11} />
-                Portal vendor produksi
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {accessExtras.vendors.map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    disabled={accessExtras.busyId !== null}
-                    onClick={() => {
-                      onClose?.();
-                      accessExtras.onOpenVendor(v.id);
-                    }}
-                    title={v.canWrite ? "Akses Write" : "Akses Read (hanya melihat)"}
-                    className="rounded-md bg-[#EA580C]/25 px-2 py-1 font-sans text-[11px] font-semibold text-[#FDBA74] transition-colors hover:bg-[#EA580C]/45 hover:text-white disabled:opacity-60"
-                  >
-                    {accessExtras.busyId === v.id ? "Membuka…" : v.label}
-                    <span className="ml-1 text-[9.5px] font-medium opacity-70">{v.canWrite ? "W" : "R"}</span>
-                  </button>
-                ))}
-              </div>
-              {accessExtras.error && <div className="mt-1.5 px-1 font-sans text-[10.5px] text-[#FCA5A5]">{accessExtras.error}</div>}
-            </>
-          )}
-          {accessExtras.canGrant && (
-            <button
-              type="button"
-              onClick={() => {
-                onClose?.();
-                accessExtras.onOpenGrantor();
-              }}
-              className={cn("w-full rounded-md bg-white/8 px-2 py-1.5 text-left font-sans text-[11px] font-semibold text-[#9AA4BE] transition-colors hover:bg-white/15 hover:text-white", accessExtras.vendors.length > 0 && "mt-2")}
-            >
-              Kelola Akses
-            </button>
-          )}
-        </div>
-      )}
       <div className={cn("flex flex-col gap-0.5 p-2.5", collapsed && "lg:px-1.5")}>
         {groups
           ? groups.map((group) => {
@@ -381,7 +354,21 @@ export function Sidebar({
                       {groupBadge > 0 && <span className="absolute right-1.5 top-1 h-2 w-2 rounded-full bg-danger ring-2 ring-surface-nav" aria-hidden />}
                     </button>
                   )}
-                  {open && group.items.map((item) => <SidebarItem key={item.label} item={item} activeHref={activeHref} badgeOverrides={badgeOverrides} nested onNavigate={onClose} collapsed={collapsed} />)}
+                  {open &&
+                    group.items.map((item) => (
+                      <SidebarItem
+                        key={item.label}
+                        item={item}
+                        activeHref={activeHref}
+                        badgeOverrides={badgeOverrides}
+                        nested
+                        onNavigate={() => {
+                          onClose?.();
+                          onGroupNavigate?.(group.key);
+                        }}
+                        collapsed={collapsed}
+                      />
+                    ))}
                 </div>
               );
             })
@@ -409,6 +396,21 @@ export function Sidebar({
               flush();
               return out;
             })()}
+        {vendorGroup}
+        {accessExtras?.canGrant && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose?.();
+              accessExtras.onOpenGrantor();
+            }}
+            title={collapsed ? "Kelola Akses" : undefined}
+            className={cn("mt-1 flex items-center gap-2.5 rounded-[8px] px-3 py-2 text-left font-sans text-[12.5px] font-medium text-[#9AA4BE] hover:text-white", collapsed && "lg:justify-center lg:px-0")}
+          >
+            <Users size={15} strokeWidth={2} className="flex-shrink-0 opacity-90" />
+            <span className={cn("flex-1", collapsed && "lg:hidden")}>Kelola Akses</span>
+          </button>
+        )}
       </div>
       {help && (
         <div className="mt-auto flex flex-col gap-1 border-t border-white/8 p-2.5">

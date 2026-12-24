@@ -274,12 +274,17 @@ export function AppShell({
 
   // [wh-cepat 2026-12-10] Badge Penerimaan Warehouse = perhitungan HPP seluruh resi (berat). Dulu dihitung ulang di SETIAP render AppShell (tiap ketik di kotak cari,
   // buka popup, dst.); sekarang hanya saat data store berubah, dan memakai hasil yang sama dengan halaman Penerimaan (warehouseReceivableGroupsCached).
+  // Akun dengan beberapa modul menampilkan badge semua modulnya, jadi badge Warehouse ikut dihitung walau halaman yang dibuka modul lain.
+  const needsWarehouseBadge =
+    !sysadminMode &&
+    (role === "warehouse" ||
+      (isGated && unlockedRoles.includes("warehouse") && !!internalActors.warehouse && internalActors.warehouse.username === internalActors[role as InternalRole]?.username));
   const warehousePendingCount = useMemo(
     () =>
-      role === "warehouse" && !sysadminMode
+      needsWarehouseBadge
         ? countWarehousePendingReceipt(deliveryKolis, vendorInvoices, mrpDetails, staticMrps, productionBatches, productionResults, productionGroupMeta, invoices, warehouseReceipts, ekspedisiRates, itemSellingPrices, hargaMaklon)
         : null,
-    [role, sysadminMode, deliveryKolis, vendorInvoices, mrpDetails, staticMrps, productionBatches, productionResults, productionGroupMeta, invoices, warehouseReceipts, ekspedisiRates, itemSellingPrices, hargaMaklon]
+    [needsWarehouseBadge, deliveryKolis, vendorInvoices, mrpDetails, staticMrps, productionBatches, productionResults, productionGroupMeta, invoices, warehouseReceipts, ekspedisiRates, itemSellingPrices, hargaMaklon]
   );
 
   // Dihitung PER modul (parameter `role` di sini sengaja menimpa prop `role` di luar) supaya mode
@@ -361,7 +366,19 @@ export function AppShell({
   }
   // [NONAKTIF-SYSADMIN] 2026-12-09 (owner: Sysadmin lambat): badge semua modul tidak dihitung; sidebar Sysadmin yang sekarang hanya memuat grup Sysadmin
   // tidak punya badge. Mengaktifkan lagi: pakai blok yang dikomentari (dan hapus `undefined`).
-  const badgeOverrides: Record<string, number> | undefined = sysadminMode ? undefined : computeBadges(role);
+  // Modul internal yang sudah terbuka di sesi ini (Sysadmin tidak ikut daftar). Revisi 2026-12-10: hanya modul milik AKUN YANG SAMA dengan modul yang
+  // sedang dibuka -- modul yang terbuka atas nama orang lain (sisa login lain di browser ini) tidak ikut, supaya pindah modul tidak berganti username.
+  const currentUsername = internalActors[role as InternalRole]?.username;
+  const switchableModules = INTERNAL_ACCOUNTS.filter(
+    (a) => a.role !== "sysadmin" && unlockedRoles.includes(a.role) && internalActors[a.role]?.username === currentUsername
+  );
+  // Lebih dari satu modul = sidebar bertumpuk, satu grup per modul (owner 2026-12-24: seperti sidebar awal Sysadmin).
+  const stackedModules = isGated && !sysadminMode && switchableModules.length > 1 ? switchableModules : [];
+  const badgeOverrides: Record<string, number> | undefined = sysadminMode
+    ? undefined
+    : stackedModules.length > 0
+      ? Object.assign({}, ...stackedModules.map((a) => computeBadges(a.role) ?? {}))
+      : computeBadges(role);
   // const badgeOverrides: Record<string, number> | undefined = sysadminMode
   //   ? Object.assign({}, ...SYSADMIN_GROUP_ORDER.map((r) => computeBadges(r) ?? {}))
   //   : computeBadges(role);
@@ -395,13 +412,6 @@ export function AppShell({
         : (roleOverride ?? nav.role);
   // Logout/profil milik shell internal (bukan shell vendor) -- termasuk Sysadmin yang sedang di halaman vendor.
   const internalShell = isGated || sysadminMode;
-  // Modul internal yang sudah terbuka di sesi ini (Sysadmin tidak ikut daftar pindah modul).
-  // Revisi 2026-12-10: hanya modul milik AKUN YANG SAMA dengan modul yang sedang dibuka -- modul yang terbuka atas nama
-  // orang lain (sisa login lain di browser ini) tidak ikut, supaya pindah modul tidak berganti username.
-  const currentUsername = internalActors[role as InternalRole]?.username;
-  const switchableModules = INTERNAL_ACCOUNTS.filter(
-    (a) => a.role !== "sysadmin" && unlockedRoles.includes(a.role) && internalActors[a.role]?.username === currentUsername
-  );
   // "Mode lihat saja" (owner 2026-12-10): akun bernama yang di modul ini HANYA diberi Read -> tombol aksi di semua
   // halaman modul disembunyikan (ReadOnlyGuard). Halaman Profil Saya dikecualikan (ganti password sendiri tetap boleh).
   const pagePerms = isGated && !sysadminMode ? modulePerms[role as InternalRole] : undefined;
@@ -424,7 +434,13 @@ export function AppShell({
       <div data-ro-keep="" className="contents">
       <Sidebar
         items={sidebarItems}
-        groups={sysadminMode ? sysadminNavGroups() : undefined}
+        groups={
+          sysadminMode
+            ? sysadminNavGroups()
+            : stackedModules.length > 0
+              ? stackedModules.map((a) => ({ key: a.role, label: a.label, items: NAV[a.role].items }))
+              : undefined
+        }
         activeGroupKey={role}
         activeHref={activeHref}
         badgeOverrides={badgeOverrides}
@@ -433,21 +449,11 @@ export function AppShell({
         drawerOnly={topNav}
         // Tombol lipat sidebar (layar lebar): modul internal termasuk Mode Sysadmin (sidebar bertumpuk: grup jadi singkatan, klik membuka penuh). Portal Vendor Produksi tidak berubah.
         collapsible={internalShell}
-        // Satu akun, beberapa modul: pindah modul dari sidebar tanpa login ulang (hanya modul internal biasa; Mode Sysadmin punya sidebar bertumpuk sendiri).
-        moduleSwitch={
-          isGated && !sysadminMode && switchableModules.length > 1
-            ? {
-                current: role,
-                modules: switchableModules.map((a) => ({ role: a.role, label: a.label })),
-                onSwitch: (r) => {
-                  const target = switchableModules.find((a) => a.role === r);
-                  if (!target) return;
-                  setActiveIdentity(target.role);
-                  router.push(target.homeHref);
-                },
-              }
-            : undefined
-        }
+        // Satu akun, beberapa modul: menu modul lain langsung bisa dibuka tanpa login ulang.
+        onGroupNavigate={(key) => {
+          const target = stackedModules.find((a) => a.role === key);
+          if (target && target.role !== role) setActiveIdentity(target.role);
+        }}
         accessExtras={
           showAccessMenu && accessInfo && (accessInfo.vendors.length > 0 || accessInfo.canGrantAccess)
             ? {

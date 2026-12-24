@@ -2404,3 +2404,6 @@ Owner: kalau dibayar pakai deposit tidak perlu bukti bayar. Berlaku di Payment (
 
 ## API baca kinerja vendor produksi (2026-12-24, tanpa migration) [api-kinerja]
 Owner: pihak lain perlu menarik hasil produksi, on-time, yield, reject rate, dan output vs kapasitas vendor, selalu terbaru, hanya baca. `GET /api/v1/kinerja-vendor` (JSON atau CSV), kunci `Authorization: Bearer` dari env `API_BACA_KEYS` ("nama:kunci", dipisah koma; kosong = mati). Tidak ada harga/HPP/rekening. Hasil disimpan 10 menit per instance. Panduan dan rumus: `docs/api-kinerja-vendor.md`. Diuji lokal hanya-baca ke database: 401/405/200, CSV, filter; belum dicocokkan angka per angka dengan layar.
+
+## Akun dengan beberapa modul memakai sidebar bertumpuk (2026-12-24, tanpa migration) [sidebar-tumpuk]
+Owner: tombol "Pindah modul" diganti bentuk sidebar awal Sysadmin. Tiap modul jadi grup yang bisa dibuka-tutup (klik menu modul lain langsung pindah, tanpa login ulang), portal vendor pengawas jadi grup oranye "Vendor Produksi" dengan tanda R/W, Kelola Akses di bawahnya. Badge semua modul akun ikut dihitung. Akun satu modul tidak berubah (grup vendor hanya kalau punya akses). Diuji: tsc, eslint, preview komponen dengan data contoh; belum dicoba dengan login asli.
