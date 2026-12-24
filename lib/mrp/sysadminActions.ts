@@ -319,8 +319,11 @@ export async function listInternalRoleUsersAction(): Promise<ActionResult<Intern
 /** Tulis daftar modul akun (hapus yang tidak ada di daftar, simpan sisanya). Dipakai Sysadmin dan pemberi akses. */
 async function writeUserModules(db: ReturnType<typeof supabaseServer>, userId: string, normalized: { role: InternalRole; perms: ModulePerms }[]): Promise<void> {
   const keep = normalized.map((g) => g.role);
-  const { error: delErr } = await db.from("internal_user_modules").delete().eq("user_id", userId).not("role", "in", `(${keep.join(",")})`);
+  // Daftar kosong (akun berinduk Sysadmin tanpa modul tambahan): semua baris izin akun dihapus.
+  const delQuery = db.from("internal_user_modules").delete().eq("user_id", userId);
+  const { error: delErr } = keep.length > 0 ? await delQuery.not("role", "in", `(${keep.join(",")})`) : await delQuery;
   if (delErr) throw new Error(delErr.message);
+  if (keep.length === 0) return;
   const { error: upErr } = await db.from("internal_user_modules").upsert(
     normalized.map((g) => ({ user_id: userId, role: g.role, can_create: g.perms.c, can_read: g.perms.r, can_update: g.perms.u, can_delete: g.perms.d, updated_at: new Date().toISOString() })),
     { onConflict: "user_id,role" }
@@ -383,13 +386,16 @@ export async function sysadminSetInternalUserModulesAction(
     const seen = new Set<string>();
     for (const g of grants) {
       if (!INTERNAL_ACCOUNTS.some((a) => a.role === g.role)) throw new Error("Modul tidak dikenali.");
-      if (g.role === "sysadmin") throw new Error("Modul Sysadmin tidak bisa diberikan ke akun bernama.");
+      // Modul Sysadmin hanya boleh muncul di daftar kalau itu modul INDUK akun ini (akun bernama berinduk Sysadmin, mis. SYSADMIN02); tidak disimpan sebagai baris izin.
+      if (g.role === "sysadmin" && home !== "sysadmin") throw new Error("Modul Sysadmin tidak bisa diberikan ke akun bernama.");
       if (seen.has(g.role)) throw new Error("Modul dobel di daftar.");
       seen.add(g.role);
     }
-    const homeGrant = grants.find((g) => g.role === home);
-    if (!homeGrant) throw new Error("Modul induk akun ini wajib tetap ada.");
-    if (!homeGrant.perms.r) throw new Error("Modul induk wajib tetap boleh dibaca (Read), kalau tidak akun tidak bisa login.");
+    if (home !== "sysadmin") {
+      const homeGrant = grants.find((g) => g.role === home);
+      if (!homeGrant) throw new Error("Modul induk akun ini wajib tetap ada.");
+      if (!homeGrant.perms.r) throw new Error("Modul induk wajib tetap boleh dibaca (Read), kalau tidak akun tidak bisa login.");
+    }
 
     const { rows, available } = await readModuleRows([userId]);
     if (!available) throw new Error("Tabel izin belum ada -- jalankan migration 0094_internal_user_modules.sql di Supabase dulu.");
@@ -406,11 +412,13 @@ export async function sysadminSetInternalUserModulesAction(
     const wantGrantor = extras?.canGrantAccess !== undefined ? extras.canGrantAccess && home !== "sysadmin" : beforeGrantor;
     if (wantGrantor && !grantColumn) throw new Error("Kolom pemberi akses belum ada -- jalankan migration 0107_delegasi_akses_dan_pengawas_vendor.sql di Supabase dulu.");
 
-    const normalized = grants.map((g) => ({
-      role: g.role,
-      // Read adalah syarat: tanpa Read, Create/Update/Delete tidak berarti apa-apa.
-      perms: g.perms.r ? g.perms : { c: false, r: false, u: false, d: false },
-    }));
+    const normalized = grants
+      .filter((g) => g.role !== "sysadmin")
+      .map((g) => ({
+        role: g.role,
+        // Read adalah syarat: tanpa Read, Create/Update/Delete tidak berarti apa-apa.
+        perms: g.perms.r ? g.perms : { c: false, r: false, u: false, d: false },
+      }));
     await writeUserModules(db, userId, normalized);
 
     let afterVendors = beforeVendors;
