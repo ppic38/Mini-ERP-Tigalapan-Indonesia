@@ -1889,7 +1889,11 @@ export async function setInvoicesPaidAction(
   // tanpa lewat UI). Sekarang ditegakkan ULANG di sini: menandai PAID (bukan "Batalkan Bayar")
   // WAJIB menyertakan bukti, dan disimpan dalam operasi yang SAMA (bukan 2 round-trip terpisah
   // lagi) supaya tidak ada celah invoice sempat PAID tanpa bukti walau cuma sesaat.
-  if (paid && !proof?.dataUrl) throw new Error("Bukti pembayaran (PDF/JPG/PNG) wajib diupload sebelum invoice bisa ditandai lunas.");
+  // Pengecualian (owner 2026-12-24): tagihan yang lunas PENUH dari saldo deposit tidak perlu bukti, karena tidak ada uang yang ditransfer.
+  // Syaratnya diperiksa di server di bawah, dan pada jalur itu saldo dipotong DI SINI (bukan lewat panggilan terpisah).
+  const tanpaBukti = paid && !proof?.dataUrl;
+  const BUKTI_WAJIB = "Bukti pembayaran (PDF/JPG/PNG) wajib diupload sebelum invoice bisa ditandai lunas, kecuali tagihan lunas penuh dari saldo deposit.";
+  if (tanpaBukti && extra?.transferAmount !== undefined) throw new Error(BUKTI_WAJIB);
   const db = supabaseServer();
   const { data: invoices } = await db.from("raw_material_invoices").select("id,status,po_id,total_biaya,supplier,entity,faktur_pajak,booked_at,kode_transaksi,early_release,paid_at,no_invoice_vendor").in("id", invoiceIds);
   const uploadedAt = nowIso();
@@ -1934,6 +1938,31 @@ export async function setInvoicesPaidAction(
       if (supErr) throw new Error(`Gagal menyimpan dokumen pendukung (sudah menjalankan migration 0070?): ${supErr.message}`);
       const { error: supNameErr } = await db.from("raw_material_invoices").update({ support_file_name: extra.support.fileName ?? "dokumen-pendukung" }).eq("id", inv.id);
       if (supNameErr) throw new Error(`Gagal menyimpan dokumen pendukung (sudah menjalankan migration 0070?): ${supNameErr.message}`);
+    }
+  }
+
+  // Lunas dari deposit tanpa bukti: sisa tiap invoice harus tertutup saldo supplier-nya. DEBIT ditulis SEBELUM invoice ditandai lunas; kalau penandaan
+  // gagal, invoice tetap belum lunas dengan sisa Rp 0 dan bisa dibayar ulang tanpa memotong saldo dua kali.
+  if (tanpaBukti && payable.length > 0) {
+    const { data: debitRows, error: debitErr } = await db.from("vendor_deposits").select("amount,source_invoice_id").eq("kind", "DEBIT").in("source_invoice_id", payable.map((i) => i.id));
+    if (debitErr) throw new Error(debitErr.message);
+    const sisa = payable
+      .map((i) => ({ inv: i, amount: Number(i.total_biaya) - (debitRows ?? []).filter((r) => r.source_invoice_id === i.id).reduce((s, r) => s + Number(r.amount), 0) }))
+      .filter((x) => x.amount > 0.5);
+    const totalSisa = sisa.reduce((s, x) => s + x.amount, 0);
+    if (totalSisa > 0) {
+      if ((extra?.depositUsed ?? 0) < totalSisa - 0.5) throw new Error(BUKTI_WAJIB);
+      const supplier = sisa[0].inv.supplier;
+      if (sisa.some((x) => x.inv.supplier !== supplier)) throw new Error("Pembayaran dengan saldo deposit hanya bisa untuk invoice dari satu supplier.");
+      await requireInternalRole(await requireSession(), "finance", "create");
+      const { data: ledgerRows, error: ledgerErr } = await db.from("vendor_deposits").select("kind,amount").eq("supplier", supplier);
+      if (ledgerErr) throw new Error(ledgerErr.message);
+      const balance = (ledgerRows ?? []).reduce((a, r) => a + (r.kind === "CREDIT" ? Number(r.amount) : -Number(r.amount)), 0);
+      if (totalSisa > balance + 0.5) throw new Error(`Saldo deposit ${supplier} tidak cukup (tersedia Rp ${Math.round(balance).toLocaleString("id-ID")}).`);
+      const rows = [];
+      for (const x of sisa) rows.push({ id: await nextReadableId("VDP"), supplier, kind: "DEBIT", amount: x.amount, source_invoice_id: x.inv.id, note: `Dipakai untuk bayar invoice ${x.inv.id}.` });
+      const { error: insErr } = await db.from("vendor_deposits").insert(rows);
+      if (insErr) throw new Error(`Gagal mencatat pemakaian saldo deposit: ${insErr.message}`);
     }
   }
 

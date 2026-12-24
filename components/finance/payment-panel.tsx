@@ -275,10 +275,12 @@ export function PaymentPanel() {
   const noEntityToPay = selectableToPay.filter((i) => !i.entity);
   // Faktur pajak wajib dipilih untuk PV yang dibukukan sejak fitur ini berlaku (owner 2026-12-17); PV lama tetap bisa dibayar tanpa pilihan.
   const noFakturToPay = selectableToPay.filter((i) => i.fakturPajak === undefined && fakturPajakRequired(i.bookedAt));
-  const canPay = proofFiles.length > 0 && selectableToPay.length > 0 && !underpay && !overpayBlocked && noEntityToPay.length === 0 && noFakturToPay.length === 0;
+  // Lunas penuh dari deposit (owner 2026-12-24): tidak ada uang yang ditransfer, jadi bukti bayar tidak diminta.
+  const paidByDeposit = selectableToPay.length > 0 && dueNet <= 0.5 && transferNum === undefined;
+  const canPay = (proofFiles.length > 0 || paidByDeposit) && selectableToPay.length > 0 && !underpay && !overpayBlocked && noEntityToPay.length === 0 && noFakturToPay.length === 0;
 
   async function handlePay() {
-    if (proofFiles.length === 0) return;
+    if (proofFiles.length === 0 && !paidByDeposit) return;
     const ids = selectableToPay.map((i) => i.id);
     // Item revisi 2026-09-17 (owner: "action payment tidak bisa dilakukan kalau tidak upload
     // bukti pembayaran"): proof sekarang dikirim BERSAMAAN dengan penandaan lunas (1 panggilan,
@@ -290,17 +292,19 @@ export function PaymentPanel() {
     // pengaman terakhir sebelum dikirim (server sendiri tetap validasi ulang, lihat
     // applyVendorDepositAction), untuk jaga-jaga kalau cap sempat berubah antara input & klik.
     const amountToApply = Math.min(depositAmount, depositCap);
+    const proof = proofFiles[0] ? { dataUrl: proofFiles[0].dataUrl, fileName: proofFiles[0].fileName } : undefined;
     await setInvoicesPaid(
       ids,
       true,
-      { dataUrl: proofFiles[0].dataUrl, fileName: proofFiles[0].fileName },
+      proof,
       { transferAmount: transferNum, depositUsed: amountToApply, support: supportDataUrl ? { dataUrl: supportDataUrl, fileName: supportFileName } : undefined }
     );
-    if (depositSupplier && amountToApply > 0) {
+    // Tanpa bukti (lunas dari deposit), saldo sudah dipotong server bersamaan dengan penandaan lunas.
+    if (proof && depositSupplier && amountToApply > 0) {
       await applyVendorDeposit(depositSupplier, amountToApply, ids);
     }
     // File ke-2 dan seterusnya (kalau ada) disimpan setelah pembayaran tercatat; kegagalan hanya diberi tahu, pembayaran tidak dibatalkan.
-    const extraError = await saveExtraAttachments("INVOICE_PAYMENT_PROOF", ids, proofFiles);
+    const extraError = proof ? await saveExtraAttachments("INVOICE_PAYMENT_PROOF", ids, proofFiles) : null;
     if (extraError) window.alert("Pembayaran tersimpan, tetapi file tambahan gagal diunggah: " + extraError + "\nUnggah ulang lewat kolom Bukti Pembayaran > Ganti.");
     setSelected(new Set());
     setProofFiles([]);
@@ -613,6 +617,10 @@ export function PaymentPanel() {
               )}
             </div>
           );
+        }
+        // Lunas penuh dari saldo deposit: memang tidak ada bukti transfer.
+        if (!invoiceAwaitingPayment(i) && outstandingAmountForInvoice(i, vendorDeposits) <= 0.5 && vendorDeposits.some((e) => e.kind === "DEBIT" && e.sourceInvoiceId === i.id)) {
+          return <span className="font-sans text-[11px] text-text-muted">Lunas via deposit</span>;
         }
         // "PAID atau setelahnya" -- sebelum PAID belum ada apapun yang dibayar jadi belum relevan
         // untuk upload bukti pembayaran.
@@ -935,7 +943,8 @@ export function PaymentPanel() {
               <div className={"mt-3 grid gap-3 " + (depositSupplier && depositBalance > 0 ? "lg:grid-cols-2" : "")}>
                 <div className="flex h-full flex-col gap-1.5 rounded-md border border-dashed border-[#CBD5DF] bg-[#FAFBFC] px-4 py-3.5">
                   <label className="font-sans text-[11px] font-semibold uppercase tracking-wider text-text-primary">
-                    Bukti Pembayaran (PDF / JPG / PNG) <span className="text-danger-fg">*wajib</span>
+                    Bukti Pembayaran (PDF / JPG / PNG){" "}
+                    {paidByDeposit ? <span className="font-normal normal-case text-text-muted">(tidak wajib, lunas dari deposit)</span> : <span className="text-danger-fg">*wajib</span>}
                   </label>
                   <MultiFileInput files={proofFiles} onChange={setProofFiles} readFile={readProofFile} accept="application/pdf,image/jpeg,image/png" />
                   <div className="mt-2 border-t border-dashed border-[#CBD5DF] pt-2">
@@ -1071,7 +1080,7 @@ export function PaymentPanel() {
                 <button
                   onClick={handlePay}
                   disabled={!canPay}
-                  title={noEntityToPay.length > 0 ? "Pilih entitas dulu" : noFakturToPay.length > 0 ? "Pilih faktur pajak dulu" : proofFiles.length === 0 ? "Upload bukti pembayaran (PDF/JPG/PNG) dulu" : undefined}
+                  title={noEntityToPay.length > 0 ? "Pilih entitas dulu" : noFakturToPay.length > 0 ? "Pilih faktur pajak dulu" : proofFiles.length === 0 && !paidByDeposit ? "Upload bukti pembayaran (PDF/JPG/PNG) dulu" : undefined}
                   className="w-full rounded-md bg-success px-4 py-3 font-sans text-[13px] font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Bayar ({selectableToPay.length} invoice)

@@ -2398,3 +2398,6 @@ Owner: pop-up untuk situs ERP sudah diizinkan di Chrome tetapi tab lampiran teta
 
 ## Login vendor hanya di halaman utama (2026-12-24, tanpa migration) [login-satu-pintu]
 Owner: halaman `/vendor-maklon/login` masih muncul padahal login sudah pindah ke halaman utama. Halaman itu dihapus; sesi habis, Logout, penjaga halaman vendor, dan proxy sekarang menuju `/?masuk=vendor`. Alamat lama dialihkan di `proxy.ts` (ada sesi vendor: ke halaman kerjanya). `loginOrigin` di vendor-auth-store dihapus. Diuji: tsc, eslint, pengalihan di server lokal; login vendor sungguhan belum dicoba.
+
+## Bayar dari saldo deposit tidak perlu bukti (2026-12-24, tanpa migration) [deposit-tanpa-bukti]
+Owner: kalau dibayar pakai deposit tidak perlu bukti bayar. Berlaku di Payment (material) kalau tidak ada uang yang ditransfer: sisa tagihan tertutup penuh oleh saldo deposit (diisi sekarang atau sudah diterapkan sebelumnya) dan Nominal ditransfer kosong. Di jalur ini `setInvoicesPaidAction` memeriksa sisa dan saldo supplier lalu memotong saldo sendiri sebelum menandai lunas. Sebagian deposit + sebagian transfer tetap wajib bukti. Kolom Bukti Pembayaran riwayat Finance menulis "Lunas via deposit". Entitas dan faktur pajak tetap wajib. Diuji: tsc, aksi server dengan database tiruan (9 kasus), layar dengan data contoh; belum dicoba di database sungguhan.
