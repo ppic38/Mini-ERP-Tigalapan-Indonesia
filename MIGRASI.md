@@ -2407,3 +2407,6 @@ Owner: pihak lain perlu menarik hasil produksi, on-time, yield, reject rate, dan
 
 ## Akun dengan beberapa modul memakai sidebar bertumpuk (2026-12-24, tanpa migration) [sidebar-tumpuk]
 Owner: tombol "Pindah modul" diganti bentuk sidebar awal Sysadmin. Tiap modul jadi grup yang bisa dibuka-tutup (klik menu modul lain langsung pindah, tanpa login ulang), portal vendor pengawas jadi grup oranye "Vendor Produksi" dengan tanda R/W, Kelola Akses di bawahnya. Badge semua modul akun ikut dihitung. Akun satu modul tidak berubah (grup vendor hanya kalau punya akses). Diuji: tsc, eslint, preview komponen dengan data contoh; belum dicoba dengan login asli.
+
+## Sidebar bertumpuk tetap tampil di portal vendor pengawas (2026-12-24, tanpa migration) [sidebar-tumpuk]
+Owner: sidebar hilang saat masuk ke vendor. Sekarang grup modul tetap ada, vendor yang dibuka ditandai dan menu portalnya di bawahnya; klik vendor lain langsung pindah. Kembali ke modul (dari menu atau tombol keluar) memuat ulang data penuh, karena data portal vendor hanya milik vendor itu dan pengecekan versi tidak akan mengambilnya lagi. Vendor yang login sendiri tidak berubah. Diuji: tsc, eslint, AppShell asli dengan sesi contoh tanpa database; belum dicoba dengan login asli.

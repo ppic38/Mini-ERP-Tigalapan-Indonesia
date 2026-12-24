@@ -94,6 +94,7 @@ function SidebarItem({
   nested,
   onNavigate,
   collapsed = false,
+  compact = false,
 }: {
   item: NavItem;
   activeHref?: string;
@@ -102,6 +103,8 @@ function SidebarItem({
   onNavigate?: () => void;
   /** Sidebar dilipat (hanya berlaku di layar lebar, lg ke atas): tampil ikon saja, nama menu jadi tooltip, badge jadi titik. */
   collapsed?: boolean;
+  /** Menu portal vendor di dalam grup vendor: jarak dirapatkan supaya nama menu tetap satu baris. */
+  compact?: boolean;
 }) {
   const active = !!item.href && item.href === activeHref;
   const badge = badgeFor(item, badgeOverrides);
@@ -110,6 +113,7 @@ function SidebarItem({
     nested ? "px-3 pl-4" : "px-3",
     active ? "bg-accent-blue font-semibold text-white" : "font-medium text-[#9AA4BE] hover:text-white",
     !item.href && "cursor-default opacity-60",
+    compact && "gap-2 px-2",
     collapsed && "lg:justify-center lg:px-0"
   );
   const content = (
@@ -149,9 +153,12 @@ export function Sidebar({
   collapsible = false,
   onGroupNavigate,
   accessExtras,
+  portal,
 }: {
   /** Hak tambahan akun bernama (migration 0107): portal vendor yang boleh dibuka sebagai pengawas + menu Kelola Akses untuk pemberi akses. */
   accessExtras?: { vendors: { id: string; label: string; canWrite: boolean }[]; onOpenVendor: (id: string) => void; busyId: string | null; error: string | null; canGrant: boolean; onOpenGrantor: () => void };
+  /** Sedang berada di portal vendor sebagai pengawas: vendor itu ditandai di grup "Vendor Produksi" dan menu portalnya tampil di bawah namanya. */
+  portal?: { vendorId: string; items: NavItem[] };
   /** Menu di dalam grup diklik -- akun dengan beberapa modul memakainya untuk mengganti identitas modul tanpa login ulang. */
   onGroupNavigate?: (groupKey: NavGroup["key"]) => void;
   /** Tombol lipat sidebar jadi ikon saja (hanya layar lebar; di HP sidebar tetap laci penuh). Pilihan diingat per browser. Bawaan false = perilaku lama. */
@@ -231,6 +238,12 @@ export function Sidebar({
 
   // Portal vendor yang boleh dibuka akun ini (pengawas, migration 0107): grup berkotak oranye seperti "Vendor Produksi" di sidebar bertumpuk.
   const vendorKey = "vendorMaklon";
+  const portalItems = (nestedUnderVendor: boolean) =>
+    portal?.items.map((item) => (
+      <div key={item.label} className={cn(nestedUnderVendor && "ml-2 border-l border-white/20 pl-0.5", collapsed && "lg:ml-0 lg:border-l-0 lg:pl-0")}>
+        <SidebarItem item={item} activeHref={activeHref} badgeOverrides={badgeOverrides} onNavigate={onClose} collapsed={collapsed} compact />
+      </div>
+    ));
   const vendorGroup = accessExtras && accessExtras.vendors.length > 0 && (
     <div className={cn("mt-1.5 flex flex-col gap-0.5 rounded-[10px] border p-1", ACCENT_STYLES.orange.box)}>
       <button
@@ -253,10 +266,12 @@ export function Sidebar({
           {GROUP_ABBR[vendorKey]}
         </button>
       )}
+      {/* Sidebar dilipat: daftar vendor disembunyikan, menu portal yang sedang dibuka tetap tampil sebagai ikon. */}
+      {collapsed && portal && <div className="hidden flex-col gap-0.5 lg:flex">{portalItems(false)}</div>}
       {isOpen(vendorKey) &&
         accessExtras.vendors.map((v) => (
+          <div key={v.id} className={cn("flex flex-col gap-0.5", collapsed && portal && "lg:hidden")}>
           <button
-            key={v.id}
             type="button"
             disabled={accessExtras.busyId !== null}
             onClick={() => {
@@ -264,12 +279,19 @@ export function Sidebar({
               accessExtras.onOpenVendor(v.id);
             }}
             title={v.canWrite ? "Akses Write" : "Akses Read (hanya melihat)"}
-            className={cn("flex items-center gap-2.5 rounded-[8px] py-2 pl-4 pr-3 text-left font-sans text-[12.5px] font-medium text-[#9AA4BE] hover:text-white disabled:opacity-60", collapsed && "lg:hidden")}
+            aria-current={portal?.vendorId === v.id ? "true" : undefined}
+            className={cn(
+              "flex items-center gap-2.5 rounded-[8px] py-2 pl-4 pr-3 text-left font-sans text-[12.5px] hover:text-white disabled:opacity-60",
+              portal?.vendorId === v.id ? "bg-accent-orange/25 font-semibold text-white" : "font-medium text-[#9AA4BE]",
+              collapsed && "lg:hidden"
+            )}
           >
             <Building2 size={15} strokeWidth={2} className="flex-shrink-0 opacity-90" />
             <span className="flex-1">{accessExtras.busyId === v.id ? "Membuka…" : v.label}</span>
             <span className="flex-shrink-0 font-mono text-[9.5px] opacity-70">{v.canWrite ? "W" : "R"}</span>
           </button>
+          {portal?.vendorId === v.id && portalItems(true)}
+          </div>
         ))}
       {accessExtras.error && <div className={cn("px-2 pb-1 font-sans text-[10.5px] text-[#FCA5A5]", collapsed && "lg:hidden")}>{accessExtras.error}</div>}
     </div>

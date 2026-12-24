@@ -44,6 +44,19 @@ const TOP_NAV_ENABLED = false;
 
 const GATED_ROLES: InternalRole[] = ["ppic", "procurement", "finance", "scm", "gm", "produksi", "warehouse", "sysadmin"];
 
+// Hak akses akun disimpan antar-halaman (AppShell dipasang ulang tiap pindah halaman), supaya grup vendor di sidebar tidak berkedip hilang.
+const accessInfoCache = new Map<string, MyAccessInfo>();
+
+/** Data di browser selagi portal vendor terbuka hanya milik vendor itu; kembali ke modul harus memuat ulang penuh (angka versi data tidak berubah,
+ *  jadi pengecekan versi biasa tidak akan mengambilnya). */
+function reloadAllData() {
+  useMrpStore.setState({ hydrated: false });
+  void useMrpStore
+    .getState()
+    .refresh({ full: true })
+    .catch(() => {});
+}
+
 export function AppShell({
   role,
   activeHref,
@@ -154,6 +167,8 @@ export function AppShell({
     let alive = true;
     getMyAccessInfoAction()
       .then((info) => {
+        const username = useInternalAuthStore.getState().actors[role as InternalRole]?.username;
+        if (username) accessInfoCache.set(username, info);
         if (alive) setAccessInfo(info);
       })
       .catch(() => {});
@@ -169,7 +184,10 @@ export function AppShell({
   useEffect(() => {
     if (!mounted || !hasSupervisorSession) return;
     if (role === "vendorMaklon" && activeIdentity !== "vendor") setActiveIdentity("vendor");
-    else if (isGated && !sysadminMode && authorized && activeIdentity === "vendor") setActiveIdentity(role as InternalRole);
+    else if (isGated && !sysadminMode && authorized && activeIdentity === "vendor") {
+      setActiveIdentity(role as InternalRole);
+      reloadAllData();
+    }
   }, [mounted, hasSupervisorSession, role, isGated, sysadminMode, authorized, activeIdentity, setActiveIdentity]);
 
   // Izin C/R/U/D akun bernama per modul, untuk "Mode lihat saja" (lihat readOnly di bawah). Diambil ulang dari server saat
@@ -211,7 +229,10 @@ export function AppShell({
       last = Date.now();
       getMyAccessInfoAction()
         .then((info) => {
+          const username = useVendorAuthStore.getState().actor?.username;
+          if (username) accessInfoCache.set(username, info);
           if (!alive) return;
+          setAccessInfo(info);
           const mine = info.vendors.find((v) => v.vendorId === supervisedVendorId);
           if (mine) setSupervisorCanWrite(mine.canWrite);
           else {
@@ -368,15 +389,26 @@ export function AppShell({
   // tidak punya badge. Mengaktifkan lagi: pakai blok yang dikomentari (dan hapus `undefined`).
   // Modul internal yang sudah terbuka di sesi ini (Sysadmin tidak ikut daftar). Revisi 2026-12-10: hanya modul milik AKUN YANG SAMA dengan modul yang
   // sedang dibuka -- modul yang terbuka atas nama orang lain (sisa login lain di browser ini) tidak ikut, supaya pindah modul tidak berganti username.
-  const currentUsername = internalActors[role as InternalRole]?.username;
+  // Di portal vendor (pengawas) akunnya = akun yang membuka portal itu.
+  const supervisorView = isSupervising && !sysadminMode;
+  const currentUsername = supervisorView ? vendorActor?.username : internalActors[role as InternalRole]?.username;
   const switchableModules = INTERNAL_ACCOUNTS.filter(
     (a) => a.role !== "sysadmin" && unlockedRoles.includes(a.role) && internalActors[a.role]?.username === currentUsername
   );
-  // Lebih dari satu modul = sidebar bertumpuk, satu grup per modul (owner 2026-12-24: seperti sidebar awal Sysadmin).
-  const stackedModules = isGated && !sysadminMode && switchableModules.length > 1 ? switchableModules : [];
+  // Lebih dari satu modul = sidebar bertumpuk, satu grup per modul (owner 2026-12-24: seperti sidebar awal Sysadmin). Di portal vendor
+  // pengawas sidebar yang sama tetap tampil walau modulnya cuma satu, supaya bisa kembali.
+  const stackedModules = supervisorView
+    ? currentUsername
+      ? switchableModules
+      : []
+    : isGated && !sysadminMode && switchableModules.length > 1
+      ? switchableModules
+      : [];
+  const shownAccess = accessInfo ?? (currentUsername ? accessInfoCache.get(currentUsername) : undefined) ?? null;
+  // Portal vendor pengawas: badge modul tidak dihitung (datanya cuma milik vendor yang dibuka).
   const badgeOverrides: Record<string, number> | undefined = sysadminMode
     ? undefined
-    : stackedModules.length > 0
+    : !supervisorView && stackedModules.length > 0
       ? Object.assign({}, ...stackedModules.map((a) => computeBadges(a.role) ?? {}))
       : computeBadges(role);
   // const badgeOverrides: Record<string, number> | undefined = sysadminMode
@@ -448,32 +480,46 @@ export function AppShell({
         onClose={() => setNavOpen(false)}
         drawerOnly={topNav}
         // Tombol lipat sidebar (layar lebar): modul internal termasuk Mode Sysadmin (sidebar bertumpuk: grup jadi singkatan, klik membuka penuh). Portal Vendor Produksi tidak berubah.
-        collapsible={internalShell}
-        // Satu akun, beberapa modul: menu modul lain langsung bisa dibuka tanpa login ulang.
+        collapsible={internalShell || supervisorView}
+        // Satu akun, beberapa modul: menu modul lain langsung bisa dibuka tanpa login ulang. Dari portal vendor, identitas dan data
+        // diganti oleh halaman tujuan (lihat efek "Identitas aktif mengikuti halaman").
         onGroupNavigate={(key) => {
+          if (supervisorView) return;
           const target = stackedModules.find((a) => a.role === key);
           if (target && target.role !== role) setActiveIdentity(target.role);
         }}
-        accessExtras={
-          showAccessMenu && accessInfo && (accessInfo.vendors.length > 0 || accessInfo.canGrantAccess)
-            ? {
-                vendors: accessInfo.vendors.map((v) => ({ id: v.vendorId, label: v.vendorName, canWrite: v.canWrite })),
-                busyId: openingVendor,
-                error: vendorOpenError,
-                canGrant: accessInfo.canGrantAccess,
-                onOpenGrantor: () => setGrantorOpen(true),
-                onOpenVendor: (id) => {
-                  setVendorOpenError(null);
-                  setOpeningVendor(id);
-                  void openAsSupervisor(id).then((res) => {
-                    setOpeningVendor(null);
-                    if (res.ok) router.push("/vendor-maklon/po-produksi");
-                    else setVendorOpenError(res.error);
-                  });
-                },
-              }
-            : undefined
-        }
+        portal={supervisorView && stackedModules.length > 0 && supervisedVendorId ? { vendorId: supervisedVendorId, items: sidebarItems } : undefined}
+        accessExtras={(() => {
+          // Daftar vendor belum sempat dimuat di portal vendor: tampilkan dulu vendor yang sedang dibuka supaya menunya langsung ada.
+          const vendors =
+            shownAccess && shownAccess.vendors.length > 0
+              ? shownAccess.vendors.map((v) => ({ id: v.vendorId, label: v.vendorName, canWrite: v.canWrite }))
+              : supervisorView && supervisedVendorId
+                ? [{ id: supervisedVendorId, label: roleOverride ?? supervisedVendorId, canWrite: vendorSupervisor?.canWrite === true }]
+                : [];
+          const canGrant = showAccessMenu && !!shownAccess?.canGrantAccess;
+          if (!(showAccessMenu || supervisorView) || (vendors.length === 0 && !canGrant)) return undefined;
+          return {
+            vendors,
+            busyId: openingVendor,
+            error: vendorOpenError,
+            canGrant,
+            onOpenGrantor: () => setGrantorOpen(true),
+            onOpenVendor: (id: string) => {
+              if (supervisorView && id === supervisedVendorId) return;
+              setVendorOpenError(null);
+              setOpeningVendor(id);
+              void openAsSupervisor(id).then((res) => {
+                setOpeningVendor(null);
+                if (res.ok) {
+                  // Jangan tampilkan data identitas sebelumnya selagi data vendor ini dimuat.
+                  useMrpStore.setState({ hydrated: false });
+                  router.push("/vendor-maklon/po-produksi");
+                } else setVendorOpenError(res.error);
+              });
+            },
+          };
+        })()}
         // PO Produksi Saya, PO Material Saya & Raw Material dibingkai garis ungu (tanpa latar/label) di portal Vendor Produksi.
         boxedHrefs={role === "vendorMaklon" && !sysadminMode ? ["/vendor-maklon/po-produksi", "/vendor-maklon/po-material", "/vendor-maklon/raw-material"] : undefined}
         // Link Panduan Penggunaan: untuk saat ini HANYA portal Vendor Produksi (bukan mode Sysadmin).
@@ -535,6 +581,7 @@ export function AppShell({
                     const home = vendorSupervisor ? (unlockedRoles.find((r) => r !== "sysadmin") ?? unlockedRoles[0]) : undefined;
                     if (home) {
                       setActiveIdentity(home);
+                      if (vendorSupervisor) reloadAllData();
                       router.push(moduleHomeHref(home));
                     } else router.push("/?masuk=vendor");
                   }
