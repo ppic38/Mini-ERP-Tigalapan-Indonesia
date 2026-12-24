@@ -50,7 +50,7 @@ export function viewAndDownloadFile(dataUrl: string) {
     window.open(dataUrl, "_blank");
     return;
   }
-  window.open(blobUrl, "_blank");
+  if (!window.open(blobUrl, "_blank")) showFilesInPage([{ dataUrl }]);
   setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
 }
 
@@ -71,9 +71,9 @@ export function openPreviewWindow(): Window | null {
  *  hasil fetch on-demand. Kalau `win` null (jarang -- tetap diblokir meski sudah dicoba lebih
  *  awal, mis. browser yang memblokir SEMUA popup tanpa kecuali), fallback ke
  *  `viewAndDownloadFile` biasa -- masih mungkin diblokir, tapi tidak lebih buruk dari sebelumnya. */
-export function fillPreviewWindow(win: Window | null, dataUrl: string) {
+export function fillPreviewWindow(win: Window | null, dataUrl: string, fileName?: string) {
   if (!win) {
-    viewAndDownloadFile(dataUrl);
+    showFilesInPage([{ dataUrl, fileName }]);
     return;
   }
   const blobUrl = dataUrlToBlobUrl(dataUrl);
@@ -185,7 +185,53 @@ export function fillPreviewWindowMulti(win: Window, files: { dataUrl?: string; v
   win.addEventListener("pagehide", () => urls.forEach((u) => URL.revokeObjectURL(u)));
 }
 
-/** Cadangan kalau tab preview tidak bisa dibuka (popup diblokir browser): unduh file lewat tautan `<a download>`.
+/** Cadangan kalau tab baru diblokir (pengaturan atau ekstensi browser): lampiran ditampilkan di dalam halaman ERP, isinya sama dengan tab preview
+ *  (ditulis ke iframe). Ditutup dengan tombol Tutup, tombol Escape, atau klik di luar kotak. */
+export function showFilesInPage(files: Parameters<typeof fillPreviewWindowMulti>[1]) {
+  const overlay = document.createElement("div");
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "Lampiran");
+  overlay.style.cssText = "position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(11,19,27,.55)";
+  const box = document.createElement("div");
+  box.style.cssText = "display:flex;flex-direction:column;width:100%;max-width:1040px;height:100%;overflow:hidden;border-radius:12px;background:#fff";
+  const bar = document.createElement("div");
+  bar.style.cssText = "display:flex;justify-content:flex-end;padding:8px 12px;border-bottom:1px solid #DDE3EA";
+  const closeButton = document.createElement("button");
+  closeButton.type = "button";
+  closeButton.textContent = "Tutup";
+  closeButton.style.cssText = "border:1px solid #CBD5DF;border-radius:6px;padding:6px 14px;background:#fff;color:#1D4ED8;font:600 12px system-ui,sans-serif;cursor:pointer";
+  const frame = document.createElement("iframe");
+  frame.title = "Lampiran";
+  frame.style.cssText = "flex:1;width:100%;border:0";
+
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation(); // supaya modal ERP di belakangnya tidak ikut tertutup
+    close();
+  };
+  const close = () => {
+    window.removeEventListener("keydown", onKey, true);
+    overlay.remove();
+  };
+  closeButton.onclick = close;
+  overlay.onclick = (e) => {
+    if (e.target === overlay) close();
+  };
+  window.addEventListener("keydown", onKey, true);
+
+  bar.appendChild(closeButton);
+  box.append(bar, frame);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  const inner = frame.contentWindow;
+  if (!inner) return;
+  fillPreviewWindowMulti(inner, files);
+  inner.addEventListener("keydown", onKey);
+  closeButton.focus();
+}
+
+/** Cadangan unduh file lewat tautan `<a download>`.
  *  Unduhan tidak diperlakukan sebagai popup, jadi tetap jalan walau dipanggil setelah `await`. */
 export function downloadDataUrl(dataUrl: string, fileName: string) {
   const blobUrl = dataUrlToBlobUrl(dataUrl) ?? dataUrl;

@@ -1,7 +1,7 @@
 "use client";
 
 import { addAttachmentExtraAction, addEkspedisiInvoiceFileAction, clearAttachmentExtrasAction, getAttachmentFilesAction, getEkspedisiInvoiceFilesAction, type AttachmentKind } from "./actions";
-import { downloadDataUrl, fillPreviewWindow, fillPreviewWindowMulti, openPreviewWindow } from "./clientFiles";
+import { fillPreviewWindow, fillPreviewWindowMulti, openPreviewWindow, showFilesInPage } from "./clientFiles";
 
 /** Lampiran lebih dari satu file (migration 0080). File PERTAMA dikirim lewat aksi utama seperti dulu; file ke-2 dan seterusnya disimpan di sini, satu panggilan per file
  *  (supaya tiap panggilan tetap di bawah batas ukuran Server Action). Satu tombol "Lihat / Download" membuka semua file sekaligus. */
@@ -61,13 +61,9 @@ export async function viewAttachments(
       window.alert(emptyMessage);
       return;
     }
-    // Tab baru tidak bisa dibuka (diblokir browser): semua file diunduh dan user diberi tahu. Dulu lampiran satu file gagal diam-diam.
-    if (!win) {
-      files.forEach((f, i) => setTimeout(() => downloadDataUrl(f.dataUrl, f.fileName ?? `lampiran-${i + 1}`), i * 400));
-      window.alert("Tab baru diblokir oleh browser, sehingga lampiran akan diunduh. Agar lampiran tampil di tab baru, izinkan pop-up untuk situs ini.");
-      return;
-    }
-    if (files.length === 1) fillPreviewWindow(win, files[0].dataUrl);
+    // Tab baru diblokir (pengaturan atau ekstensi browser): lampiran ditampilkan di halaman ini.
+    if (!win) showFilesInPage(files);
+    else if (files.length === 1) fillPreviewWindow(win, files[0].dataUrl);
     else fillPreviewWindowMulti(win, files);
   } catch (err) {
     win?.close();

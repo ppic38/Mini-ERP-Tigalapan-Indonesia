@@ -2392,3 +2392,6 @@ Kode aduan yang dipakai warna Reguler dan Tunik sekaligus dulu seluruhnya masuk 
 
 ## Lampiran: tab baru diblokir tidak lagi diam saja (2026-12-24, tanpa migration) [lampiran-blokir]
 Owner: tombol lampiran resi diklik tetapi tidak muncul tab baru. Celah di `viewAttachments` (`lib/mrp/attachments.ts`): kalau tab tidak bisa dibuka, lampiran satu file gagal tanpa pesan. Sekarang file diunduh dan muncul pesan supaya pop-up diizinkan; berlaku untuk semua tombol lampiran yang memakai fungsi ini. Diuji: tsc, eslint, simulasi tab diblokir di Node; belum diuji di browser. Penyebab di perangkat owner belum dipastikan.
+
+## Lampiran tampil di halaman kalau tab baru diblokir (2026-12-24, tanpa migration) [lampiran-halaman]
+Owner: pop-up untuk situs ERP sudah diizinkan di Chrome tetapi tab lampiran tetap diblokir (dugaan ekstensi). Cadangan "unduh + pesan" dari [lampiran-blokir] diganti: `showFilesInPage` (`lib/mrp/clientFiles.ts`) menampilkan lampiran dalam kotak di halaman ERP (isi sama dengan tab preview), ditutup dengan Tutup / Escape / klik latar. Dipakai lampiran resi, bukti bayar, lampiran invoice, bukti denda/temuan, dan lampiran perubahan MRP. Kalau tab baru tidak diblokir, perilaku tidak berubah. Diuji: tsc, eslint, dan di Edge headless dengan gambar contoh (window.open dibuat gagal); PDF di dalam kotak belum diuji.
