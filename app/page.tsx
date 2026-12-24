@@ -2,25 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ClipboardList, Package, Wallet, Building2, Lock, ShieldCheck, Factory, Eye, EyeOff, Warehouse, Crown, ShieldAlert, Users } from "lucide-react";
+import { Building2, Lock, Eye, EyeOff, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useInternalAuthStore } from "@/lib/internal-auth-store";
-import { INTERNAL_ACCOUNTS, type InternalRole } from "@/lib/internal-auth";
+import { INTERNAL_ACCOUNTS } from "@/lib/internal-auth";
 import { useVendorAuthStore } from "@/lib/mrp/vendor-auth-store";
-import { internalRoleRequiresUsernameAction } from "@/lib/auth/actions";
 import { VendorLoginForm } from "@/components/mrp/vendor-login-form";
-
-// Modul internal yang bisa dipilih di login "Tigalapan Team" (urutan owner 2026-09-27).
-const MODULES: { role: InternalRole; label: string; icon: typeof ClipboardList }[] = [
-  { role: "ppic", label: "PPIC", icon: ClipboardList },
-  { role: "procurement", label: "Procurement", icon: Package },
-  { role: "finance", label: "Finance", icon: Wallet },
-  { role: "produksi", label: "Produksi", icon: Factory },
-  { role: "warehouse", label: "Warehouse", icon: Warehouse },
-  { role: "scm", label: "SCM", icon: ShieldCheck },
-  { role: "gm", label: "General Manager", icon: Crown },
-  { role: "sysadmin", label: "Sysadmin", icon: ShieldAlert },
-];
 
 type Mode = "team" | "vendor";
 
@@ -60,10 +47,9 @@ export default function LoginPage() {
   const [mode, setMode] = useState<Mode>("team");
   // Login utama = Username + Password; server yang menentukan modul mana saja yang boleh dimasuki akun itu
   // (modul induk + tambahan dari Sysadmin), dan pindah modul dilakukan dari sidebar tanpa login ulang.
-  // `legacy` = jalur lama "password modul" (tanpa username, pilih modul) untuk modul yang belum punya akun bernama
-  // dan untuk Sysadmin; tetap disediakan supaya tidak ada yang terkunci.
+  // `legacy` = login "master akun" (2026-12-24, owner): tanpa username dan tanpa pilih modul, cukup password
+  // Sysadmin. Pilihan modul per-password dihapus; modul lain masuk lewat akun bernama.
   const [legacy, setLegacy] = useState(false);
-  const [selectedRole, setSelectedRole] = useState<InternalRole | null>(null);
   // `sliding` = panel sedang bergeser: isi kedua panel disembunyikan selama geseran lalu dimunculkan lagi, supaya tidak
   // ada elemen yang tertinggal/bertumpuk saat panel gambar dan panel form saling melintas.
   const [sliding, setSliding] = useState(false);
@@ -102,14 +88,13 @@ export default function LoginPage() {
     const trimmedUsername = username.trim();
     setError("");
     if (legacy) {
-      // Jalur lama: password modul (tanpa username).
-      if (!selectedRole) return setError("Pilih modul yang ingin Anda akses.");
-      const account = INTERNAL_ACCOUNTS.find((a) => a.role === selectedRole)!;
+      // Master akun: password Sysadmin saja, tanpa username.
+      const account = INTERNAL_ACCOUNTS.find((a) => a.role === "sysadmin")!;
       setSubmitting(true);
-      const ok = await login(selectedRole, password);
+      const ok = await login("sysadmin", password);
       setSubmitting(false);
       if (ok) router.push(account.homeHref);
-      else setError((await internalRoleRequiresUsernameAction(selectedRole)) ? "Modul ini memakai akun masing-masing. Gunakan login dengan username." : "Password salah.");
+      else setError("Password salah.");
       return;
     }
     if (!trimmedUsername) return setError("Masukkan username Anda.");
@@ -220,42 +205,14 @@ export default function LoginPage() {
               <div className={cn("col-start-1 row-start-1", vendor ? "pointer-events-none invisible" : "")} inert={vendor}>
 
                 <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
-                  {legacy ? (
-                    <div>
-                      <div className={labelCls}>Modul</div>
-                      <div className="mt-1.5 grid grid-cols-4 gap-1.5">
-                        {MODULES.map((m) => {
-                          const Icon = m.icon;
-                          const active = selectedRole === m.role;
-                          return (
-                            <button
-                              key={m.role}
-                              type="button"
-                              onClick={() => {
-                                setSelectedRole(m.role);
-                                setError("");
-                              }}
-                              title={m.label}
-                              className={cn(
-                                "flex flex-col items-center gap-1 rounded-xl border px-1 py-2 font-sans text-[10px] font-semibold leading-tight transition-all sm:text-[10.5px]",
-                                active ? "border-accent-blue bg-accent-blue text-white shadow-[0_6px_14px_rgba(37,99,235,.3)]" : "border-[#D5DAE1] bg-white text-text-muted hover:border-accent-blue/50 hover:text-text-primary"
-                              )}
-                            >
-                              <Icon size={16} strokeWidth={1.75} />
-                              <span className="w-full whitespace-nowrap text-center tracking-tight">{m.role === "gm" ? "GM" : m.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : (
+                  {!legacy && (
                     <div>
                       <div className={labelCls}>Username</div>
                       <input value={username} onChange={(e) => setUsername(e.target.value)} className={inputCls} placeholder="Username Anda" autoComplete="username" />
                     </div>
                   )}
                   <div>
-                    <div className={labelCls}>{legacy ? "Password modul" : "Password"}</div>
+                    <div className={labelCls}>{legacy ? "Password master" : "Password"}</div>
                     <div className="relative">
                       <input
                         type={showPassword ? "text" : "password"}
@@ -294,7 +251,7 @@ export default function LoginPage() {
                     }}
                     className="self-center font-sans text-[11.5px] font-medium text-text-muted underline-offset-2 hover:text-accent-blue hover:underline"
                   >
-                    {legacy ? "Kembali ke login dengan username" : "Belum punya akun? Masuk dengan password modul"}
+                    {legacy ? "Kembali ke login dengan username" : "Login sebagai master akun"}
                   </button>
                 </form>
               </div>
