@@ -61,12 +61,14 @@ export async function viewAttachments(
       window.alert(emptyMessage);
       return;
     }
-    if (files.length === 1) {
-      fillPreviewWindow(win, files[0].dataUrl);
+    // Tab baru tidak bisa dibuka (diblokir browser): semua file diunduh dan user diberi tahu. Dulu lampiran satu file gagal diam-diam.
+    if (!win) {
+      files.forEach((f, i) => setTimeout(() => downloadDataUrl(f.dataUrl, f.fileName ?? `lampiran-${i + 1}`), i * 400));
+      window.alert("Tab baru diblokir oleh browser, sehingga lampiran akan diunduh. Agar lampiran tampil di tab baru, izinkan pop-up untuk situs ini.");
       return;
     }
-    if (win) fillPreviewWindowMulti(win, files);
-    else files.forEach((f, i) => setTimeout(() => downloadDataUrl(f.dataUrl, f.fileName ?? `lampiran-${i + 1}`), i * 400));
+    if (files.length === 1) fillPreviewWindow(win, files[0].dataUrl);
+    else fillPreviewWindowMulti(win, files);
   } catch (err) {
     win?.close();
     window.alert("Gagal membuka lampiran: " + (err instanceof Error ? err.message : String(err)));

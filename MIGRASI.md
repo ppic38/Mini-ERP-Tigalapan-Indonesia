@@ -2389,3 +2389,6 @@ Kode aduan yang dipakai warna Reguler dan Tunik sekaligus dulu seluruhnya masuk 
 ## Produksi vendor: urutan Input Resting dan Cutting (2026-12-23, tanpa migration) [sesi-urut]
 - `components/mrp/production-cutting-tab.tsx`: baris diurutkan dari waktu resting paling baru; di "Semua" urutan itu berlaku di dalam tiap kategori.
 
+
+## Lampiran: tab baru diblokir tidak lagi diam saja (2026-12-24, tanpa migration) [lampiran-blokir]
+Owner: tombol lampiran resi diklik tetapi tidak muncul tab baru. Celah di `viewAttachments` (`lib/mrp/attachments.ts`): kalau tab tidak bisa dibuka, lampiran satu file gagal tanpa pesan. Sekarang file diunduh dan muncul pesan supaya pop-up diizinkan; berlaku untuk semua tombol lampiran yang memakai fungsi ini. Diuji: tsc, eslint, simulasi tab diblokir di Node; belum diuji di browser. Penyebab di perangkat owner belum dipastikan.
