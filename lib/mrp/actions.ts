@@ -10998,9 +10998,11 @@ async function loadRasioStates(db: SupabaseClient, mrpId: string): Promise<{ sta
   return { states, rows, groups };
 }
 
+// Lima aksi Perubahan MRP di bawah memakai toActionResult (bukan KeepAuth): panelnya memanggil langsung tanpa guardAction, jadi penolakan sesi/izin
+// yang dilempar ulang hanya muncul sebagai "Minified React error #441". Dengan cara ini alasannya tampil apa adanya.
 /** Buat permintaan perubahan (status DRAFT). Lampiran diunggah sesudahnya, lalu `submitMrpChangeAction`. */
 export async function createMrpChangeAction(mrpId: string, payload: MrpChangePayload, alasan: string): Promise<ActionResult<string>> {
-  return toActionResultKeepAuth(async () => {
+  return toActionResult(async () => {
     const actor = await requireInternalRoleWithActor("ppic", "create");
     const db = supabaseServer();
     if (!alasan.trim()) throw new Error("Alasan perubahan wajib diisi.");
@@ -11084,7 +11086,7 @@ export async function clearMrpChangeFilesAction(crId: string, kind: MrpChangeFil
  *  Revisi owner 2026-12-10: tambah warna yang SUDAH DIBAYAR tidak perlu persetujuan -- langsung diterapkan ke MRP di sini, lalu Procurement
  *  mencatat PO, PV, dan bukti bayarnya di Paying Voucher. Kalau penerapan gagal, data dikembalikan dan permintaan tetap draf (lalu ditarik klien). */
 export async function submitMrpChangeAction(crId: string): Promise<ActionResult<string[]>> {
-  return toActionResultKeepAuth(async () => {
+  return toActionResult(async () => {
     await requireInternalRoleWithActor("ppic", "create");
     const db = supabaseServer();
     const cr = await loadMrpChangeRow(db, crId);
@@ -11120,7 +11122,7 @@ export async function submitMrpChangeAction(crId: string): Promise<ActionResult<
 }
 
 export async function withdrawMrpChangeAction(crId: string): Promise<ActionResult<void>> {
-  return toActionResultKeepAuth(async () => {
+  return toActionResult(async () => {
     await requireInternalRole(await requireSession(), "ppic", "delete");
     const db = supabaseServer();
     const cr = await loadMrpChangeRow(db, crId);
@@ -11130,7 +11132,7 @@ export async function withdrawMrpChangeAction(crId: string): Promise<ActionResul
 }
 
 export async function rejectMrpChangeAction(crId: string, reason: string): Promise<ActionResult<void>> {
-  return toActionResultKeepAuth(async () => {
+  return toActionResult(async () => {
     await requireScmMrpApprover();
     if (!reason.trim()) throw new Error("Alasan penolakan wajib diisi.");
     const actor = await requireInternalRoleWithActor("scm", "update");
@@ -11147,7 +11149,7 @@ export async function rejectMrpChangeAction(crId: string, reason: string): Promi
 
 /** Setujui dan TERAPKAN perubahan. Pemeriksaan dilakukan ulang terhadap data terkini; kalau gagal, status kembali menunggu dan data tidak berubah. */
 export async function approveMrpChangeAction(crId: string): Promise<ActionResult<string[]>> {
-  return toActionResultKeepAuth(async () => {
+  return toActionResult(async () => {
     await requireScmMrpApprover();
     const actor = await requireInternalRoleWithActor("scm", "update");
     const db = supabaseServer();
