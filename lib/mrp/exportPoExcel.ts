@@ -633,7 +633,7 @@ export function compareWarna(a: string, b: string): number {
   return a.localeCompare(b, "id", { numeric: true, sensitivity: "base" });
 }
 
-export function rasioSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[], parts: MaklonPO[] = [po]) {
+export function rasioSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[], parts: MaklonPO[] = [po], draft = false) {
   const multi = parts.length > 1;
   const L = (n: number) => ws.getColumn(n).letter;
   const headCols = RASIO_HEAD;
@@ -648,7 +648,7 @@ export function rasioSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[],
 
   ws.mergeCells(1, 1, 1, 8);
   const t = ws.getCell(1, 1);
-  t.value = "FORM RASIO PO PRODUKSI  |  " + parts.map((p) => p.id).join(" + ") + "  |  " + po.mrpId;
+  t.value = draft ? "DRAFT PLANNING PRODUKSI (PO BELUM DISETUJUI)  |  " + po.mrpId : "FORM RASIO PO PRODUKSI  |  " + parts.map((p) => p.id).join(" + ") + "  |  " + po.mrpId;
   t.font = { name: FONT, size: 13, bold: true, color: { argb: INK } };
   ws.mergeCells(2, 1, 2, 8);
   const sub = ws.getCell(2, 1);
@@ -778,7 +778,7 @@ export function rasioSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[],
 }
 
 /** Sheet detail Aduan Pola vendor PO ini: satu baris per Aduan Pola (kode pola) dengan jumlah roll, qty per size (total), dan rasio per roll (pcs per size per 1 roll). */
-function aduanSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[], parts: MaklonPO[] = [po]) {
+function aduanSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[], parts: MaklonPO[] = [po], draft = false) {
   const multi = parts.length > 1;
   const vendorName = VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi;
   const detail = mrpDetailFor(po.mrpId, mrpDetails);
@@ -800,7 +800,7 @@ function aduanSheet(ws: Worksheet, po: MaklonPO, mrpDetails: MrpDetail[], parts:
 
   ws.mergeCells(1, 1, 1, 8);
   const t = ws.getCell(1, 1);
-  t.value = "DETAIL ADUAN POLA PER ROLL  |  " + parts.map((p) => p.id).join(" + ") + "  |  " + po.mrpId;
+  t.value = "DETAIL ADUAN POLA PER ROLL  |  " + (draft ? "DRAFT PLANNING" : parts.map((p) => p.id).join(" + ")) + "  |  " + po.mrpId;
   t.font = { name: FONT, size: 13, bold: true, color: { argb: INK } };
   ws.mergeCells(2, 1, 2, 8);
   const sub = ws.getCell(2, 1);
@@ -1041,7 +1041,7 @@ function rollSheet(ws: Worksheet, po: MaklonPO, rows: RasioRollRow[], parts: Mak
 
 /** Form Rasio PO Produksi: 1 PO = 2 sheet (rasio + detail Aduan Pola per roll, landscape), banyak PO = banyak sheet dalam 1 file. Dengan `rollData`, ditambah sheet "Roll"
  *  (bruto, sudah/belum diterima, status produksi, kode aduan setelah Resting). Target potong di sheet Rasio/Aduan tetap rencana PPIC; target dari bruto hanya di menu Cutting ERP. No-op kalau `pos` kosong. */
-export async function exportMaklonPoRasioExcel(pos: MaklonPO[], mrpDetails: MrpDetail[], fileName: string, allPos: MaklonPO[] = pos, rollData?: RasioRollData) {
+export async function exportMaklonPoRasioExcel(pos: MaklonPO[], mrpDetails: MrpDetail[], fileName: string, allPos: MaklonPO[] = pos, rollData?: RasioRollData, draft = false) {
   if (pos.length === 0) return;
   const { wb } = await newWorkbook();
   // PO awal + PO susulan vendor yang sama di MRP yang sama digabung jadi satu sheet (baris susulan ditandai).
@@ -1052,8 +1052,8 @@ export async function exportMaklonPoRasioExcel(pos: MaklonPO[], mrpDetails: MrpD
     for (const p of parts) done.add(p.id);
     const po: MaklonPO = parts.length > 1 ? { ...parts[0], qty: parts.reduce((s, p) => s + p.qty, 0), amount: parts.reduce((s, p) => s + p.amount, 0) } : parts[0];
     const tag = po.id.replace(/^PO-(MKL-)?/, "");
-    rasioSheet(wb.addWorksheet(sheetName(wb, "Rasio " + tag)), po, mrpDetails, parts);
-    aduanSheet(wb.addWorksheet(sheetName(wb, "Aduan " + tag)), po, mrpDetails, parts);
+    rasioSheet(wb.addWorksheet(sheetName(wb, "Rasio " + tag)), po, mrpDetails, parts, draft);
+    aduanSheet(wb.addWorksheet(sheetName(wb, "Aduan " + tag)), po, mrpDetails, parts, draft);
     if (rollData && !po.isFob) rollSheet(wb.addWorksheet(sheetName(wb, "Roll " + tag)), po, buildRasioRollRows(po, mrpDetails, rollData), parts);
   }
   await download(wb, fileName);

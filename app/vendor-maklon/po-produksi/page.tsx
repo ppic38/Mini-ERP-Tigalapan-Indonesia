@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ChevronDown, ChevronRight, Download } from "lucide-react";
 import { exportMaklonPoRasioExcel, poPartsOfVendor } from "@/lib/mrp/exportPoExcel";
 import { exportVendorSheetTemplate } from "@/lib/mrp/exportVendorSheetTemplate";
+import { draftPlanningPos } from "@/lib/mrp/draftPlanning";
 import { isSheetSyncVendor } from "@/lib/mrp/vendorSheet";
 import { SheetLinkCell, SheetLinkDialog, SheetStatusLegend, SheetSyncAllButton, useSheetLinks } from "@/components/vendor-maklon/sheet-sync-card";
 import { AppShell } from "@/components/shell/app-shell";
@@ -236,8 +237,9 @@ function PoArtikelTabs({ mrpId, rows, jenisOfRow, detail }: { mrpId: string; row
   );
 }
 
-/** Baris tabel PO Produksi vendor: satu PO, atau gabungan PO awal + susulan (qty & nilai sudah dijumlah, `parts` = PO aslinya urut kirim). */
-type MergedPO = MaklonPO & { parts: MaklonPO[] };
+/** Baris tabel PO Produksi vendor: satu PO, atau gabungan PO awal + susulan (qty & nilai sudah dijumlah, `parts` = PO aslinya urut kirim).
+ *  `draft` = draft planning: MRP sudah disetujui SCM tetapi PO-nya belum disetujui (lib/mrp/draftPlanning.ts). */
+type MergedPO = MaklonPO & { parts: MaklonPO[]; draft?: boolean };
 
 /** Warna lencana per tahap bahan di portal vendor (owner 2026-12-11: "statusnya berbeda-beda warnanya"). */
 const MATERIAL_STAGE_TONE: Record<string, PillTone> = {
@@ -253,6 +255,7 @@ const MATERIAL_STAGE_TONE: Record<string, PillTone> = {
 /** Status PO Produksi di portal vendor (owner 2026-12-11): tahap bahan selagi menunggu material, lalu PRODUCTION -- tidak lagi maju ke
  *  DELIVERY/INVOICE/PAID (tagihan dilihat di Invoice & Payment) -- dan SELESAI begitu PO di-Close di tab Final Produksi. Hanya tampilan. */
 function vendorPoStatusBadge(p: MergedPO, vendorInvoices: VendorInvoice[], materialPOs: MaterialPO[], invoices: RawMaterialInvoice[]): { label: string; tone: PillTone } {
+  if (p.draft) return { label: "DRAFT PLANNING", tone: "warning" };
   // Close PO (tab Final Produksi) menutup satu PO per MRP x vendor; PO susulan yang digabung ikut dianggap selesai.
   if (p.parts.some((x) => x.closedAt)) return { label: "SELESAI", tone: "success" };
   const stage = maklonMaterialStageBadge(p, vendorInvoices, materialPOs, invoices);
@@ -305,8 +308,14 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
       parts,
     });
   }
-  // Terbaru di atas (revisi 2026-10-18): urut Tanggal PO menurun, lalu No MRP menurun.
-  const myPOs = mergedPOs.sort((a, b) => compareNewestFirst(mrpDetailFor(a.mrpId, mrpDetails)?.dates.poSent, a.mrpId, mrpDetailFor(b.mrpId, mrpDetails)?.dates.poSent, b.mrpId));
+  // Draft planning (owner 2026-12-28): rencana MRP yang sudah disetujui SCM, sebelum PO-nya disetujui.
+  for (const p of draftPlanningPos(vendorId, mrpDetails, maklonPOs)) mergedPOs.push({ ...p, parts: [p], draft: true });
+  // Terbaru di atas (revisi 2026-10-18): urut Tanggal PO menurun, lalu No MRP menurun. Draft memakai tanggal persetujuan SCM.
+  const tglUrut = (p: MergedPO) => {
+    const dates = mrpDetailFor(p.mrpId, mrpDetails)?.dates;
+    return p.draft ? dates?.ppicApproved : dates?.poSent;
+  };
+  const myPOs = mergedPOs.sort((a, b) => compareNewestFirst(tglUrut(a), a.mrpId, tglUrut(b), b.mrpId));
   // Badge sidebar "PO Produksi Saya" hilang begitu halaman ini dibuka (lib/shell/seen-po.ts).
   useMarkPoSeen(seenPoKey(vendorId, "po-produksi"), visiblePOs.map((p) => p.id));
   // Revisi 2026-09-06: kapasitas produksi PER MINGGU vendor ini sendiri (data asli dari
@@ -322,7 +331,9 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
       // Semua PO gabungan ikut: satu sheet, baris PO susulan ditandai.
       // Sheet "Roll": bruto, sudah/belum diterima, aduan, dan target per roll (data invoice material + batch produksi vendor ini).
       const { invoices, productionBatches: batches } = useMrpStore.getState();
-      await exportMaklonPoRasioExcel([p.parts[0]], mrpDetails, `Form-Rasio-${p.mrpId}-${p.vendorProduksi}.xlsx`, p.parts, { invoices, batches });
+      // Draft planning: belum ada data roll, dan filenya diberi judul draft.
+      if (p.draft) await exportMaklonPoRasioExcel([p.parts[0]], mrpDetails, `Draft-Planning-${p.mrpId}-${p.vendorProduksi}.xlsx`, p.parts, undefined, true);
+      else await exportMaklonPoRasioExcel([p.parts[0]], mrpDetails, `Form-Rasio-${p.mrpId}-${p.vendorProduksi}.xlsx`, p.parts, { invoices, batches });
     } catch (err) {
       void alertDialog({ title: "Gagal membuat file", message: err instanceof Error ? err.message : String(err), tone: "danger" });
     } finally {
@@ -365,7 +376,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
   const statusChars = Math.max(0, ...myPOs.map((p) => vendorPoStatusBadge(p, vendorInvoices, materialPOs, invoices).label.length));
 
   const columns: ColumnDef<MergedPO>[] = [
-    { key: "noPo", label: "No PO", default: false, render: (p) => <span className="font-mono font-medium">{p.parts.map((x) => x.id).join(" + ")}</span> },
+    { key: "noPo", label: "No PO", default: false, render: (p) => <span className="font-mono font-medium">{p.draft ? "—" : p.parts.map((x) => x.id).join(" + ")}</span> },
     { key: "qty", label: "Qty", default: true, align: "right", render: (p) => formatPcs(p.qty) + " pcs" },
     // Revisi 2026-09-06: qty PO ini dibanding kapasitas produksi mingguan vendor sendiri (BUKAN
     // qty yang sudah selesai diproduksi -- itu progress, ini ukuran besar-kecil PO) -- supaya
@@ -387,7 +398,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
         );
       },
     },
-    { key: "nilai", label: "Nilai", default: true, align: "right", render: (p) => formatRupiah(p.amount) },
+    { key: "nilai", label: "Nilai", default: true, align: "right", render: (p) => (p.draft ? "—" : formatRupiah(p.amount)) },
     // Entitas SENGAJA tidak ditampilkan — PO Maklon di sistem ini tidak menggunakan entitas.
     {
       key: "status",
@@ -406,13 +417,13 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
     // Tgl PO ditampilkan default (ganti No PO — vendor lebih butuh tanggal PO-nya daripada
     // nomornya) sementara Target Prod dipindah ke toggle "Kolom" (dibatasi 7 kolom total);
     // Target Deadline dipertahankan karena itu tanggal paling actionable buat vendor dikejar.
-    { key: "tglPO", label: "Tanggal PO", default: true, render: (p) => formatDate(mrpDetailFor(p.mrpId, mrpDetails)?.dates.poSent) },
+    { key: "tglPO", label: "Tanggal PO", default: true, render: (p) => formatDate(p.draft ? undefined : mrpDetailFor(p.mrpId, mrpDetails)?.dates.poSent) },
     {
       key: "targetProd",
       label: "Target Prod",
       default: false,
       render: (p) => {
-        const poSent = mrpDetailFor(p.mrpId, mrpDetails)?.dates.poSent;
+        const poSent = p.draft ? undefined : mrpDetailFor(p.mrpId, mrpDetails)?.dates.poSent;
         return poSent ? formatDate(addDays(poSent, 13)) : "—";
       },
     },
@@ -422,7 +433,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
       default: true,
       // Target deadline = 2 minggu dari tanggal PO diterbitkan (sebelumnya 3 minggu / +13+7 hari).
       render: (p) => {
-        const poSent = mrpDetailFor(p.mrpId, mrpDetails)?.dates.poSent;
+        const poSent = p.draft ? undefined : mrpDetailFor(p.mrpId, mrpDetails)?.dates.poSent;
         return poSent ? formatDate(addDays(poSent, 14)) : "—";
       },
     },
@@ -451,6 +462,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
       // karena tombol "Ajukan Invoice" PO FOB ada di kolom ini.
       default: myPOs.some((p) => p.isFob),
       render: (p) => {
+        if (p.draft) return "—";
         // Tahap 3 skema FOB (migration 0059, owner 2026-09-27: "langsung ke invoice, tanpa
         // tracking") -- PO FOB TIDAK lewat Cutting/Good Receive sama sekali, jadi punya render
         // "Aksi" sendiri: ajukan invoice langsung dari sini begitu status DELIVERY (dari lahir)
@@ -532,13 +544,13 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
             label: "Spreadsheet",
             default: true,
             info: { title: "Arti simbol spreadsheet", body: <SheetStatusLegend /> },
-            render: (p: MergedPO) => <SheetLinkCell link={sheetLinks.links.find((l) => l.mrpId === p.mrpId.toUpperCase())} onOpen={() => setSheetDialogMrp(p.mrpId)} />,
+            render: (p: MergedPO) => (p.draft ? "—" : <SheetLinkCell link={sheetLinks.links.find((l) => l.mrpId === p.mrpId.toUpperCase())} onOpen={() => setSheetDialogMrp(p.mrpId)} />),
           } as ColumnDef<MergedPO>,
           {
             key: "templateSheet",
             label: "Template Sheet",
             default: true,
-            render: (p: MergedPO) => (
+            render: (p: MergedPO) => p.draft ? "—" : (
               <button
                 onClick={() => void downloadSheetTemplate(p)}
                 disabled={sheetBusyId === p.id}
@@ -599,6 +611,9 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
         renderExpanded={(p) => {
           const detail = mrpDetailFor(p.mrpId, mrpDetails);
           const rows = detail?.aduanRows.filter((a) => a.vendor === p.vendorProduksi) ?? [];
+          const catatanDraft = p.draft ? (
+            <div className="mb-3 font-sans text-[11.5px] text-warning-fg">Draft planning: PO belum disetujui, angka masih dapat berubah.</div>
+          ) : null;
           // HP saja: isi pop-up (lihat .vp-po-page di globals.css) -- info yang tidak tampil di kartu, memakai render kolom yang sama.
           const mobileInfo = (
             <div className="md:hidden">
@@ -625,6 +640,7 @@ function PoProduksiContent({ vendorId }: { vendorId: string }) {
           return (
             <>
               {mobileInfo}
+              {catatanDraft}
               <div className="max-md:hidden">
                 {/* Jenis artikel (owner 2026-12-09): REGULER (COMBED 24S + 30S), RIB, TUNIK, KIDS -- dipilih lewat tab (owner 2026-12-23). */}
                 <PoArtikelTabs
