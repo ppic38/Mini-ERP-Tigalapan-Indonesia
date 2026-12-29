@@ -124,6 +124,8 @@ import {
   invoiceAwaitingPayment,
   adjustmentKindLabel,
   materialSupplierNamesForWarna,
+  claimDepositPlan,
+  type ClaimDepositInput,
 } from "./derive";
 import { ADJUSTMENT_IMAGE_KIND, ADJUSTMENT_IMAGE_MAX_ENCODED, ADJUSTMENT_MAX_IMAGES, ADJUSTMENT_MAX_VIDEOS, ADJUSTMENT_MAX_VIDEO_BYTES, ADJUSTMENT_VIDEO_BUCKET, ADJUSTMENT_VIDEO_KIND, ADJUSTMENT_VIDEO_TYPES } from "./adjustmentMedia";
 import { purgeAdjustmentEvidenceOfInvoices } from "./adjustmentPurge";
@@ -4138,15 +4140,50 @@ export async function confirmMaterialClaimReturReceivedAction(key: string): Prom
  *  pun yang masih aktif (belum resolved), tanpa perlu melalui tahap retur fisik manapun dulu.
  *  Tracking retur fisik (Minta Retur/Tandai Dikirim/dst, lihat requestMaterialClaimReturAction dkk)
  *  tetap ada sebagai jalur TERPISAH & OPSIONAL untuk klaim yang memang perlu dilacak logistiknya --
- *  tidak lagi jadi syarat untuk penyelesaian finansial di sini. */
+ *  tidak lagi jadi syarat untuk penyelesaian finansial di sini.
+ *
+ *  Revisi 2026-12-29 (owner: "procurement bisa input nilai deposit yang terpakai, pilih lewat finance atau tidak"): nilai deposit yang
+ *  dipakai dan alurnya kini diisi Procurement di popup (lihat ClaimDepositAlur di derive.ts), tidak lagi selalu diterapkan otomatis. */
 export async function createClaimReplacementInvoiceAction(
   key: string,
   rateBaru: number,
   beratBaruKg: number,
   buktiInvoiceDataUrl?: string,
-  buktiInvoiceFileName?: string
+  buktiInvoiceFileName?: string,
+  deposit?: ClaimDepositInput
+): Promise<ActionResult<string>> {
+  return toActionResult(() => createClaimReplacementInvoiceImpl(key, rateBaru, beratBaruKg, buktiInvoiceDataUrl, buktiInvoiceFileName, deposit));
+}
+
+/** Periksa isian deposit terhadap saldo supplier di database -- dipanggil SEBELUM baris apa pun ditulis. */
+async function planClaimDeposit(db: ReturnType<typeof supabaseServer>, supplier: string, deposit: ClaimDepositInput | undefined, kredit: number, nilaiBaru: number) {
+  const alur = deposit?.alur ?? "LUNAS";
+  if (!["FINANCE", "LUNAS", "LUAR_ERP"].includes(alur)) throw new Error("Alur pemakaian deposit tidak dikenal.");
+  const amount = deposit?.amount;
+  if (amount !== undefined && !(amount >= 0)) throw new Error("Nilai deposit yang dipakai tidak valid.");
+  const { data: ledgerRows, error } = await db.from("vendor_deposits").select("kind,amount").eq("supplier", supplier);
+  if (error) throw new Error(error.message);
+  const saldo = (ledgerRows ?? []).reduce((a, r) => a + (r.kind === "CREDIT" ? Number(r.amount) : -Number(r.amount)), 0);
+  const plan = claimDepositPlan(alur, amount, saldo, kredit, nilaiBaru);
+  // Toleransi Rp 0,5 untuk pembulatan; lebih dari itu berarti saldo sudah berubah sejak popup dibuka.
+  if (amount !== undefined && amount > plan.maks + 0.5) {
+    throw new Error(`Deposit yang dipakai melebihi batas Rp ${Math.round(plan.maks).toLocaleString("id-ID")} (saldo ${supplier} mungkin sudah berubah). Muat ulang halaman.`);
+  }
+  const keterangan = (deposit?.keterangan ?? "").trim();
+  if (alur === "LUAR_ERP" && !(plan.luarErp > 0)) throw new Error("Isi nilai deposit yang dipakai di luar ERP.");
+  if (alur === "LUAR_ERP" && !keterangan) throw new Error("Keterangan pemakaian di luar ERP wajib diisi.");
+  return { ...plan, alur, keterangan };
+}
+
+async function createClaimReplacementInvoiceImpl(
+  key: string,
+  rateBaru: number,
+  beratBaruKg: number,
+  buktiInvoiceDataUrl?: string,
+  buktiInvoiceFileName?: string,
+  deposit?: ClaimDepositInput
 ): Promise<string> {
-  await requireInternalRole(await requireSession(), "procurement", "create");
+  const actor = await requireInternalRoleWithActor("procurement", "create");
   const parsed = parseClaimKey(key);
   if (!parsed) throw new Error("Klaim tidak valid.");
   if (!(rateBaru > 0) || !(beratBaruKg > 0)) throw new Error("Rate & berat roll pengganti harus lebih dari 0.");
@@ -4195,6 +4232,7 @@ export async function createClaimReplacementInvoiceAction(
   const beratLamaKg = Number(claimRow.gross_kg);
   const kredit = rateLama * beratLamaKg;
   const nilaiBaru = rateBaru * beratBaruKg;
+  const pakai = await planClaimDeposit(db, claimRow.supplier, deposit, kredit, nilaiBaru);
 
   // PV pengganti = invoice biasa (1 warna/lengan, 1 roll) -- REUSE bentuk row bookInvoiceAction
   // tapi TANPA menyentuh material_pos.invoiced_rolls/rollCount atau aduan_pola_rows.rib_allocated_roll
@@ -4236,46 +4274,15 @@ export async function createClaimReplacementInvoiceAction(
   });
   if (depErr) throw new Error(`PV pengganti terbuat tapi gagal mencatat kredit deposit: ${depErr.message}`);
 
-  // Item revisi 2026-09-07 (owner: "kenapa kita di sini jatuhnya seperti bayar double, sementara
-  // kita masih punya uang di supplier"): sebelum ini, PV pengganti SELALU didudukkan sebagai
-  // invoice biasa berstatus INVOICED bernilai PENUH nilaiBaru -- Finance harus lewat alur "Bayar"
-  // (Payment) + lampirkan bukti pembayaran PDF WAJIB untuk SELURUH nilaiBaru, padahal uang yang
-  // sudah ditransfer untuk PV lama (kredit) itu HARUS otomatis mengurangi tagihan PV pengganti --
-  // owner: "hanya perlu dikurangi dengan pv sebelumnya karena di sini kita retur barangnya...
-  // yang perlu kita bayar hanya selisih[nya]". Berlaku DUA ARAH:
-  // - nilaiBaru <= kredit (PV pengganti lebih murah/sama): kredit lama SUDAH LEBIH dari cukup --
-  //   PV pengganti otomatis LUNAS, tidak ada uang baru yang perlu keluar sama sekali. Sisa kredit
-  //   (kredit - nilaiBaru) TETAP di ledger sebagai saldo deposit riil untuk invoice lain nanti.
-  // - nilaiBaru > kredit (PV pengganti lebih mahal): kredit lama otomatis diterapkan sebagai
-  //   pelunasan SEBAGIAN -- yang genuinely perlu dibayar uang baru cuma SELISIHNYA (nilaiBaru -
-  //   kredit), bukan nilaiBaru penuh. PV pengganti TETAP status INVOICED (belum lunas sepenuhnya),
-  //   tapi tagihan efektifnya sudah dikurangi kredit -- lihat outstandingAmountForInvoice
-  //   (lib/mrp/derive.ts) yang dipakai Payment (payment-panel.tsx) untuk netting DEBIT
-  //   `source_invoice_id` ini terhadap total_biaya, supaya kotak "Bayar" di sana otomatis cuma
-  //   minta selisihnya -- total_biaya SENGAJA TIDAK diubah (tetap nilaiBaru penuh) supaya nilai PV
-  //   yang sebenarnya tetap akurat di semua tempat lain (Material Tracking, riwayat Paying
-  //   Voucher, HPP) yang menampilkan total_biaya sebagai "nilai PV ini", bukan "sisa tagihan".
-  //
-  // Di KEDUA kasus, DEBIT dicatat SAAT INI JUGA (bukan menunggu Finance klik "Bayar" manual) --
-  // pola SAMA PERSIS seperti applyVendorDepositAction, cuma dipicu otomatis dari sini.
-  const debitApplied = Math.min(kredit, nilaiBaru);
-  const debitId = await nextReadableId("VDP");
-  const { error: debitErr } = await db.from("vendor_deposits").insert({
-    id: debitId,
-    supplier: claimRow.supplier,
-    kind: "DEBIT",
-    amount: debitApplied,
-    source_invoice_id: invoiceId,
-    note: `Otomatis diterapkan dari kredit retur PV lama ${parsed.invoiceId} ke PV pengganti ${invoiceId}.`,
-  });
-  if (debitErr) throw new Error(`PV pengganti & kredit terbuat tapi gagal mencatat penerapan kredit: ${debitErr.message}`);
-
-  const autoLunas = nilaiBaru <= kredit + 0.5; // toleransi floating point kecil, sama seperti applyVendorDepositAction
-  if (autoLunas) {
+  // Pemakaian deposit (owner 2026-09-07, direvisi 2026-12-29): potongan PV dicatat sebagai DEBIT ber-`source_invoice_id` SAAT INI JUGA, jadi
+  // Payment otomatis hanya menagih sisanya (outstandingAmountForInvoice). total_biaya SENGAJA tetap nilaiBaru penuh (nilai PV asli untuk
+  // Material Tracking, riwayat, dan HPP). Besarnya dan alurnya diisi Procurement; pemakaian di luar ERP dicatat tanpa `source_invoice_id`.
+  await writeClaimDepositDebit(db, claimRow.supplier, invoiceId, pakai, actor.actorName);
+  if (pakai.lunas) {
     await db.from("raw_material_invoices").update({ status: "PAID", paid_at: today() }).eq("id", invoiceId);
     // Side-effect yang sama seperti setInvoicesPaidAction -- tandai first_payment_at MRP ini kalau
     // ini pembayaran pertamanya, supaya logic lain yang bergantung pada field itu tidak salah
-    // asumsi cuma karena pelunasannya lewat jalur otomatis ini.
+    // asumsi cuma karena pelunasannya lewat jalur ini.
     const { data: mrpRow } = await db.from("mrp").select("first_payment_at").eq("id", claimRow.mrp_id).single();
     if (mrpRow && !mrpRow.first_payment_at) await db.from("mrp").update({ first_payment_at: today() }).eq("id", claimRow.mrp_id);
   }
@@ -4298,18 +4305,54 @@ export async function createClaimReplacementInvoiceAction(
     .eq("invoice_color_id", parsed.invoiceColorId)
     .eq("roll_index", parsed.rollIndex);
 
-  const sisaDeposit = kredit - debitApplied; // sisa kredit yang MASIH tersedia di ledger supplier ini setelah dipakai PV pengganti ini
-  const kekuranganBayar = nilaiBaru - debitApplied; // 0 kalau autoLunas
   await insertNotification(
     notif(
-      autoLunas
-        ? `Klaim retur roll #${claimRow.roll_index + 1} (${claimRow.warna} · ${claimRow.lengan}, invoice ${parsed.invoiceId}) diselesaikan lewat pesan ulang -- PV pengganti ${invoiceId} (Rp ${Math.round(nilaiBaru).toLocaleString("id-ID")}) OTOMATIS LUNAS dari kredit retur (tidak perlu bayar baru), sisa Rp ${Math.round(sisaDeposit).toLocaleString("id-ID")} tercatat di saldo deposit ${claimRow.supplier}.`
-        : `Klaim retur roll #${claimRow.roll_index + 1} (${claimRow.warna} · ${claimRow.lengan}, invoice ${parsed.invoiceId}) diselesaikan lewat pesan ulang -- PV pengganti ${invoiceId} (Rp ${Math.round(nilaiBaru).toLocaleString("id-ID")}) dibuat, kredit retur PV lama Rp ${Math.round(debitApplied).toLocaleString("id-ID")} OTOMATIS diterapkan -- tinggal SELISIH Rp ${Math.round(kekuranganBayar).toLocaleString("id-ID")} yang perlu dibayar di Payment.`,
+      `Klaim retur roll #${claimRow.roll_index + 1} (${claimRow.warna} · ${claimRow.lengan}, invoice ${parsed.invoiceId}) diselesaikan lewat pesan ulang -- ${claimDepositSummary(invoiceId, claimRow.supplier, nilaiBaru, pakai)}`,
       ["finance"]
     )
   );
+  await logInternalAction(actor, `Buat PV pengganti ${invoiceId}: ${claimDepositSummary(invoiceId, claimRow.supplier, nilaiBaru, pakai)}`, "raw_material_invoices", invoiceId);
 
   return invoiceId;
+}
+
+/** Baris DEBIT pemakaian deposit untuk satu PV pengganti. Catatan sengaja tidak memuat kata "downpayment" (lihat downpaymentForInvoice). */
+async function writeClaimDepositDebit(
+  db: ReturnType<typeof supabaseServer>,
+  supplier: string,
+  invoiceId: string,
+  pakai: { potongPv: number; luarErp: number; keterangan: string },
+  actorName: string
+): Promise<void> {
+  if (!(pakai.potongPv > 0) && !(pakai.luarErp > 0)) return;
+  const luar = pakai.luarErp > 0;
+  const { error } = await db.from("vendor_deposits").insert({
+    id: await nextReadableId("VDP"),
+    supplier,
+    kind: "DEBIT",
+    amount: luar ? pakai.luarErp : pakai.potongPv,
+    source_invoice_id: luar ? null : invoiceId,
+    note: luar
+      ? `Dipakai di luar ERP: ${pakai.keterangan} (diisi ${actorName}, bersama PV pengganti ${invoiceId}).`
+      : `Dipotong dari saldo deposit ke PV pengganti ${invoiceId} (diisi ${actorName}).`,
+  });
+  if (error) throw new Error(`PV pengganti & kredit terbuat tapi gagal mencatat pemakaian deposit: ${error.message}`);
+}
+
+/** Kalimat ringkas hasil PV pengganti untuk notifikasi Finance dan log. */
+function claimDepositSummary(
+  invoiceId: string,
+  supplier: string,
+  nilaiBaru: number,
+  pakai: { lunas: boolean; potongPv: number; luarErp: number; sisaPv: number; sisaSaldo: number; keterangan: string }
+): string {
+  const rp = (n: number) => `Rp ${Math.round(n).toLocaleString("id-ID")}`;
+  const hasil = pakai.lunas
+    ? `LUNAS dari deposit ${rp(pakai.potongPv)} (tidak perlu dibayar)`
+    : pakai.luarErp > 0
+      ? `deposit ${rp(pakai.luarErp)} dipakai di luar ERP (${pakai.keterangan}), PV dibayar penuh ${rp(pakai.sisaPv)} di Payment`
+      : `dipotong deposit ${rp(pakai.potongPv)}, ${pakai.sisaPv <= 0.5 ? "sisa Rp 0, tinggal dikonfirmasi Finance di Payment" : `sisa ${rp(pakai.sisaPv)} dibayar di Payment`}`;
+  return `PV pengganti ${invoiceId} (${rp(nilaiBaru)}) ${hasil}. Sisa saldo deposit ${supplier} ${rp(pakai.sisaSaldo)}.`;
 }
 
 /** Versi GABUNGAN dari createClaimReplacementInvoiceAction di atas (2026-09-14, fitur "PV Pengganti
@@ -4335,9 +4378,21 @@ export async function createClaimReplacementInvoiceBundleAction(
   ratesByWarnaLengan: Record<string, number>,
   beratByKey: Record<string, number>,
   buktiInvoiceDataUrl?: string,
-  buktiInvoiceFileName?: string
+  buktiInvoiceFileName?: string,
+  deposit?: ClaimDepositInput
+): Promise<ActionResult<string>> {
+  return toActionResult(() => createClaimReplacementInvoiceBundleImpl(keys, ratesByWarnaLengan, beratByKey, buktiInvoiceDataUrl, buktiInvoiceFileName, deposit));
+}
+
+async function createClaimReplacementInvoiceBundleImpl(
+  keys: string[],
+  ratesByWarnaLengan: Record<string, number>,
+  beratByKey: Record<string, number>,
+  buktiInvoiceDataUrl?: string,
+  buktiInvoiceFileName?: string,
+  deposit?: ClaimDepositInput
 ): Promise<string> {
-  await requireInternalRole(await requireSession(), "procurement", "create");
+  const actor = await requireInternalRoleWithActor("procurement", "create");
 
   // 1.1 Validasi awal -- server tidak pernah percaya input client apa pun, termasuk validasi yang
   // sudah dilakukan UI (checkbox disable dkk, lihat material-claims/page.tsx).
@@ -4422,6 +4477,8 @@ export async function createClaimReplacementInvoiceBundleAction(
 
   const totalKredit = perKey.reduce((sum, p) => sum + p.kredit, 0);
   const totalNilaiBaru = perKey.reduce((sum, p) => sum + p.nilaiBaru, 0);
+  // Diperiksa SEBELUM klaim dikunci, supaya isian deposit yang ditolak tidak membuat klaim tersangkut.
+  const pakai = await planClaimDeposit(db, perKey[0].claimRow.supplier, deposit, totalKredit, totalNilaiBaru);
 
   // 1.3b FIX (review 2026-09-14, "double-credit lewat race condition"): sebelum ini, arsip klaim
   // (material_claim_history.replacement_invoice_id) baru ditutup PALING TERAKHIR (setelah invoice +
@@ -4524,25 +4581,9 @@ export async function createClaimReplacementInvoiceBundleAction(
   );
   if (depErr) throw new Error(`PV pengganti terbuat tapi gagal mencatat kredit deposit: ${depErr.message}`);
 
-  // 1.7 DEBIT gabungan -- SATU baris dari TOTAL kredit & TOTAL nilai baru semua roll di bundle
-  // (beda dari 1.6 yang tetap per-roll) -- lihat komentar "DUA ARAH" panjang di
-  // createClaimReplacementInvoiceAction untuk alasan lengkap kenapa kredit lama otomatis
-  // diterapkan sebagai pelunasan (sebagian/penuh) ke PV pengganti ini, bukan menunggu Finance
-  // klik "Bayar" manual.
-  const debitApplied = Math.min(totalKredit, totalNilaiBaru);
-  const debitId = await nextReadableId("VDP");
-  const { error: debitErr } = await db.from("vendor_deposits").insert({
-    id: debitId,
-    supplier: claimRowFirst.supplier,
-    kind: "DEBIT",
-    amount: debitApplied,
-    source_invoice_id: newInvoiceId,
-    note: `Otomatis diterapkan dari kredit retur gabungan (${perKey.length} roll) ke PV pengganti ${newInvoiceId}.`,
-  });
-  if (debitErr) throw new Error(`PV pengganti & kredit terbuat tapi gagal mencatat penerapan kredit: ${debitErr.message}`);
-
-  const autoLunas = totalNilaiBaru <= totalKredit + 0.5; // toleransi floating point kecil, sama seperti versi single
-  if (autoLunas) {
+  // 1.7 Pemakaian deposit -- SATU baris untuk seluruh bundle (beda dari 1.6 yang per-roll), besarnya & alurnya diisi Procurement.
+  await writeClaimDepositDebit(db, claimRowFirst.supplier, newInvoiceId, pakai, actor.actorName);
+  if (pakai.lunas) {
     await db.from("raw_material_invoices").update({ status: "PAID", paid_at: today() }).eq("id", newInvoiceId);
     const { data: mrpRow } = await db.from("mrp").select("first_payment_at").eq("id", claimRowFirst.mrp_id).single();
     if (mrpRow && !mrpRow.first_payment_at) await db.from("mrp").update({ first_payment_at: today() }).eq("id", claimRowFirst.mrp_id);
@@ -4563,17 +4604,14 @@ export async function createClaimReplacementInvoiceBundleAction(
   }
 
   // 1.10 Notifikasi Finance SATU KALI (bukan per roll).
-  const sisaDeposit = totalKredit - debitApplied;
-  const kekuranganBayar = totalNilaiBaru - debitApplied;
   const warnaList = Array.from(new Set(perKey.map((p) => `${p.parsed.warna} · ${p.parsed.lengan}`))).join(", ");
   await insertNotification(
     notif(
-      autoLunas
-        ? `Klaim retur ${perKey.length} roll (${warnaList}, invoice ${invoiceId}) diselesaikan lewat pesan ulang gabungan -- PV pengganti ${newInvoiceId} (Rp ${Math.round(totalNilaiBaru).toLocaleString("id-ID")}) OTOMATIS LUNAS dari kredit retur (tidak perlu bayar baru), sisa Rp ${Math.round(sisaDeposit).toLocaleString("id-ID")} tercatat di saldo deposit ${claimRowFirst.supplier}.`
-        : `Klaim retur ${perKey.length} roll (${warnaList}, invoice ${invoiceId}) diselesaikan lewat pesan ulang gabungan -- PV pengganti ${newInvoiceId} (Rp ${Math.round(totalNilaiBaru).toLocaleString("id-ID")}) dibuat, kredit retur PV lama Rp ${Math.round(debitApplied).toLocaleString("id-ID")} OTOMATIS diterapkan -- tinggal SELISIH Rp ${Math.round(kekuranganBayar).toLocaleString("id-ID")} yang perlu dibayar di Payment.`,
+      `Klaim retur ${perKey.length} roll (${warnaList}, invoice ${invoiceId}) diselesaikan lewat pesan ulang gabungan -- ${claimDepositSummary(newInvoiceId, claimRowFirst.supplier, totalNilaiBaru, pakai)}`,
       ["finance"]
     )
   );
+  await logInternalAction(actor, `Buat PV pengganti gabungan ${newInvoiceId}: ${claimDepositSummary(newInvoiceId, claimRowFirst.supplier, totalNilaiBaru, pakai)}`, "raw_material_invoices", newInvoiceId);
 
   return newInvoiceId;
 }

@@ -142,7 +142,7 @@ export default function VendorDepositPage() {
                 {sysadminMode && <span className="-my-1.5 flex items-center border-l-2 border-accent-purple bg-accent-purple-bg px-2 text-accent-purple">Aksi Sysadmin</span>}
               </div>
               {entries.map((e) => {
-                const label = e.kind === "CREDIT" ? "Kredit masuk" : "Dipakai bayar";
+                const label = e.kind === "CREDIT" ? "Kredit masuk" : e.sourceInvoiceId ? "Dipakai bayar" : "Di luar ERP";
                 const ctx = relevantContextFor(e, invoices);
                 return (
                   <div key={e.id} className="grid min-w-[900px] items-center gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F]" style={{ gridTemplateColumns: gridCols }}>

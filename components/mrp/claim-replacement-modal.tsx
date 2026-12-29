@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { NumberInput } from "@/components/mrp/number-input";
-import { claimReplacementValue, formatRupiah, hargaKainRate } from "@/lib/mrp/derive";
+import { ClaimDepositSection, useClaimDeposit } from "@/components/mrp/claim-deposit-section";
+import { claimReplacementValue, formatRupiah, hargaKainRate, type ClaimDepositInput } from "@/lib/mrp/derive";
 import { readPdfAsDataUrl } from "@/lib/mrp/clientFiles";
 import type { HargaKainPksRow, HargaKainRow } from "@/lib/mrp/masterData";
 import type { MaterialClaimRow } from "@/lib/mrp/derive";
@@ -10,12 +11,12 @@ import type { MaterialClaimRow } from "@/lib/mrp/derive";
 /** Revisi 2026-09-06 (v2 -- disederhanakan atas permintaan owner, versi pertama kebanyakan teks
  *  instruksi & field opsional yang tidak kepakai): modal "Buat PV Pengganti". Langsung ke inti:
  *  rate, berat, bukti invoice, lalu perbandingan nilai lama vs baru. Rate & berat SENGAJA tidak
- *  dikunci ke PV lama (ikut harga terkini) -- preview selisih di bawah cuma ilustrasi, saldo
- *  deposit yang benar-benar tercatat baru dipakai manual belakangan oleh Finance (lihat
- *  payment-panel.tsx), bisa untuk invoice mana pun ke supplier ini, tidak terikat ke PV ini saja. */
+ *  dikunci ke PV lama (ikut harga terkini). Pemakaian deposit supplier diisi Procurement di sini (nilai + alurnya, lihat
+ *  claim-deposit-section.tsx); sisa saldo tetap bisa dipakai Finance di Payment untuk invoice lain ke supplier ini. */
 export function ClaimReplacementModal({
   claim,
   rateLama,
+  saldoDeposit,
   hargaKain,
   hargaKainPks,
   onCancel,
@@ -25,10 +26,12 @@ export function ClaimReplacementModal({
   /** Rate (Rp/kg) yang berlaku di PV LAMA untuk warna/lengan ini -- dipakai murni untuk preview
    *  "kredit" (bukan dikirim ke server, server menghitung ulang sendiri dari DB). */
   rateLama: number;
+  /** Saldo deposit supplier ini sekarang (belum termasuk kredit retur PV ini). */
+  saldoDeposit: number;
   hargaKain: HargaKainRow[];
   hargaKainPks: HargaKainPksRow[];
   onCancel: () => void;
-  onSubmit: (rateBaru: number, beratBaruKg: number, buktiInvoiceDataUrl?: string, buktiInvoiceFileName?: string) => Promise<void>;
+  onSubmit: (rateBaru: number, beratBaruKg: number, buktiInvoiceDataUrl?: string, buktiInvoiceFileName?: string, deposit?: ClaimDepositInput) => Promise<void>;
 }) {
   const defaultRate = hargaKainRate(hargaKain, hargaKainPks, claim.supplier, claim.warna, claim.grossKg);
   const [rateBaru, setRateBaru] = useState(defaultRate || rateLama);
@@ -45,7 +48,8 @@ export function ClaimReplacementModal({
   // lampiran invoice"): dulu Bukti Invoice opsional di sini (tidak ikut canSubmit sama sekali) --
   // sekarang wajib, sama pola dengan canSubmit di paying-voucher-wizard.tsx (server juga sudah
   // menegakkan ulang, lihat createClaimReplacementInvoiceAction).
-  const canSubmit = rateBaru > 0 && beratBaru > 0 && !!buktiDataUrl && !submitting;
+  const deposit = useClaimDeposit(saldoDeposit, preview.kredit, preview.nilaiBaru);
+  const canSubmit = rateBaru > 0 && beratBaru > 0 && !!buktiDataUrl && deposit.valid && !submitting;
 
   async function handleFile(file: File | null) {
     setBuktiError("");
@@ -68,7 +72,7 @@ export function ClaimReplacementModal({
     setSubmitting(true);
     setError("");
     try {
-      await onSubmit(rateBaru, beratBaru, buktiDataUrl, buktiFileName);
+      await onSubmit(rateBaru, beratBaru, buktiDataUrl, buktiFileName, deposit.input);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSubmitting(false);
@@ -84,7 +88,7 @@ export function ClaimReplacementModal({
             Buat PV Pengganti — {claim.warna} · {claim.lengan}, roll #{claim.rollIndex + 1}
           </span>
         </div>
-        <div className="px-5 py-4">
+        <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
           <div className="flex items-center justify-between font-sans text-[11px] text-text-muted">
             <span>
               PO Reference (lama): <span className="font-mono font-medium text-text-primary">{claim.invoiceId}</span> · {claim.supplier}
@@ -139,6 +143,7 @@ export function ClaimReplacementModal({
               </span>
             </div>
           </div>
+          <ClaimDepositSection supplier={claim.supplier} deposit={deposit} />
           {error && <div className="mt-2 font-sans text-[11.5px] font-medium text-danger-fg">{error}</div>}
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-border-subtle px-5 py-4">

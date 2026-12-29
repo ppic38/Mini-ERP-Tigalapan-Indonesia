@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { NumberInput } from "@/components/mrp/number-input";
-import { claimReplacementValue, formatRupiah, hargaKainRate } from "@/lib/mrp/derive";
+import { ClaimDepositSection, useClaimDeposit } from "@/components/mrp/claim-deposit-section";
+import { claimReplacementValue, formatRupiah, hargaKainRate, type ClaimDepositInput } from "@/lib/mrp/derive";
 import { readPdfAsDataUrl } from "@/lib/mrp/clientFiles";
 import type { HargaKainPksRow, HargaKainRow } from "@/lib/mrp/masterData";
 import type { MaterialClaimRow } from "@/lib/mrp/derive";
@@ -20,6 +21,7 @@ import type { MaterialClaimRow } from "@/lib/mrp/derive";
 export function ClaimReplacementBundleModal({
   claims,
   rateLamaByKey,
+  saldoDeposit,
   hargaKain,
   hargaKainPks,
   onCancel,
@@ -33,10 +35,12 @@ export function ClaimReplacementBundleModal({
    *  key (sama seperti `claims[i].key`). Dipakai murni untuk preview -- server menghitung ulang
    *  sendiri dari DB. */
   rateLamaByKey: Record<string, number>;
+  /** Saldo deposit supplier ini sekarang (belum termasuk kredit retur PV ini). */
+  saldoDeposit: number;
   hargaKain: HargaKainRow[];
   hargaKainPks: HargaKainPksRow[];
   onCancel: () => void;
-  onSubmit: (ratesByWarnaLengan: Record<string, number>, beratByKey: Record<string, number>, buktiInvoiceDataUrl?: string, buktiInvoiceFileName?: string) => Promise<void>;
+  onSubmit: (ratesByWarnaLengan: Record<string, number>, beratByKey: Record<string, number>, buktiInvoiceDataUrl?: string, buktiInvoiceFileName?: string, deposit?: ClaimDepositInput) => Promise<void>;
 }) {
   const invoiceId = claims[0]?.invoiceId ?? "";
 
@@ -83,8 +87,6 @@ export function ClaimReplacementBundleModal({
   // lampiran invoice") -- Bukti Invoice dulu opsional (tidak ikut canSubmit), sekarang wajib, sama
   // pola dengan claim-replacement-modal.tsx (server juga menegakkan ulang, lihat
   // createClaimReplacementInvoiceBundleAction).
-  const canSubmit = allRatesFilled && allBeratFilled && !!buktiDataUrl && !submitting;
-
   let totalKredit = 0;
   let totalNilaiBaru = 0;
   for (const c of claims) {
@@ -93,6 +95,8 @@ export function ClaimReplacementBundleModal({
     totalNilaiBaru += preview.nilaiBaru;
   }
   const totalSelisih = totalNilaiBaru - totalKredit;
+  const deposit = useClaimDeposit(saldoDeposit, totalKredit, totalNilaiBaru);
+  const canSubmit = allRatesFilled && allBeratFilled && !!buktiDataUrl && deposit.valid && !submitting;
 
   async function handleFile(file: File | null) {
     setBuktiError("");
@@ -117,7 +121,7 @@ export function ClaimReplacementBundleModal({
     try {
       const beratByKey: Record<string, number> = {};
       for (const c of claims) beratByKey[c.key] = berat[c.key] ?? 0;
-      await onSubmit(rates, beratByKey, buktiDataUrl, buktiFileName);
+      await onSubmit(rates, beratByKey, buktiDataUrl, buktiFileName, deposit.input);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSubmitting(false);
@@ -207,6 +211,7 @@ export function ClaimReplacementBundleModal({
               </span>
             </div>
           </div>
+          <ClaimDepositSection supplier={claims[0]?.supplier ?? ""} deposit={deposit} />
           {error && <div className="mt-2 font-sans text-[11.5px] font-medium text-danger-fg">{error}</div>}
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-border-subtle px-5 py-4">

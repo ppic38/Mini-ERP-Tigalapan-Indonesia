@@ -11,7 +11,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { ClaimReplacementModal } from "@/components/mrp/claim-replacement-modal";
 import { ClaimReplacementBundleModal } from "@/components/mrp/claim-replacement-bundle-modal";
 import { useMrpStore } from "@/lib/mrp/store";
-import { formatDate, formatDecimal, getWeightTolerancePct, invoiceAwaitingPayment, materialClaimsList, materialClaimStage, type MaterialClaimRow, type MaterialClaimStage } from "@/lib/mrp/derive";
+import { formatDate, formatDecimal, getWeightTolerancePct, invoiceAwaitingPayment, materialClaimsList, materialClaimStage, vendorDepositBalance, type MaterialClaimRow, type MaterialClaimStage } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import type { MaterialClaimHistory } from "@/lib/mrp/types";
 // Item 2.4: getMaterialClaimPhotoAction DIPANGGIL LANGSUNG dari halaman ini (bukan lewat store) --
@@ -65,6 +65,7 @@ export default function MaterialClaimsPage() {
   const createClaimReplacementInvoiceBundle = useMrpStore((s) => s.createClaimReplacementInvoiceBundle);
   const deleteMaterialClaimHistory = useMrpStore((s) => s.deleteMaterialClaimHistory);
   const hargaKain = useMrpStore((s) => s.hargaKain);
+  const vendorDeposits = useMrpStore((s) => s.vendorDeposits);
   const hargaKainPks = useMrpStore((s) => s.hargaKainPks);
 
   const [tab, setTab] = useState<ViewTab>("AKTIF");
@@ -551,11 +552,12 @@ export default function MaterialClaimsPage() {
         <ClaimReplacementModal
           claim={replacingClaim}
           rateLama={rateLamaFor(replacingClaim)}
+          saldoDeposit={vendorDepositBalance(replacingClaim.supplier, vendorDeposits)}
           hargaKain={hargaKain}
           hargaKainPks={hargaKainPks}
           onCancel={() => setReplacingKey(null)}
-          onSubmit={async (rateBaru, beratBaruKg, buktiInvoiceDataUrl, buktiInvoiceFileName) => {
-            await createClaimReplacementInvoice(replacingClaim.key, rateBaru, beratBaruKg, buktiInvoiceDataUrl, buktiInvoiceFileName);
+          onSubmit={async (rateBaru, beratBaruKg, buktiInvoiceDataUrl, buktiInvoiceFileName, deposit) => {
+            await createClaimReplacementInvoice(replacingClaim.key, rateBaru, beratBaruKg, buktiInvoiceDataUrl, buktiInvoiceFileName, deposit);
             setReplacingKey(null);
           }}
         />
@@ -565,11 +567,12 @@ export default function MaterialClaimsPage() {
         <ClaimReplacementBundleModal
           claims={selectedClaims}
           rateLamaByKey={Object.fromEntries(selectedClaims.map((c) => [c.key, rateLamaFor(c)]))}
+          saldoDeposit={vendorDepositBalance(selectedClaims[0].supplier, vendorDeposits)}
           hargaKain={hargaKain}
           hargaKainPks={hargaKainPks}
           onCancel={() => setBundleOpen(false)}
-          onSubmit={async (rates, beratByKey, buktiInvoiceDataUrl, buktiInvoiceFileName) => {
-            await createClaimReplacementInvoiceBundle([...selectedKeys], rates, beratByKey, buktiInvoiceDataUrl, buktiInvoiceFileName);
+          onSubmit={async (rates, beratByKey, buktiInvoiceDataUrl, buktiInvoiceFileName, deposit) => {
+            await createClaimReplacementInvoiceBundle([...selectedKeys], rates, beratByKey, buktiInvoiceDataUrl, buktiInvoiceFileName, deposit);
             setBundleOpen(false);
             setSelectedKeys(new Set());
           }}

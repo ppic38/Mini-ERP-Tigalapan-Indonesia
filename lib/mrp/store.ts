@@ -31,7 +31,7 @@ import type {
 } from "./types";
 import type { ParsedMrpImport } from "./parseImport";
 import type { EkspedisiRateRow, EntitasRow, HargaFobRow, HargaKainPksRow, HargaKainRow, HargaKerahMansetRow, HargaMaklonRow, HargaRibRow, ItemSellingPriceRow, KerahMansetSettingRow, MaterialSupplierRow, SupplierRow, VendorProduksiMasterRow, WarnaAliasRow } from "./masterData";
-import { DEFAULT_WEIGHT_TOLERANCE_PCT, invoiceAwaitingPayment, localDateString, registerRollTargetSource, setWarnaAliasesForPricing, setWeightTolerancePct } from "./derive";
+import { DEFAULT_WEIGHT_TOLERANCE_PCT, invoiceAwaitingPayment, localDateString, registerRollTargetSource, setWarnaAliasesForPricing, setWeightTolerancePct, type ClaimDepositInput } from "./derive";
 
 /** Pesan gagal aksi (dulu window.alert) -- dialog buatan sendiri, tidak memblokir alur kode. */
 function notifyError(message: string): void {
@@ -653,7 +653,7 @@ type FlowActions = {
    *  (rate & berat TERKINI, bebas beda dari PV lama) DAN catat kredit ke saldo deposit vendor
    *  (supplier) itu kalau nilainya lebih kecil dari yang sudah dibayar untuk roll yang diretur.
    *  Lihat createClaimReplacementInvoiceAction & claim-replacement-modal.tsx. */
-  createClaimReplacementInvoice: (key: string, rateBaru: number, beratBaruKg: number, buktiInvoiceDataUrl?: string, buktiInvoiceFileName?: string) => Promise<string>;
+  createClaimReplacementInvoice: (key: string, rateBaru: number, beratBaruKg: number, buktiInvoiceDataUrl?: string, buktiInvoiceFileName?: string, deposit?: ClaimDepositInput) => Promise<string>;
   /** Versi GABUNGAN (2026-09-14, fitur "PV Pengganti gabungan") -- >=2 klaim roll dari 1 invoice
    *  asal yang sama sekaligus jadi 1 PV pengganti. PARALEL dengan createClaimReplacementInvoice di
    *  atas (tidak menggantikannya). Lihat createClaimReplacementInvoiceBundleAction &
@@ -664,7 +664,8 @@ type FlowActions = {
     ratesByWarnaLengan: Record<string, number>,
     beratByKey: Record<string, number>,
     buktiInvoiceDataUrl?: string,
-    buktiInvoiceFileName?: string
+    buktiInvoiceFileName?: string,
+    deposit?: ClaimDepositInput
   ) => Promise<string>;
   /** Pakai sebagian/semua saldo deposit vendor (supplier) untuk mengurangi pembayaran invoice yang
    *  dipilih -- SELALU dipilih manual oleh Finance (lihat payment-panel.tsx), tidak pernah
@@ -3052,8 +3053,8 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
   // selesai, beda dari action klaim lain di atas (yang cuma menimpa 1 key di record status). Klik
   // ini juga jarang & disengaja (submit modal, bukan klik berulang di sebuah list), jadi menunggu
   // 1 round-trip di sini bukan trade-off yang terasa.
-  createClaimReplacementInvoice: async (key, rateBaru, beratBaruKg, buktiInvoiceDataUrl, buktiInvoiceFileName) => {
-    const newInvoiceId = await actions.createClaimReplacementInvoiceAction(key, rateBaru, beratBaruKg, buktiInvoiceDataUrl, buktiInvoiceFileName);
+  createClaimReplacementInvoice: async (key, rateBaru, beratBaruKg, buktiInvoiceDataUrl, buktiInvoiceFileName, deposit) => {
+    const newInvoiceId = unwrapAction(await actions.createClaimReplacementInvoiceAction(key, rateBaru, beratBaruKg, buktiInvoiceDataUrl, buktiInvoiceFileName, deposit));
     // Baris klaim ini sekarang PV_DIBUAT (bukan lagi SELESAI, lihat A7) -- id invoice baru cuma
     // diketahui SETELAH server selesai (digenerate server), jadi update dict-nya di sini (segera
     // setelah await sukses, sebelum menunggu roundtrip backgroundRefresh) supaya UI langsung
@@ -3066,8 +3067,8 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
   // Pola SAMA seperti createClaimReplacementInvoice di atas (tidak optimistic, tunggu 1
   // round-trip server dulu karena id invoice pengganti digenerate server) -- cuma di sini SEMUA
   // key dalam bundle di-set sekaligus ke invoice pengganti gabungan yang SAMA.
-  createClaimReplacementInvoiceBundle: async (keys, ratesByWarnaLengan, beratByKey, buktiInvoiceDataUrl, buktiInvoiceFileName) => {
-    const newInvoiceId = await actions.createClaimReplacementInvoiceBundleAction(keys, ratesByWarnaLengan, beratByKey, buktiInvoiceDataUrl, buktiInvoiceFileName);
+  createClaimReplacementInvoiceBundle: async (keys, ratesByWarnaLengan, beratByKey, buktiInvoiceDataUrl, buktiInvoiceFileName, deposit) => {
+    const newInvoiceId = unwrapAction(await actions.createClaimReplacementInvoiceBundleAction(keys, ratesByWarnaLengan, beratByKey, buktiInvoiceDataUrl, buktiInvoiceFileName, deposit));
     const previous = get().materialClaimReplacements;
     const patch: typeof previous = {};
     const at = localDateString(new Date());

@@ -689,7 +689,7 @@ export function PaymentPanel() {
               <span className="text-right font-mono">{formatRupiah(i.totalBiaya)}</span>
             </div>
             <div className={"grid grid-cols-2 gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] font-semibold " + (claimSelisihForRow < 0 ? "bg-success-bg text-success-fg" : "bg-warning-bg text-warning-fg")}>
-              <span>Selisih{claimSelisihForRow < 0 ? " (jadi saldo deposit)" : " (kekurangan dibayar)"}</span>
+              <span>Selisih terhadap PV lama</span>
               <span className="text-right font-mono">
                 {claimSelisihForRow >= 0 ? "+" : "−"}
                 {formatRupiah(Math.abs(claimSelisihForRow))}
@@ -779,7 +779,7 @@ export function PaymentPanel() {
               sudah diterapkan, kalau tidak ada dua baris ini akan sama persis. */}
           {creditAlreadyAppliedForRow > 0.5 && (
             <div className="grid grid-cols-5 gap-x-2 border-t border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-success-fg">
-              <span>{downpaymentForInvoice(i.id, vendorDeposits) > 0 ? "Downpayment / kredit yang sudah dipotong" : "Sudah ditutup kredit retur PV lama"}</span>
+              <span>{downpaymentForInvoice(i.id, vendorDeposits) > 0 ? "Downpayment / kredit yang sudah dipotong" : "Dipotong dari saldo deposit"}</span>
               <span>
                 {downpaymentForInvoice(i.id, vendorDeposits) > 0 && (
                   <button type="button" className="text-info-fg underline" onClick={() => void viewAttachments("INVOICE_DP_PROOF", i.id, "Bukti DP belum dilampirkan.")}>
@@ -987,7 +987,7 @@ export function PaymentPanel() {
                           depositEntries.map((e) => (
                             <div key={e.id} className="flex items-center justify-between gap-2 border-b border-[#F1F4F7] py-1 font-sans text-[10.5px] text-[#31414F] last:border-b-0">
                               <span>
-                                {formatDate(e.createdAt)} — {e.kind === "CREDIT" ? `kredit dari klaim ${e.sourceClaimId ?? "—"}` : `dipakai bayar ${e.sourceInvoiceId ?? "—"}`}
+                                {formatDate(e.createdAt)} — {e.kind === "CREDIT" ? `kredit dari klaim ${e.sourceClaimId ?? "—"}` : e.sourceInvoiceId ? `dipakai bayar ${e.sourceInvoiceId}` : (e.note ?? "dipakai di luar ERP")}
                               </span>
                               <span className={"flex-none font-mono font-medium " + (e.kind === "CREDIT" ? "text-success-fg" : "text-danger-fg")}>
                                 {e.kind === "CREDIT" ? "+" : "−"}
@@ -1015,7 +1015,7 @@ export function PaymentPanel() {
                         .{" "}
                         {claimCreditAlreadyApplied > 0.5 ? (
                           <span>
-                            Kredit retur Rp {formatRupiah(claimCreditAlreadyApplied)} <span className="font-semibold text-success-fg">sudah otomatis diterapkan</span> ke invoice ini — sisa
+                            Deposit {formatRupiah(claimCreditAlreadyApplied)} <span className="font-semibold text-success-fg">sudah dipotong</span> dari invoice ini — sisa
                             yang perlu dibayar cuma <span className="font-semibold text-info-fg">{formatRupiah(claimOutstanding)}</span>.
                           </span>
                         ) : (
