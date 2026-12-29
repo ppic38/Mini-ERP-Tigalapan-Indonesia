@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { alertDialog } from "@/components/ui/confirm-dialog";
+import { alertDialog, confirmDialog } from "@/components/ui/confirm-dialog";
 import type {
   AddBuyItem,
   AduanPolaRow,
@@ -2949,52 +2949,29 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
     }
     backgroundRefresh();
   },
-  // Batalkan mereset SELURUH progres klaim (retur diminta -> dikirim -> diterima, DAN sejak flow
-  // bertahap 2026-09-11 juga diterima Procurement -> PV pengganti dibuat) -- lihat komentar sama
-  // di cancelMaterialClaimReturRequestAction -- jadi optimistic-nya juga harus menghapus key ini
-  // dari KELIMA record sekaligus, bukan cuma materialClaimReturRequests.
+  // Batalkan mereset SELURUH progres klaim. Sejak 2026-12-29 PV pengganti beserta catatan depositnya IKUT DIHAPUS (lihat
+  // cancelMaterialClaimReturRequestAction). Tidak optimistic: server bisa menolak (PV sudah dibayar/dikirim), jadi tunggu jawabannya.
   cancelMaterialClaimReturRequest: async (key) => {
-    const previousRequests = get().materialClaimReturRequests;
-    const previousDeliveries = get().materialClaimReturDeliveries;
-    const previousReceipts = get().materialClaimReturReceipts;
-    const previousAcceptances = get().materialClaimAcceptances;
-    const previousReplacements = get().materialClaimReplacements;
-    // A9: kalau klaim ini sudah punya PV pengganti, ingatkan Finance/Procurement bahwa invoice-nya
-    // TETAP ADA (tidak ikut dihapus) & harus diurus manual -- server juga tidak menyentuh invoice
-    // maupun vendor_deposits sama sekali, cuma me-null-kan progres di sisi klaim.
-    const existingReplacement = previousReplacements[key];
-    if (existingReplacement && !window.confirm(`Klaim ini sudah punya PV pengganti (${existingReplacement.invoiceId}). Membatalkan klaim TIDAK menghapus PV pengganti tersebut maupun saldo deposit yang sudah tercatat -- keduanya tetap ada & harus diurus manual. Lanjutkan membatalkan?`)) {
-      return;
-    }
-    const nextRequests = { ...previousRequests };
-    delete nextRequests[key];
-    const nextDeliveries = { ...previousDeliveries };
-    delete nextDeliveries[key];
-    const nextReceipts = { ...previousReceipts };
-    delete nextReceipts[key];
-    const nextAcceptances = { ...previousAcceptances };
-    delete nextAcceptances[key];
-    const nextReplacements = { ...previousReplacements };
-    delete nextReplacements[key];
-    set({
-      materialClaimReturRequests: nextRequests,
-      materialClaimReturDeliveries: nextDeliveries,
-      materialClaimReturReceipts: nextReceipts,
-      materialClaimAcceptances: nextAcceptances,
-      materialClaimReplacements: nextReplacements,
-    });
-    try {
-      await actions.cancelMaterialClaimReturRequestAction(key);
-    } catch (err) {
-      set({
-        materialClaimReturRequests: previousRequests,
-        materialClaimReturDeliveries: previousDeliveries,
-        materialClaimReturReceipts: previousReceipts,
-        materialClaimAcceptances: previousAcceptances,
-        materialClaimReplacements: previousReplacements,
+    const { materialClaimReplacements, invoices } = get();
+    const current = materialClaimReplacements[key]?.invoiceId;
+    const pvIds = Array.from(new Set([...(current ? [current] : []), ...invoices.filter((i) => i.sourceClaimId === key).map((i) => i.id)]));
+    if (pvIds.length > 0) {
+      const lain = Object.entries(materialClaimReplacements).filter(([k, r]) => k !== key && pvIds.includes(r.invoiceId)).length;
+      const ok = await confirmDialog({
+        title: "Batalkan klaim dan hapus PV pengganti?",
+        message: `PV pengganti ${pvIds.join(", ")} beserta catatan depositnya akan dihapus permanen, sehingga tidak muncul lagi di Finance.${lain > 0 ? ` ${lain} klaim lain dalam PV gabungan yang sama ikut dibatalkan.` : ""}`,
+        confirmLabel: "Batalkan & hapus PV",
+        cancelLabel: "Tidak",
+        tone: "danger",
       });
-      notifyError("Gagal membatalkan klaim -- perubahan dibatalkan. " + (err instanceof Error ? err.message : String(err)));
-      throw err;
+      if (!ok) return;
+    }
+    try {
+      unwrapAction(await actions.cancelMaterialClaimReturRequestAction(key));
+    } catch (err) {
+      notifyError("Gagal membatalkan klaim. " + (err instanceof Error ? err.message : String(err)));
+      backgroundRefresh();
+      return;
     }
     backgroundRefresh();
   },

@@ -4013,41 +4013,146 @@ export async function requestMaterialClaimReturAction(key: string, note: string)
   }
 }
 
-export async function cancelMaterialClaimReturRequestAction(key: string): Promise<void> {
-  await requireInternalRole(await requireSession(), "procurement", "delete");
+/** "Batalkan" di Klaim Material: mereset seluruh progres klaim. Revisi 2026-12-29 (owner: "ketika dibatalkan datanya tetap ada di finance, create ulang jadi
+ *  duplikat, bisa double payment"): PV pengganti klaim ini beserta catatan depositnya IKUT DIHAPUS. Termasuk PV lama yang tertinggal dari pembatalan
+ *  sebelumnya, dan semua klaim lain dalam PV gabungan yang sama. Ditolak kalau PV sudah dibayar dengan uang atau sudah dikirim. */
+export async function cancelMaterialClaimReturRequestAction(key: string): Promise<ActionResult<void>> {
+  return toActionResult(() => cancelMaterialClaimImpl(key));
+}
+
+/** ID PV pengganti dari catatan baris kredit retur ("... -- diganti PV INV-1." / "... -- diganti PV gabungan INV-1."). */
+function replacementPvIdFromNote(note: string | null | undefined): string | null {
+  return /diganti PV (?:gabungan )?([A-Za-z]+-\d+)/.exec(note ?? "")?.[1] ?? null;
+}
+
+/** PV pengganti baru ditolak selama PV pengganti sebelumnya (atau kredit returnya) untuk klaim yang sama masih ada, supaya Finance tidak melihat tagihan dobel. */
+async function assertNoReplacementPv(db: ReturnType<typeof supabaseServer>, keys: string[]) {
+  const [{ data: pvs, error: pvErr }, { data: credits, error: crErr }] = await Promise.all([
+    db.from("raw_material_invoices").select("id").in("source_claim_id", keys),
+    db.from("vendor_deposits").select("note").eq("kind", "CREDIT").in("source_claim_id", keys),
+  ]);
+  if (pvErr || crErr) throw new Error((pvErr ?? crErr)!.message);
+  const ids = Array.from(new Set([...(pvs ?? []).map((p) => p.id as string), ...(credits ?? []).map((c) => replacementPvIdFromNote(c.note) ?? "(tidak diketahui)")]));
+  if (ids.length > 0) {
+    throw new Error(`Klaim ini masih punya PV pengganti sebelumnya (${ids.join(", ")}). Klik "Batalkan" pada klaim ini dulu supaya PV lama dan catatan depositnya terhapus, lalu buat ulang.`);
+  }
+}
+
+async function cancelMaterialClaimImpl(key: string): Promise<void> {
+  const actor = await requireInternalRoleWithActor("procurement", "delete");
   const parsed = parseClaimKey(key);
-  if (!parsed) return;
+  if (!parsed) throw new Error("Klaim tidak valid.");
   const db = supabaseServer();
-  // Batalkan mereset SELURUH progres retur (diminta -> dikirim -> diterima), bukan cuma
-  // permintaan awal -- kalau tidak, sisa kolom delivered/received bisa nyangkut dan bikin
-  // stageOf() di halaman Klaim Material salah baca status setelah dibatalkan.
-  await db
-    .from("raw_material_invoice_rolls")
-    .update({ claim_retur_note: null, claim_retur_requested_at: null, claim_retur_delivered_note: null, claim_retur_delivered_at: null, claim_retur_received_at: null })
-    .eq("invoice_color_id", parsed.invoiceColorId)
-    .eq("roll_index", parsed.rollIndex);
-  // A9 (flow bertahap 2026-09-11): ikut me-null-kan progres tahap "diterima Procurement -> PV
-  // pengganti dibuat", konsisten dengan semantik "Batalkan mereset SELURUH progres" di atas. Ini
-  // TIDAK menghapus invoice PV pengganti yang sudah terlanjur dibuat (claim_replacement_invoice_id)
-  // maupun baris vendor_deposits terkait -- keduanya harus diurus manual, UI menampilkan konfirmasi
-  // soal ini sebelum memanggil action ini (lihat cancelMaterialClaimReturRequest di store.ts).
-  // Query TERPISAH dari update legacy di atas & dibungkus try/catch (soft-fail) supaya "Batalkan"
-  // untuk klaim retur legacy TETAP jalan apa adanya sebelum migration 0028 (kolom baru ini) di-apply
-  // user -- kalau kolomnya belum ada, Supabase akan menolak seluruh update kalau digabung 1 query.
-  try {
+  const rp = (n: number) => `Rp ${Math.round(n).toLocaleString("id-ID")}`;
+
+  // 1. Kumpulkan SEMUA PV pengganti klaim ini: yang tertaut di roll, plus yang tertinggal dari pembatalan lama.
+  const [{ data: roll, error: rollErr }, { data: ownPvs, error: ownErr }, { data: ownCredits, error: creditErr }] = await Promise.all([
+    db.from("raw_material_invoice_rolls").select("claim_replacement_invoice_id").eq("invoice_color_id", parsed.invoiceColorId).eq("roll_index", parsed.rollIndex).maybeSingle(),
+    db.from("raw_material_invoices").select("id").eq("source_claim_id", key),
+    db.from("vendor_deposits").select("note").eq("kind", "CREDIT").eq("source_claim_id", key),
+  ]);
+  if (rollErr || ownErr || creditErr) throw new Error((rollErr ?? ownErr ?? creditErr)!.message);
+  const pvIds = Array.from(
+    new Set(
+      [roll?.claim_replacement_invoice_id, ...(ownPvs ?? []).map((p) => p.id), ...(ownCredits ?? []).map((c) => replacementPvIdFromNote(c.note))].filter(Boolean) as string[]
+    )
+  );
+
+  const claimKeys = new Set([key]);
+  let ledgerIds: string[] = [];
+  let supplier = "";
+  let pvRows: { id: string; status: string }[] = [];
+
+  if (pvIds.length > 0) {
+    const { data: invs, error: invErr } = await db.from("raw_material_invoices").select("*").in("id", pvIds);
+    if (invErr) throw new Error(invErr.message);
+    pvRows = (invs ?? []).map((i) => ({ id: i.id as string, status: i.status as string }));
+    supplier = invs?.[0]?.supplier ?? "";
+    if (!supplier) {
+      const { data: h } = await db.from("material_claim_history").select("supplier").eq("invoice_id", parsed.invoiceId).eq("warna", parsed.warna).limit(1);
+      supplier = h?.[0]?.supplier ?? "";
+    }
+    const { data: ledger, error: ledgerErr } = await db.from("vendor_deposits").select("*").eq("supplier", supplier);
+    if (ledgerErr) throw new Error(ledgerErr.message);
+    const rows = ledger ?? [];
+
+    // 2. Hanya PV yang belum menyentuh uang dan barang yang boleh dihapus.
+    for (const inv of invs ?? []) {
+      if (inv.status !== "INVOICED" && inv.status !== "PAID") throw new Error(`PV pengganti ${inv.id} sudah diproses pengiriman (status ${inv.status}), tidak bisa dibatalkan.`);
+      if (inv.early_release) throw new Error(`PV pengganti ${inv.id} sudah dikirim sebelum lunas, tidak bisa dibatalkan.`);
+      const dariDeposit = rows.filter((e) => e.kind === "DEBIT" && e.source_invoice_id === inv.id).reduce((a, e) => a + Number(e.amount), 0);
+      if (inv.bukti_bayar_at || (inv.status === "PAID" && dariDeposit < Number(inv.total_biaya) - 0.5)) {
+        throw new Error(`PV pengganti ${inv.id} sudah dibayar Finance (ada uang keluar), tidak bisa dibatalkan.`);
+      }
+    }
+
+    // 3. Baris deposit yang ditulis oleh PV tersebut: kredit retur, potongan PV, dan pemakaian di luar ERP.
+    const milik = rows.filter((e) =>
+      e.kind === "CREDIT"
+        ? pvIds.includes(replacementPvIdFromNote(e.note) ?? "")
+        : pvIds.includes(e.source_invoice_id ?? "") || pvIds.some((id) => String(e.note ?? "").includes(`bersama PV pengganti ${id})`))
+    );
+    const nilai = (list: typeof rows) => list.reduce((a, e) => a + (e.kind === "CREDIT" ? Number(e.amount) : -Number(e.amount)), 0);
+    const sisa = nilai(rows) - nilai(milik);
+    if (sisa < -0.5 && nilai(milik) > 0) {
+      throw new Error(`Kredit retur dari PV ini sudah terpakai untuk pembayaran lain (saldo ${supplier} akan menjadi ${rp(sisa)}). Minta Finance membatalkan pemakaiannya dulu.`);
+    }
+    ledgerIds = milik.map((e) => e.id as string);
+    for (const e of milik) if (e.kind === "CREDIT" && e.source_claim_id) claimKeys.add(e.source_claim_id);
+
+    // Klaim lain dalam PV gabungan yang sama ikut direset.
+    const { data: linked, error: linkErr } = await db.from("raw_material_invoice_rolls").select("invoice_color_id,roll_index").in("claim_replacement_invoice_id", pvIds);
+    if (linkErr) throw new Error(linkErr.message);
+    for (const l of linked ?? []) {
+      // id warna = "{invoiceId}-{warna}-{lengan}"; invoiceId sendiri memuat tanda "-".
+      const m = /^([A-Za-z]+-\d+)-(.+)-([^-]+)$/.exec(l.invoice_color_id);
+      if (m) claimKeys.add(`${m[1]}|${m[2]}|${m[3]}|${l.roll_index}`);
+    }
+
+    // 4. Hapus PV (warna, roll, dan lampiran ikut terhapus lewat cascade), lalu baris depositnya. Penunjuk di roll baru direset
+    //    paling akhir, jadi kalau ada langkah yang gagal, "Batalkan" bisa diklik ulang.
+    for (const inv of pvRows) {
+      const { data: gone, error: delErr } = await db.from("raw_material_invoices").delete().eq("id", inv.id).eq("status", inv.status).select("id");
+      if (delErr) throw new Error(`Gagal menghapus PV pengganti ${inv.id}: ${delErr.message}`);
+      if ((gone?.length ?? 0) === 0) throw new Error(`Status PV pengganti ${inv.id} berubah saat dibatalkan. Muat ulang halaman.`);
+    }
+    if (ledgerIds.length > 0) {
+      const { error: depErr } = await db.from("vendor_deposits").delete().in("id", ledgerIds);
+      if (depErr) throw new Error(`PV terhapus tapi catatan deposit gagal dihapus: ${depErr.message}. Klik "Batalkan" sekali lagi.`);
+    }
+  }
+
+  // 5. Reset progres klaim (retur, diterima, PV pengganti) di roll dan di arsip.
+  for (const claimKey of claimKeys) {
+    const c = parseClaimKey(claimKey);
+    if (!c) continue;
+    const { error } = await db
+      .from("raw_material_invoice_rolls")
+      .update({ claim_retur_note: null, claim_retur_requested_at: null, claim_retur_delivered_note: null, claim_retur_delivered_at: null, claim_retur_received_at: null })
+      .eq("invoice_color_id", c.invoiceColorId)
+      .eq("roll_index", c.rollIndex);
+    if (error) throw new Error(error.message);
+    // Query terpisah: kolom ini berasal dari migration 0028.
     await db
       .from("raw_material_invoice_rolls")
       .update({ claim_accepted_at: null, claim_replacement_invoice_id: null, claim_replacement_at: null })
-      .eq("invoice_color_id", parsed.invoiceColorId)
-      .eq("roll_index", parsed.rollIndex);
-  } catch {
-    // kolom belum ada (migration 0028 belum di-apply) -- abaikan, bukan bagian wajib dari "Batalkan".
+      .eq("invoice_color_id", c.invoiceColorId)
+      .eq("roll_index", c.rollIndex);
+    const openId = await findOpenClaimHistoryId(db, c.invoiceId, c.warna, c.lengan, c.rollIndex);
+    if (openId) {
+      await db
+        .from("material_claim_history")
+        .update({ retur_note: null, retur_requested_at: null, retur_delivered_note: null, retur_delivered_at: null, retur_received_at: null })
+        .eq("id", openId);
+      // Tanpa ini klaim tidak bisa digabung lagi (PV gabungan hanya mengunci arsip yang replacement_invoice_id-nya kosong).
+      await db.from("material_claim_history").update({ accepted_at: null, replacement_invoice_id: null, resolution_kind: null }).eq("id", openId);
+    }
   }
-  try {
-    const openId = await findOpenClaimHistoryId(db, parsed.invoiceId, parsed.warna, parsed.lengan, parsed.rollIndex);
-    if (openId) await db.from("material_claim_history").update({ retur_note: null, retur_requested_at: null, retur_delivered_note: null, retur_delivered_at: null, retur_received_at: null }).eq("id", openId);
-  } catch {
-    // arsip opsional.
+
+  if (pvIds.length > 0) {
+    const ringkas = `PV pengganti ${pvIds.join(", ")} dibatalkan Procurement (klaim ${parsed.warna} · ${parsed.lengan}, invoice ${parsed.invoiceId}) -- PV dan catatan depositnya sudah dihapus, jangan dibayar.`;
+    await insertNotification(notif(ringkas, ["finance"]));
+    await logInternalAction(actor, ringkas, "raw_material_invoices", pvIds[0]);
   }
 }
 
@@ -4215,6 +4320,7 @@ async function createClaimReplacementInvoiceImpl(
   }
 
   await assertClaimSourcePaid(db, parsed.invoiceId);
+  await assertNoReplacementPv(db, [key]);
   const openId = await findOpenClaimHistoryId(db, parsed.invoiceId, parsed.warna, parsed.lengan, parsed.rollIndex);
   if (!openId) throw new Error("Klaim ini tidak ditemukan di arsip atau sudah selesai -- tidak bisa dibuat PV pengganti.");
   const { data: claimRow, error: claimErr } = await db.from("material_claim_history").select("*").eq("id", openId).single();
@@ -4414,6 +4520,7 @@ async function createClaimReplacementInvoiceBundleImpl(
 
   const db = supabaseServer();
   await assertClaimSourcePaid(db, invoiceId);
+  await assertNoReplacementPv(db, keys);
 
   // Per key: gate "sudah diterima Procurement" (sama persis gate versi single) + cari openId arsip
   // + validasi rate/berat > 0 dari client.
