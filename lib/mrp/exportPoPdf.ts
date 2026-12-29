@@ -434,6 +434,11 @@ function renderMaterialPoPage(doc: jsPDF, po: MaterialPO, mrpDetails: MrpDetail[
 
   function drawMaterialSection(label: string, list: ReturnType<typeof materialRowsForKind>["rows"], totalKgForKind: number) {
     sectionCounter += 1;
+    // Judul bagian jangan tertinggal sendirian di kaki halaman: kalau sisa ruang tidak cukup untuk judul, kepala tabel, dan satu baris, mulai halaman baru.
+    if (y > doc.internal.pageSize.getHeight() - 110) {
+      doc.addPage();
+      y = MARGIN + 12;
+    }
     y = drawSectionHeading(doc, y, `${sectionCounter}. Permintaan ${label}`);
     const head = variant === "internal" ? ["No", "Warna", "Lengan", "Roll", `${label}/roll (kg)`, `Total ${label} (kg)`, "Entitas", "Faktur Pajak"] : ["No", "Warna", "Roll", `Total ${label} (kg)`, "Entitas", "Faktur Pajak"];
     const body =
