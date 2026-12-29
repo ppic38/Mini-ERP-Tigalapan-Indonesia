@@ -6,6 +6,7 @@ import type { AduanPolaRow, MaklonPO, MaterialPO, ProductionBatch, RawMaterialIn
 import { poApprovalSignBoxes, type PoApprovalSignBox } from "./poApproval";
 import type { PoExportVariant } from "./exportPoPdf";
 import { poEntitasFinalized } from "./poApproval";
+import { fakturPajakKey, fakturPajakKolom } from "./fakturPajak";
 
 // Export PO ke Excel (owner 2026-09-26: "download PO dalam bentuk excel atau pdf ... excelnya ada template
 // cantiknya, warna header, tidak tercrop, minimalis tapi memuat informasi PO, logo Tigalapan, kop tabel").
@@ -24,6 +25,8 @@ const AMBER = "FFB46E00";
 const FONT = "Calibri";
 const COL_WIDTHS = [6, 22, 26, 14, 16, 26];
 const COLS = COL_WIDTHS.length;
+// PO Material punya satu kolom lagi (Faktur Pajak) di sebelah kanan Entitas.
+const MATERIAL_WIDTHS = [...COL_WIDTHS, 14];
 
 const thin = { style: "thin" as const, color: { argb: LINE } };
 const BORDER = { top: thin, left: thin, bottom: thin, right: thin };
@@ -100,7 +103,7 @@ function drawHeader(wb: Workbook, ws: Worksheet, logo: Logo | null, title: strin
 }
 
 /** Kotak info 2 kolom (label | nilai) x 2 -- label tebal abu, nilai dibungkus supaya tidak terpotong. */
-function drawInfo(ws: Worksheet, row: number, left: [string, string][], right: [string, string][]): number {
+function drawInfo(ws: Worksheet, row: number, left: [string, string][], right: [string, string][], cols: number = COLS): number {
   const n = Math.max(left.length, right.length);
   for (let i = 0; i < n; i++) {
     const r = row + i;
@@ -108,6 +111,7 @@ function drawInfo(ws: Worksheet, row: number, left: [string, string][], right: [
     const rt = right[i];
     ws.mergeCells(r, 1, r, 2);
     ws.mergeCells(r, 4, r, 5);
+    if (cols > COLS) ws.mergeCells(r, 6, r, cols);
     const cells: [number, string | undefined, boolean][] = [
       [1, l?.[0], true],
       [3, l?.[1], false],
@@ -120,7 +124,7 @@ function drawInfo(ws: Worksheet, row: number, left: [string, string][], right: [
       cell.font = { name: FONT, size: 10, bold: isLabel, color: { argb: isLabel ? GRAY : INK } };
       cell.alignment = { vertical: "middle", horizontal: "left", wrapText: true, indent: 1 };
     }
-    for (let c = 1; c <= COLS; c++) ws.getCell(r, c).border = BORDER;
+    for (let c = 1; c <= cols; c++) ws.getCell(r, c).border = BORDER;
     const longest = Math.max(String(l?.[1] ?? "").length / 26, String(rt?.[1] ?? "").length / 26);
     ws.getRow(r).height = longest > 1 ? 34 : 22;
   }
@@ -183,7 +187,7 @@ function drawTable(ws: Worksheet, row: number, spec: TableSpec): number {
 
 const RED = "FFB91C1C";
 
-function drawApproval(ws: Worksheet, row: number, boxes: PoApprovalSignBox[]): number {
+function drawApproval(ws: Worksheet, row: number, boxes: PoApprovalSignBox[], cols: number = COLS): number {
   // 1 kotak per orang/slot persetujuan; 2 kotak per baris (tiap kotak 3 kolom).
   let cur = row;
   for (let start = 0; start < boxes.length; start += 2) {
@@ -195,7 +199,7 @@ function drawApproval(ws: Worksheet, row: number, boxes: PoApprovalSignBox[]): n
         : { text: "BELUM DISETUJUI", color: AMBER, label: "" };
       return {
         c1: k === 0 ? 1 : 4,
-        c2: k === 0 ? 3 : 6,
+        c2: k === 0 ? 3 : cols,
         heading: b.heading,
         role: b.role,
         status: st.text,
@@ -239,7 +243,8 @@ function drawApproval(ws: Worksheet, row: number, boxes: PoApprovalSignBox[]): n
 }
 
 function materialSheet(wb: Workbook, ws: Worksheet, logo: Logo | null, po: MaterialPO, mrpDetails: MrpDetail[], variant: PoExportVariant = "internal") {
-  setupSheet(ws);
+  setupSheet(ws, MATERIAL_WIDTHS);
+  const cols = MATERIAL_WIDTHS.length;
   const vendorName = VENDOR_PRODUKSI[po.vendorProduksi]?.name ?? po.vendorProduksi;
   const mrpDetail = mrpDetailFor(po.mrpId, mrpDetails);
   const kategori = mrpDetail?.mrp.kategori ?? "—";
@@ -252,15 +257,15 @@ function materialSheet(wb: Workbook, ws: Worksheet, logo: Logo | null, po: Mater
       ? po.colorBreakdown
       : Array.from(
           po.colorBreakdown.reduce((map, c) => {
-            const key = `${c.warna}|${c.entitas ?? ""}`;
+            const key = `${c.warna}|${c.entitas ?? ""}|${fakturPajakKey(c.fakturPajak)}`;
             const cur = map.get(key);
             if (cur) cur.rollCount += c.rollCount;
-            else map.set(key, { warna: c.warna, lengan: c.lengan, rollCount: c.rollCount, entitas: c.entitas });
+            else map.set(key, { warna: c.warna, lengan: c.lengan, rollCount: c.rollCount, entitas: c.entitas, fakturPajak: c.fakturPajak });
             return map;
           }, new Map<string, (typeof po.colorBreakdown)[number]>()).values()
         );
 
-  let r = drawHeader(wb, ws, logo, "PROPOSAL PURCHASE ORDER MATERIAL BAHAN");
+  let r = drawHeader(wb, ws, logo, "PROPOSAL PURCHASE ORDER MATERIAL BAHAN", cols);
   r = drawInfo(
     ws,
     r,
@@ -277,16 +282,17 @@ function materialSheet(wb: Workbook, ws: Worksheet, logo: Logo | null, po: Mater
       ["Entitas", poEntitasFinalized(po) ? po.entity : "Menunggu input Finance"],
       ["Total Roll", `${totalRoll.toLocaleString("id-ID", { maximumFractionDigits: 1 })}`],
       ["Total Kg (estimasi)", `${totalKg.toLocaleString("id-ID", { maximumFractionDigits: 1 })}`],
-    ]
+    ],
+    cols
   );
 
-  r = drawSection(ws, r, `1. Rincian Bahan — ${po.supplier}`);
+  r = drawSection(ws, r, `1. Rincian Bahan — ${po.supplier}`, cols);
   r = drawTable(ws, r, {
-    head: ["No", "Kategori", "Warna", "Roll", "Kg", "Entitas"],
-    body: colorBreakdown.map((c, i) => [i + 1, kategori, variant === "internal" && c.lengan ? `${c.warna} · ${c.lengan}` : c.warna, c.rollCount, c.rollCount * ROLL_KG_ESTIMATE, poEntitasFinalized(po) ? (c.entitas ?? po.entity) : "—"]),
-    foot: ["", "", "TOTAL", totalRoll, totalKg, ""],
+    head: ["No", "Kategori", "Warna", "Roll", "Kg", "Entitas", "Faktur Pajak"],
+    body: colorBreakdown.map((c, i) => [i + 1, kategori, variant === "internal" && c.lengan ? `${c.warna} · ${c.lengan}` : c.warna, c.rollCount, c.rollCount * ROLL_KG_ESTIMATE, poEntitasFinalized(po) ? (c.entitas ?? po.entity) : "—", fakturPajakKolom(c.fakturPajak ?? po.fakturPajak)]),
+    foot: ["", "", "TOTAL", totalRoll, totalKg, "", ""],
     numFmt: [undefined, undefined, undefined, "#,##0.0", "#,##0.0", undefined],
-    align: ["center", "left", "left", "right", "right", "left"],
+    align: ["center", "left", "left", "right", "right", "left", "center"],
   });
 
   let section = 1;
@@ -300,14 +306,14 @@ function materialSheet(wb: Workbook, ws: Worksheet, logo: Logo | null, po: Mater
       const group = mrpDetail?.lenganGroups.find((g) => g.warna === c.warna && g.lengan === c.lengan);
       const kgPerRoll = group ? materialKgPerRollForGroup(group, kind) : 0;
       // Entitas pilihan Finance; baru ditampilkan setelah Finance approve (poEntitasFinalized), tidak menunggu approval GM; sebelum itu "—".
-      return { warna: c.warna, lengan: c.lengan, roll: c.rollCount, kgPerRoll, kg: kgPerRoll * c.rollCount, entitas: poEntitasFinalized(po) ? (c.entitas ?? po.entity) : "—" };
+      return { warna: c.warna, lengan: c.lengan, roll: c.rollCount, kgPerRoll, kg: kgPerRoll * c.rollCount, entitas: poEntitasFinalized(po) ? (c.entitas ?? po.entity) : "—", faktur: fakturPajakKolom(c.fakturPajak ?? po.fakturPajak) };
     });
     const list =
       variant === "internal"
         ? rawList
         : Array.from(
             rawList.reduce((map, x) => {
-              const key = `${x.warna}|${x.entitas}`;
+              const key = `${x.warna}|${x.entitas}|${x.faktur}`;
               const cur = map.get(key);
               if (cur) {
                 cur.roll += x.roll;
@@ -319,26 +325,26 @@ function materialSheet(wb: Workbook, ws: Worksheet, logo: Logo | null, po: Mater
     const totalKgKind = list.reduce((s, x) => s + x.kg, 0);
     if (totalKgKind <= 0) continue;
     section++;
-    r = drawSection(ws, r, `${section}. Permintaan ${label}`);
+    r = drawSection(ws, r, `${section}. Permintaan ${label}`, cols);
     r =
       variant === "internal"
         ? drawTable(ws, r, {
             // Lengan digabung ke kolom Warna ("TOSCA 24S · PANJANG", seperti tabel Rincian Bahan) supaya kolom Entitas muat di 6 kolom lembar.
-            head: ["No", "Warna", "Roll", `${label}/roll (kg)`, `Total ${label} (kg)`, "Entitas"],
-            body: list.map((x, i) => [i + 1, x.lengan ? `${x.warna} · ${x.lengan}` : x.warna, x.roll, x.kgPerRoll, x.kg, x.entitas]),
-            foot: ["", "TOTAL", list.reduce((s, x) => s + x.roll, 0), "", totalKgKind, ""],
+            head: ["No", "Warna", "Roll", `${label}/roll (kg)`, `Total ${label} (kg)`, "Entitas", "Faktur Pajak"],
+            body: list.map((x, i) => [i + 1, x.lengan ? `${x.warna} · ${x.lengan}` : x.warna, x.roll, x.kgPerRoll, x.kg, x.entitas, x.faktur]),
+            foot: ["", "TOTAL", list.reduce((s, x) => s + x.roll, 0), "", totalKgKind, "", ""],
             numFmt: [undefined, undefined, "#,##0.0", "#,##0.00", "#,##0.00", undefined],
-            align: ["center", "left", "right", "right", "right", "left"],
+            align: ["center", "left", "right", "right", "right", "left", "center"],
           })
         : drawTable(ws, r, {
-            head: ["No", "Warna", "Roll", `Total ${label} (kg)`, "Entitas"],
-            body: list.map((x, i) => [i + 1, x.warna, x.roll, x.kg, x.entitas]),
-            foot: ["", "TOTAL", list.reduce((s, x) => s + x.roll, 0), totalKgKind, ""],
+            head: ["No", "Warna", "Roll", `Total ${label} (kg)`, "Entitas", "Faktur Pajak"],
+            body: list.map((x, i) => [i + 1, x.warna, x.roll, x.kg, x.entitas, x.faktur]),
+            foot: ["", "TOTAL", list.reduce((s, x) => s + x.roll, 0), totalKgKind, "", ""],
             numFmt: [undefined, undefined, "#,##0.0", "#,##0.00", undefined],
-            align: ["center", "left", "right", "right", "left"],
+            align: ["center", "left", "right", "right", "left", "center"],
           });
   }
-  drawApproval(ws, r + 1, poApprovalSignBoxes(po, mrpDetail?.dates.poSent, mrpDetail?.dates.poApproved));
+  drawApproval(ws, r + 1, poApprovalSignBoxes(po, mrpDetail?.dates.poSent, mrpDetail?.dates.poApproved), cols);
 }
 
 function maklonSheet(wb: Workbook, ws: Worksheet, logo: Logo | null, po: MaklonPO, mrpDetails: MrpDetail[], variant: PoExportVariant = "internal", allPos: MaklonPO[] = [po]) {
@@ -439,6 +445,7 @@ export async function exportMaterialPoExcel(pos: MaterialPO[], mrpDetails: MrpDe
 const SINGLE_BASE_WIDTHS = [6, 32, 22, 14, 16, 28, 10, 13];
 const SINGLE_EXTRA_WIDTH = 16;
 const SINGLE_ENTITAS_WIDTH = 36;
+const SINGLE_FAKTUR_WIDTH = 14;
 const KG_DASH = '#,##0.00;-#,##0.00;"-"';
 
 export async function exportMaterialPoExcelSingleSheet(pos: MaterialPO[], mrpDetails: MrpDetail[], fileName: string, variant: PoExportVariant = "internal") {
@@ -450,14 +457,14 @@ export async function exportMaterialPoExcelSingleSheet(pos: MaterialPO[], mrpDet
   const entOf = (po: MaterialPO, e?: string) => (poEntitasFinalized(po) ? (e ?? po.entity) : "—");
 
   // Satu baris per PO x warna (x lengan untuk variant internal): bahan (roll, kg) dan kebutuhan RIB / KERAH / MANSET dalam kg.
-  type Line = { po: MaterialPO; warna: string; lengan?: string; roll: number; kg: number; rib: number; kerah: number; manset: number; entitas: string };
+  type Line = { po: MaterialPO; warna: string; lengan?: string; roll: number; kg: number; rib: number; kerah: number; manset: number; entitas: string; faktur: string };
   const lines: Line[] = [];
   for (const po of pos) {
     const mrpDetail = mrpDetailFor(po.mrpId, mrpDetails);
     const raw: Line[] = po.colorBreakdown.map((c) => {
       const group = mrpDetail?.lenganGroups.find((g) => g.warna === c.warna && g.lengan === c.lengan);
       const perRoll = (kind: AduanMaterialKind) => (group ? materialKgPerRollForGroup(group, kind) : 0) * c.rollCount;
-      return { po, warna: c.warna, lengan: c.lengan, roll: c.rollCount, kg: c.rollCount * ROLL_KG_ESTIMATE, rib: perRoll("rib"), kerah: perRoll("kerah"), manset: perRoll("manset"), entitas: entOf(po, c.entitas) };
+      return { po, warna: c.warna, lengan: c.lengan, roll: c.rollCount, kg: c.rollCount * ROLL_KG_ESTIMATE, rib: perRoll("rib"), kerah: perRoll("kerah"), manset: perRoll("manset"), entitas: entOf(po, c.entitas), faktur: fakturPajakKolom(c.fakturPajak ?? po.fakturPajak) };
     });
     // variant eksternal: PENDEK + PANJANG warna yang sama digabung jadi satu baris (sama seperti lembar per-PO).
     const list =
@@ -465,7 +472,7 @@ export async function exportMaterialPoExcelSingleSheet(pos: MaterialPO[], mrpDet
         ? raw
         : Array.from(
             raw.reduce((map, x) => {
-              const key = `${x.warna}|${x.entitas}`;
+              const key = `${x.warna}|${x.entitas}|${x.faktur}`;
               const cur = map.get(key);
               if (cur) {
                 cur.roll += x.roll;
@@ -488,7 +495,7 @@ export async function exportMaterialPoExcelSingleSheet(pos: MaterialPO[], mrpDet
     ["manset", "MANSET"],
   ] as [AduanMaterialKind, string][]).filter(([kind]) => lines.some((x) => x[kind] > 0));
 
-  const widths = [...SINGLE_BASE_WIDTHS, ...kinds.map(() => SINGLE_EXTRA_WIDTH), SINGLE_ENTITAS_WIDTH];
+  const widths = [...SINGLE_BASE_WIDTHS, ...kinds.map(() => SINGLE_EXTRA_WIDTH), SINGLE_ENTITAS_WIDTH, SINGLE_FAKTUR_WIDTH];
   const cols = widths.length;
   setupSheet(ws, widths, "landscape");
 
@@ -518,7 +525,7 @@ export async function exportMaterialPoExcelSingleSheet(pos: MaterialPO[], mrpDet
 
   r = drawSection(ws, r, kinds.length > 0 ? `1. Rincian Bahan dan Permintaan ${kinds.map(([, label]) => label).join(" / ")}` : "1. Rincian Bahan", cols);
   r = drawTable(ws, r, {
-    head: ["No", "No. PO", "Vendor Tujuan", "Supplier", "Kategori", "Warna", "Roll", "Kg", ...kinds.map(([, label]) => `Total ${label} (kg)`), "Entitas"],
+    head: ["No", "No. PO", "Vendor Tujuan", "Supplier", "Kategori", "Warna", "Roll", "Kg", ...kinds.map(([, label]) => `Total ${label} (kg)`), "Entitas", "Faktur Pajak"],
     body: lines.map((x, i) => [
       i + 1,
       x.po.id,
@@ -530,10 +537,11 @@ export async function exportMaterialPoExcelSingleSheet(pos: MaterialPO[], mrpDet
       x.kg,
       ...kinds.map(([kind]) => x[kind]),
       x.entitas,
+      x.faktur,
     ]),
-    foot: ["", "", "", "", "", "TOTAL", totalRoll, totalKg, ...kinds.map(([kind]) => Math.round(lines.reduce((s, x) => s + x[kind], 0) * 1000) / 1000), ""],
+    foot: ["", "", "", "", "", "TOTAL", totalRoll, totalKg, ...kinds.map(([kind]) => Math.round(lines.reduce((s, x) => s + x[kind], 0) * 1000) / 1000), "", ""],
     numFmt: [undefined, undefined, undefined, undefined, undefined, undefined, "#,##0.0", "#,##0.0", ...kinds.map(() => KG_DASH), undefined],
-    align: ["center", "left", "left", "left", "left", "left", "right", "right", ...kinds.map(() => "right" as const), "left"],
+    align: ["center", "left", "left", "left", "left", "left", "right", "right", ...kinds.map(() => "right" as const), "left", "center"],
   });
   await download(wb, fileName);
 }

@@ -8,6 +8,7 @@ import type { MaklonPO, MaterialPO, PaymentProposal, VendorInvoice } from "./typ
 import { poApprovalSignBoxes, type PoApprovalSignBox } from "./poApproval";
 import { aduanRowsOfPo } from "./exportPoExcel";
 import { poEntitasFinalized } from "./poApproval";
+import { fakturPajakKey, fakturPajakKolom } from "./fakturPajak";
 
 // Revisi 2026-09-28 (owner: "versi internal pake sekarang dan versi eksternal (untuk ke supplier
 // dan vendor produksi) itu bedanya tidak ada dibagi yang pendek dan panjang, langsung totalan") --
@@ -344,10 +345,10 @@ function renderMaterialPoPage(doc: jsPDF, po: MaterialPO, mrpDetails: MrpDetail[
       ? po.colorBreakdown
       : Array.from(
           po.colorBreakdown.reduce((map, c) => {
-            const key = `${c.warna}|${c.entitas ?? ""}`;
+            const key = `${c.warna}|${c.entitas ?? ""}|${fakturPajakKey(c.fakturPajak)}`;
             const cur = map.get(key);
             if (cur) cur.rollCount += c.rollCount;
-            else map.set(key, { warna: c.warna, lengan: c.lengan, rollCount: c.rollCount, entitas: c.entitas });
+            else map.set(key, { warna: c.warna, lengan: c.lengan, rollCount: c.rollCount, entitas: c.entitas, fakturPajak: c.fakturPajak });
             return map;
           }, new Map<string, (typeof po.colorBreakdown)[number]>()).values()
         );
@@ -383,20 +384,23 @@ function renderMaterialPoPage(doc: jsPDF, po: MaterialPO, mrpDetails: MrpDetail[
     formatDecimal(c.rollCount * ROLL_KG_ESTIMATE, 1),
     // Entitas pilihan Finance per warna; baru ditampilkan setelah Finance approve (poEntitasFinalized, sama dengan tabel PO) -- sebelum itu nilainya masih bawaan sistem. Tidak menunggu approval GM (owner 2026-11-19).
     poEntitasFinalized(po) ? (c.entitas ?? po.entity) : "—",
+    fakturPajakKolom(c.fakturPajak ?? po.fakturPajak),
   ]);
 
   autoTable(doc, {
     ...TABLE_BASE,
     startY: y,
-    head: [["No", "Kategori", "Warna", "Roll", "Kg", "Entitas"]],
+    head: [["No", "Kategori", "Warna", "Roll", "Kg", "Entitas", "Faktur Pajak"]],
     body: rows,
-    foot: [["", "", "TOTAL", formatDecimal(totalRoll, 1), formatDecimal(totalKg, 1), ""]],
+    foot: [["", "", "TOTAL", formatDecimal(totalRoll, 1), formatDecimal(totalKg, 1), "", ""]],
     showFoot: "lastPage",
     columnStyles: {
       0: { cellWidth: 28, halign: "center" },
-      3: { halign: "right", cellWidth: 50 },
-      4: { halign: "right", cellWidth: 60 },
-      5: { cellWidth: 140 },
+      1: { cellWidth: 67 },
+      3: { halign: "right", cellWidth: 30 },
+      4: { halign: "right", cellWidth: 44 },
+      5: { cellWidth: 130 },
+      6: { halign: "center", cellWidth: 38 },
     },
   });
   y = lastAutoTableY(doc) + 22;
@@ -410,13 +414,13 @@ function renderMaterialPoPage(doc: jsPDF, po: MaterialPO, mrpDetails: MrpDetail[
       const group = mrpDetail?.lenganGroups.find((g) => g.warna === c.warna && g.lengan === c.lengan);
       const kgPerRoll = group ? materialKgPerRollForGroup(group, kind) : 0;
       // Entitas pilihan Finance; baru ditampilkan setelah Finance approve (poEntitasFinalized), tidak menunggu approval GM; sebelum itu "—".
-      return { warna: c.warna, lengan: c.lengan, rollCount: c.rollCount, kgPerRoll, kgForLine: kgPerRoll * c.rollCount, entitas: poEntitasFinalized(po) ? (c.entitas ?? po.entity) : "—" };
+      return { warna: c.warna, lengan: c.lengan, rollCount: c.rollCount, kgPerRoll, kgForLine: kgPerRoll * c.rollCount, entitas: poEntitasFinalized(po) ? (c.entitas ?? po.entity) : "—", faktur: fakturPajakKolom(c.fakturPajak ?? po.fakturPajak) };
     });
     if (variant === "internal") return { rows: list, totalKg: list.reduce((s, r) => s + r.kgForLine, 0) };
     // external -- gabung PENDEK+PANJANG warna yang sama; kolom "kg/roll" TIDAK ikut (rate-nya beda
     // per lengan, digabung jadi tidak bermakna) -- cukup Total Kg per warna.
     const merged = list.reduce((map, r) => {
-      const key = `${r.warna}|${r.entitas}`;
+      const key = `${r.warna}|${r.entitas}|${r.faktur}`;
       const cur = map.get(key);
       if (cur) {
         cur.rollCount += r.rollCount;
@@ -431,15 +435,15 @@ function renderMaterialPoPage(doc: jsPDF, po: MaterialPO, mrpDetails: MrpDetail[
   function drawMaterialSection(label: string, list: ReturnType<typeof materialRowsForKind>["rows"], totalKgForKind: number) {
     sectionCounter += 1;
     y = drawSectionHeading(doc, y, `${sectionCounter}. Permintaan ${label}`);
-    const head = variant === "internal" ? ["No", "Warna", "Lengan", "Roll", `${label}/roll (kg)`, `Total ${label} (kg)`, "Entitas"] : ["No", "Warna", "Roll", `Total ${label} (kg)`, "Entitas"];
+    const head = variant === "internal" ? ["No", "Warna", "Lengan", "Roll", `${label}/roll (kg)`, `Total ${label} (kg)`, "Entitas", "Faktur Pajak"] : ["No", "Warna", "Roll", `Total ${label} (kg)`, "Entitas", "Faktur Pajak"];
     const body =
       variant === "internal"
-        ? list.map((r, i) => [String(i + 1), r.warna, r.lengan, formatDecimal(r.rollCount, 1), formatDecimal(r.kgPerRoll, 2), formatDecimal(r.kgForLine, 2), r.entitas])
-        : list.map((r, i) => [String(i + 1), r.warna, formatDecimal(r.rollCount, 1), formatDecimal(r.kgForLine, 2), r.entitas]);
+        ? list.map((r, i) => [String(i + 1), r.warna, r.lengan, formatDecimal(r.rollCount, 1), formatDecimal(r.kgPerRoll, 2), formatDecimal(r.kgForLine, 2), r.entitas, r.faktur])
+        : list.map((r, i) => [String(i + 1), r.warna, formatDecimal(r.rollCount, 1), formatDecimal(r.kgForLine, 2), r.entitas, r.faktur]);
     const foot =
       variant === "internal"
-        ? ["", "", "TOTAL", formatDecimal(list.reduce((s, r) => s + r.rollCount, 0), 1), "", formatDecimal(totalKgForKind, 2), ""]
-        : ["", "TOTAL", formatDecimal(list.reduce((s, r) => s + r.rollCount, 0), 1), formatDecimal(totalKgForKind, 2), ""];
+        ? ["", "", "TOTAL", formatDecimal(list.reduce((s, r) => s + r.rollCount, 0), 1), "", formatDecimal(totalKgForKind, 2), "", ""]
+        : ["", "TOTAL", formatDecimal(list.reduce((s, r) => s + r.rollCount, 0), 1), formatDecimal(totalKgForKind, 2), "", ""];
     autoTable(doc, {
       ...TABLE_BASE,
       startY: y,
@@ -449,8 +453,8 @@ function renderMaterialPoPage(doc: jsPDF, po: MaterialPO, mrpDetails: MrpDetail[
       showFoot: "lastPage",
       columnStyles:
         variant === "internal"
-          ? { 0: { cellWidth: 28, halign: "center" }, 3: { halign: "right", cellWidth: 40 }, 4: { halign: "right", cellWidth: 70 }, 5: { halign: "right", cellWidth: 80 }, 6: { cellWidth: 120 } }
-          : { 0: { cellWidth: 28, halign: "center" }, 2: { halign: "right", cellWidth: 50 }, 3: { halign: "right", cellWidth: 90 }, 4: { cellWidth: 140 } },
+          ? { 0: { cellWidth: 26, halign: "center" }, 3: { halign: "right", cellWidth: 32 }, 4: { halign: "right", cellWidth: 46 }, 5: { halign: "right", cellWidth: 54 }, 6: { cellWidth: 130 }, 7: { halign: "center", cellWidth: 40 } }
+          : { 0: { cellWidth: 28, halign: "center" }, 2: { halign: "right", cellWidth: 44 }, 3: { halign: "right", cellWidth: 72 }, 4: { cellWidth: 140 }, 5: { halign: "center", cellWidth: 48 } },
     });
     y = lastAutoTableY(doc) + 22;
   }

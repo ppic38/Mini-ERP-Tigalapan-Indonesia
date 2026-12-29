@@ -15,6 +15,9 @@ export const fakturPajakFromDb = (v: unknown): FakturPajak => (v === true ? true
 
 export const fakturPajakLabel = (v?: boolean | null): string => (v === true ? FAKTUR_PAJAK_YA : v === false ? FAKTUR_PAJAK_TIDAK : "Belum dipilih");
 
+/** Isi kolom "Faktur Pajak" di unduhan PO Material (owner 2026-12-29): singkat, karena nama kolomnya sudah menjelaskan. */
+export const fakturPajakKolom = (v?: boolean | null): string => (v === true ? "Ya" : v === false ? "Tidak" : "—");
+
 /** Nilai <select>: "" (belum dipilih) | "ya" | "tidak". */
 export const fakturPajakToSelect = (v?: boolean | null): "" | "ya" | "tidak" => (v === true ? "ya" : v === false ? "tidak" : "");
 export const fakturPajakFromSelect = (s: string): FakturPajak => (s === "ya" ? true : s === "tidak" ? false : undefined);
