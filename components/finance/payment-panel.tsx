@@ -21,6 +21,7 @@ import {
   vendorDepositCreditForClaim,
   vendorDepositEntriesFor,
   isSyntheticSupplier,
+  isPaidOutsideErp,
   poDisplayNo,
 } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
@@ -188,7 +189,7 @@ export function PaymentPanel() {
 
   // Riwayat (bagian bawah) -- SEMUA invoice yang statusnya sudah lewat INVOICED (siap-bayar sudah
   // ditangani di bagian atas), dikelompokkan MRP -> Supplier untuk tabel pohon status/histori.
-  const historyInvoices = invoices.filter((i) => !invoiceAwaitingPayment(i) && !isSyntheticSupplier(i.supplier));
+  const historyInvoices = invoices.filter((i) => !invoiceAwaitingPayment(i) && !isSyntheticSupplier(i.supplier) && !isPaidOutsideErp(i));
   const historyRows = historyInvoices.map((i) => ({ ...i, supplier: i.supplier || "— Belum ada supplier —" }));
   const rupiahSum = (list: RawMaterialInvoice[]) => list.reduce((t, i) => t + i.totalBiaya, 0);
   const shownReady = shownReadyIds ? scopedReadyInvoices.filter((i) => shownReadyIds.has(i.id)) : scopedReadyInvoices;

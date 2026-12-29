@@ -6,7 +6,7 @@ import { AppShell } from "@/components/shell/app-shell";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useMrpStore } from "@/lib/mrp/store";
-import { formatRupiah, invoiceAwaitingPayment, isSyntheticSupplier, localDateString, outstandingAmountForInvoice } from "@/lib/mrp/derive";
+import { formatRupiah, invoiceAwaitingPayment, isPaidOutsideErp, isSyntheticSupplier, localDateString, outstandingAmountForInvoice } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { poApprovalState } from "@/lib/mrp/poApproval";
 import { vendorInvoiceParts } from "@/lib/mrp/vendorInvoiceParts";
@@ -26,7 +26,7 @@ export default function FinanceDashboardPage() {
     const today = localDateString(new Date());
 
     // Invoice/PO bahan hasil Migrasi Data Awal bukan tagihan supplier -- tidak ikut angka Finance.
-    const financeInvoices = invoices.filter((i) => !isSyntheticSupplier(i.supplier));
+    const financeInvoices = invoices.filter((i) => !isSyntheticSupplier(i.supplier) && !isPaidOutsideErp(i));
     const materialAwaitingPayment = financeInvoices.filter(invoiceAwaitingPayment);
     // Sisa tagihan riil: nilai PV dikurangi kredit deposit/downpayment yang sudah diterapkan ke invoice itu.
     const materialAwaitingAmount = materialAwaitingPayment.reduce((s, i) => s + outstandingAmountForInvoice(i, vendorDeposits), 0);

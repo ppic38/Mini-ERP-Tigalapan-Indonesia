@@ -96,7 +96,7 @@ export function ClaimReplacementBundleModal({
   }
   const totalSelisih = totalNilaiBaru - totalKredit;
   const deposit = useClaimDeposit(saldoDeposit, totalKredit, totalNilaiBaru);
-  const canSubmit = allRatesFilled && allBeratFilled && !!buktiDataUrl && deposit.valid && !submitting;
+  const canSubmit = allRatesFilled && allBeratFilled && !!buktiDataUrl && !submitting;
 
   async function handleFile(file: File | null) {
     setBuktiError("");
@@ -196,7 +196,7 @@ export function ClaimReplacementBundleModal({
 
           <div className="mt-3 overflow-hidden rounded-md border border-[#E4E8EE] bg-white">
             <div className="flex items-center justify-between border-b border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F]">
-              <span>Total nilai PV lama (kredit)</span>
+              <span>Total nilai PV lama</span>
               <span className="font-mono">{formatRupiah(totalKredit)}</span>
             </div>
             <div className="flex items-center justify-between border-b border-[#F1F4F7] px-3 py-1.5 font-sans text-[11.5px] text-[#31414F]">

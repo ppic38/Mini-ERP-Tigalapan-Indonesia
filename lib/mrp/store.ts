@@ -31,7 +31,7 @@ import type {
 } from "./types";
 import type { ParsedMrpImport } from "./parseImport";
 import type { EkspedisiRateRow, EntitasRow, HargaFobRow, HargaKainPksRow, HargaKainRow, HargaKerahMansetRow, HargaMaklonRow, HargaRibRow, ItemSellingPriceRow, KerahMansetSettingRow, MaterialSupplierRow, SupplierRow, VendorProduksiMasterRow, WarnaAliasRow } from "./masterData";
-import { DEFAULT_WEIGHT_TOLERANCE_PCT, invoiceAwaitingPayment, localDateString, registerRollTargetSource, setWarnaAliasesForPricing, setWeightTolerancePct, type ClaimDepositInput } from "./derive";
+import { DEFAULT_WEIGHT_TOLERANCE_PCT, invoiceAwaitingPayment, isPaidOutsideErp, localDateString, registerRollTargetSource, setWarnaAliasesForPricing, setWeightTolerancePct, type ClaimDepositInput } from "./derive";
 
 /** Pesan gagal aksi (dulu window.alert) -- dialog buatan sendiri, tidak memblokir alur kode. */
 function notifyError(message: string): void {
@@ -2959,7 +2959,7 @@ export const useMrpStore = create<FlowState & FlowActions>()((set, get) => {
       const lain = Object.entries(materialClaimReplacements).filter(([k, r]) => k !== key && pvIds.includes(r.invoiceId)).length;
       const ok = await confirmDialog({
         title: "Batalkan klaim dan hapus PV pengganti?",
-        message: `PV pengganti ${pvIds.join(", ")} beserta catatan depositnya akan dihapus permanen, sehingga tidak muncul lagi di Finance.${lain > 0 ? ` ${lain} klaim lain dalam PV gabungan yang sama ikut dibatalkan.` : ""}`,
+        message: `PV pengganti ${pvIds.join(", ")}${invoices.some((i) => pvIds.includes(i.id) && !isPaidOutsideErp(i)) ? " beserta catatan depositnya akan dihapus permanen, sehingga tidak muncul lagi di Finance." : " akan dihapus permanen."}${lain > 0 ? ` ${lain} klaim lain dalam PV gabungan yang sama ikut dibatalkan.` : ""}`,
         confirmLabel: "Batalkan & hapus PV",
         cancelLabel: "Tidak",
         tone: "danger",

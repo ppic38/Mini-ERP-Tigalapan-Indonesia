@@ -49,7 +49,7 @@ export function ClaimReplacementModal({
   // sekarang wajib, sama pola dengan canSubmit di paying-voucher-wizard.tsx (server juga sudah
   // menegakkan ulang, lihat createClaimReplacementInvoiceAction).
   const deposit = useClaimDeposit(saldoDeposit, preview.kredit, preview.nilaiBaru);
-  const canSubmit = rateBaru > 0 && beratBaru > 0 && !!buktiDataUrl && deposit.valid && !submitting;
+  const canSubmit = rateBaru > 0 && beratBaru > 0 && !!buktiDataUrl && !submitting;
 
   async function handleFile(file: File | null) {
     setBuktiError("");

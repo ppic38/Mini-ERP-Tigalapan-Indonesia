@@ -125,6 +125,8 @@ import {
   adjustmentKindLabel,
   materialSupplierNamesForWarna,
   claimDepositPlan,
+  LUAR_ERP_PREFIX,
+  isPaidOutsideErp,
   type ClaimDepositInput,
 } from "./derive";
 import { ADJUSTMENT_IMAGE_KIND, ADJUSTMENT_IMAGE_MAX_ENCODED, ADJUSTMENT_MAX_IMAGES, ADJUSTMENT_MAX_VIDEOS, ADJUSTMENT_MAX_VIDEO_BYTES, ADJUSTMENT_VIDEO_BUCKET, ADJUSTMENT_VIDEO_KIND, ADJUSTMENT_VIDEO_TYPES } from "./adjustmentMedia";
@@ -4027,12 +4029,25 @@ function replacementPvIdFromNote(note: string | null | undefined): string | null
 
 /** PV pengganti baru ditolak selama PV pengganti sebelumnya (atau kredit returnya) untuk klaim yang sama masih ada, supaya Finance tidak melihat tagihan dobel. */
 async function assertNoReplacementPv(db: ReturnType<typeof supabaseServer>, keys: string[]) {
-  const [{ data: pvs, error: pvErr }, { data: credits, error: crErr }] = await Promise.all([
+  const [{ data: pvs, error: pvErr }, { data: credits, error: crErr }, rolls] = await Promise.all([
     db.from("raw_material_invoices").select("id").in("source_claim_id", keys),
     db.from("vendor_deposits").select("note").eq("kind", "CREDIT").in("source_claim_id", keys),
+    // Penunjuk di roll: satu-satunya jejak untuk klaim kedua dst. dalam PV gabungan yang dibayar di luar ERP (tanpa baris kredit).
+    Promise.all(
+      keys.map((key) => {
+        const c = parseClaimKey(key);
+        return db.from("raw_material_invoice_rolls").select("claim_replacement_invoice_id").eq("invoice_color_id", c?.invoiceColorId ?? "").eq("roll_index", c?.rollIndex ?? -1).maybeSingle();
+      })
+    ),
   ]);
   if (pvErr || crErr) throw new Error((pvErr ?? crErr)!.message);
-  const ids = Array.from(new Set([...(pvs ?? []).map((p) => p.id as string), ...(credits ?? []).map((c) => replacementPvIdFromNote(c.note) ?? "(tidak diketahui)")]));
+  const ids = Array.from(
+    new Set([
+      ...(pvs ?? []).map((p) => p.id as string),
+      ...(credits ?? []).map((c) => replacementPvIdFromNote(c.note) ?? "(tidak diketahui)"),
+      ...(rolls.map((r) => r.data?.claim_replacement_invoice_id).filter(Boolean) as string[]),
+    ])
+  );
   if (ids.length > 0) {
     throw new Error(`Klaim ini masih punya PV pengganti sebelumnya (${ids.join(", ")}). Klik "Batalkan" pada klaim ini dulu supaya PV lama dan catatan depositnya terhapus, lalu buat ulang.`);
   }
@@ -4061,12 +4076,12 @@ async function cancelMaterialClaimImpl(key: string): Promise<void> {
   const claimKeys = new Set([key]);
   let ledgerIds: string[] = [];
   let supplier = "";
-  let pvRows: { id: string; status: string }[] = [];
+  let pvRows: { id: string; status: string; luarErp: boolean }[] = [];
 
   if (pvIds.length > 0) {
     const { data: invs, error: invErr } = await db.from("raw_material_invoices").select("*").in("id", pvIds);
     if (invErr) throw new Error(invErr.message);
-    pvRows = (invs ?? []).map((i) => ({ id: i.id as string, status: i.status as string }));
+    pvRows = (invs ?? []).map((i) => ({ id: i.id as string, status: i.status as string, luarErp: isPaidOutsideErp({ kodeTransaksi: i.kode_transaksi }) }));
     supplier = invs?.[0]?.supplier ?? "";
     if (!supplier) {
       const { data: h } = await db.from("material_claim_history").select("supplier").eq("invoice_id", parsed.invoiceId).eq("warna", parsed.warna).limit(1);
@@ -4080,6 +4095,8 @@ async function cancelMaterialClaimImpl(key: string): Promise<void> {
     for (const inv of invs ?? []) {
       if (inv.status !== "INVOICED" && inv.status !== "PAID") throw new Error(`PV pengganti ${inv.id} sudah diproses pengiriman (status ${inv.status}), tidak bisa dibatalkan.`);
       if (inv.early_release) throw new Error(`PV pengganti ${inv.id} sudah dikirim sebelum lunas, tidak bisa dibatalkan.`);
+      // PV yang dibayar di luar ERP berstatus PAID tanpa uang keluar di sistem, jadi boleh dibatalkan selama belum dikirim.
+      if (isPaidOutsideErp({ kodeTransaksi: inv.kode_transaksi })) continue;
       const dariDeposit = rows.filter((e) => e.kind === "DEBIT" && e.source_invoice_id === inv.id).reduce((a, e) => a + Number(e.amount), 0);
       if (inv.bukti_bayar_at || (inv.status === "PAID" && dariDeposit < Number(inv.total_biaya) - 0.5)) {
         throw new Error(`PV pengganti ${inv.id} sudah dibayar Finance (ada uang keluar), tidak bisa dibatalkan.`);
@@ -4151,8 +4168,9 @@ async function cancelMaterialClaimImpl(key: string): Promise<void> {
 
   if (pvIds.length > 0) {
     const ringkas = `PV pengganti ${pvIds.join(", ")} dibatalkan Procurement (klaim ${parsed.warna} · ${parsed.lengan}, invoice ${parsed.invoiceId}) -- PV dan catatan depositnya sudah dihapus, jangan dibayar.`;
-    await insertNotification(notif(ringkas, ["finance"]));
-    await logInternalAction(actor, ringkas, "raw_material_invoices", pvIds[0]);
+    // PV yang dibayar di luar ERP tidak pernah sampai ke Finance, jadi Finance tidak perlu diberi tahu.
+    if (pvRows.some((p) => !p.luarErp)) await insertNotification(notif(ringkas, ["finance"]));
+    await logInternalAction(actor, pvRows.every((p) => p.luarErp) && pvRows.length > 0 ? `PV pengganti ${pvIds.join(", ")} (dibayar di luar ERP) dibatalkan Procurement, invoice ${parsed.invoiceId}.` : ringkas, "raw_material_invoices", pvIds[0]);
   }
 }
 
@@ -4263,7 +4281,7 @@ export async function createClaimReplacementInvoiceAction(
 /** Periksa isian deposit terhadap saldo supplier di database -- dipanggil SEBELUM baris apa pun ditulis. */
 async function planClaimDeposit(db: ReturnType<typeof supabaseServer>, supplier: string, deposit: ClaimDepositInput | undefined, kredit: number, nilaiBaru: number) {
   const alur = deposit?.alur ?? "LUNAS";
-  if (!["FINANCE", "LUNAS", "LUAR_ERP"].includes(alur)) throw new Error("Alur pemakaian deposit tidak dikenal.");
+  if (!["FINANCE", "LUNAS"].includes(alur)) throw new Error("Alur pemakaian deposit tidak dikenal.");
   const amount = deposit?.amount;
   if (amount !== undefined && !(amount >= 0)) throw new Error("Nilai deposit yang dipakai tidak valid.");
   const { data: ledgerRows, error } = await db.from("vendor_deposits").select("kind,amount").eq("supplier", supplier);
@@ -4274,10 +4292,7 @@ async function planClaimDeposit(db: ReturnType<typeof supabaseServer>, supplier:
   if (amount !== undefined && amount > plan.maks + 0.5) {
     throw new Error(`Deposit yang dipakai melebihi batas Rp ${Math.round(plan.maks).toLocaleString("id-ID")} (saldo ${supplier} mungkin sudah berubah). Muat ulang halaman.`);
   }
-  const keterangan = (deposit?.keterangan ?? "").trim();
-  if (alur === "LUAR_ERP" && !(plan.luarErp > 0)) throw new Error("Isi nilai deposit yang dipakai di luar ERP.");
-  if (alur === "LUAR_ERP" && !keterangan) throw new Error("Keterangan pemakaian di luar ERP wajib diisi.");
-  return { ...plan, alur, keterangan };
+  return plan;
 }
 
 async function createClaimReplacementInvoiceImpl(
@@ -4338,7 +4353,8 @@ async function createClaimReplacementInvoiceImpl(
   const beratLamaKg = Number(claimRow.gross_kg);
   const kredit = rateLama * beratLamaKg;
   const nilaiBaru = rateBaru * beratBaruKg;
-  const pakai = await planClaimDeposit(db, claimRow.supplier, deposit, kredit, nilaiBaru);
+  // Dibayar di luar ERP: tidak ada transaksi di sini (tanpa Finance, tanpa kredit/pemakaian deposit).
+  const pakai = deposit?.alur === "LUAR_ERP" ? null : await planClaimDeposit(db, claimRow.supplier, deposit, kredit, nilaiBaru);
 
   // PV pengganti = invoice biasa (1 warna/lengan, 1 roll) -- REUSE bentuk row bookInvoiceAction
   // tapi TANPA menyentuh material_pos.invoiced_rolls/rollCount atau aduan_pola_rows.rib_allocated_roll
@@ -4355,10 +4371,10 @@ async function createClaimReplacementInvoiceImpl(
     qty_ready: 1,
     diskon: 0,
     total_biaya: nilaiBaru,
-    kode_transaksi: `KLAIM-${openId}`,
+    kode_transaksi: `${pakai ? "" : LUAR_ERP_PREFIX}KLAIM-${openId}`,
     no_invoice_vendor: "",
     entity: origInv.entity,
-    status: "INVOICED",
+    status: pakai ? "INVOICED" : "PAID",
     destination_vendor: claimRow.vendor_produksi,
     booked_at: today(),
     source_claim_id: key,
@@ -4369,28 +4385,30 @@ async function createClaimReplacementInvoiceImpl(
   await db.from("raw_material_invoice_colors").insert({ id: colorId, invoice_id: invoiceId, warna: claimRow.warna, lengan: claimRow.lengan, harga_per_roll: rateBaru });
   await db.from("raw_material_invoice_rolls").insert({ invoice_color_id: colorId, roll_index: 0, gross_kg: beratBaruKg });
 
-  const depositId = await nextReadableId("VDP");
-  const { error: depErr } = await db.from("vendor_deposits").insert({
-    id: depositId,
-    supplier: claimRow.supplier,
-    kind: "CREDIT",
-    amount: kredit,
-    source_claim_id: key,
-    note: `Kredit retur roll #${claimRow.roll_index + 1} (${claimRow.warna} · ${claimRow.lengan}, invoice ${parsed.invoiceId}) -- diganti PV ${invoiceId}.`,
-  });
-  if (depErr) throw new Error(`PV pengganti terbuat tapi gagal mencatat kredit deposit: ${depErr.message}`);
+  if (pakai) {
+    const depositId = await nextReadableId("VDP");
+    const { error: depErr } = await db.from("vendor_deposits").insert({
+      id: depositId,
+      supplier: claimRow.supplier,
+      kind: "CREDIT",
+      amount: kredit,
+      source_claim_id: key,
+      note: `Kredit retur roll #${claimRow.roll_index + 1} (${claimRow.warna} · ${claimRow.lengan}, invoice ${parsed.invoiceId}) -- diganti PV ${invoiceId}.`,
+    });
+    if (depErr) throw new Error(`PV pengganti terbuat tapi gagal mencatat kredit deposit: ${depErr.message}`);
 
-  // Pemakaian deposit (owner 2026-09-07, direvisi 2026-12-29): potongan PV dicatat sebagai DEBIT ber-`source_invoice_id` SAAT INI JUGA, jadi
-  // Payment otomatis hanya menagih sisanya (outstandingAmountForInvoice). total_biaya SENGAJA tetap nilaiBaru penuh (nilai PV asli untuk
-  // Material Tracking, riwayat, dan HPP). Besarnya dan alurnya diisi Procurement; pemakaian di luar ERP dicatat tanpa `source_invoice_id`.
-  await writeClaimDepositDebit(db, claimRow.supplier, invoiceId, pakai, actor.actorName);
-  if (pakai.lunas) {
-    await db.from("raw_material_invoices").update({ status: "PAID", paid_at: today() }).eq("id", invoiceId);
-    // Side-effect yang sama seperti setInvoicesPaidAction -- tandai first_payment_at MRP ini kalau
-    // ini pembayaran pertamanya, supaya logic lain yang bergantung pada field itu tidak salah
-    // asumsi cuma karena pelunasannya lewat jalur ini.
-    const { data: mrpRow } = await db.from("mrp").select("first_payment_at").eq("id", claimRow.mrp_id).single();
-    if (mrpRow && !mrpRow.first_payment_at) await db.from("mrp").update({ first_payment_at: today() }).eq("id", claimRow.mrp_id);
+    // Pemakaian deposit (owner 2026-09-07, direvisi 2026-12-29): potongan PV dicatat sebagai DEBIT ber-`source_invoice_id` SAAT INI JUGA, jadi
+    // Payment otomatis hanya menagih sisanya (outstandingAmountForInvoice). total_biaya SENGAJA tetap nilaiBaru penuh (nilai PV asli untuk
+    // Material Tracking, riwayat, dan HPP). Besarnya dan alurnya diisi Procurement; pemakaian di luar ERP dicatat tanpa `source_invoice_id`.
+    await writeClaimDepositDebit(db, claimRow.supplier, invoiceId, pakai, actor.actorName);
+    if (pakai.lunas) {
+      await db.from("raw_material_invoices").update({ status: "PAID", paid_at: today() }).eq("id", invoiceId);
+      // Side-effect yang sama seperti setInvoicesPaidAction -- tandai first_payment_at MRP ini kalau
+      // ini pembayaran pertamanya, supaya logic lain yang bergantung pada field itu tidak salah
+      // asumsi cuma karena pelunasannya lewat jalur ini.
+      const { data: mrpRow } = await db.from("mrp").select("first_payment_at").eq("id", claimRow.mrp_id).single();
+      if (mrpRow && !mrpRow.first_payment_at) await db.from("mrp").update({ first_payment_at: today() }).eq("id", claimRow.mrp_id);
+    }
   }
 
   // A7 (flow bertahap 2026-09-11): `resolved_at` arsip TIDAK ditulis di sini lagi -- klaim baru
@@ -4411,12 +4429,14 @@ async function createClaimReplacementInvoiceImpl(
     .eq("invoice_color_id", parsed.invoiceColorId)
     .eq("roll_index", parsed.rollIndex);
 
-  await insertNotification(
-    notif(
-      `Klaim retur roll #${claimRow.roll_index + 1} (${claimRow.warna} · ${claimRow.lengan}, invoice ${parsed.invoiceId}) diselesaikan lewat pesan ulang -- ${claimDepositSummary(invoiceId, claimRow.supplier, nilaiBaru, pakai)}`,
-      ["finance"]
-    )
-  );
+  if (pakai) {
+    await insertNotification(
+      notif(
+        `Klaim retur roll #${claimRow.roll_index + 1} (${claimRow.warna} · ${claimRow.lengan}, invoice ${parsed.invoiceId}) diselesaikan lewat pesan ulang -- ${claimDepositSummary(invoiceId, claimRow.supplier, nilaiBaru, pakai)}`,
+        ["finance"]
+      )
+    );
+  }
   await logInternalAction(actor, `Buat PV pengganti ${invoiceId}: ${claimDepositSummary(invoiceId, claimRow.supplier, nilaiBaru, pakai)}`, "raw_material_invoices", invoiceId);
 
   return invoiceId;
@@ -4427,20 +4447,17 @@ async function writeClaimDepositDebit(
   db: ReturnType<typeof supabaseServer>,
   supplier: string,
   invoiceId: string,
-  pakai: { potongPv: number; luarErp: number; keterangan: string },
+  pakai: { dipakai: number },
   actorName: string
 ): Promise<void> {
-  if (!(pakai.potongPv > 0) && !(pakai.luarErp > 0)) return;
-  const luar = pakai.luarErp > 0;
+  if (!(pakai.dipakai > 0)) return;
   const { error } = await db.from("vendor_deposits").insert({
     id: await nextReadableId("VDP"),
     supplier,
     kind: "DEBIT",
-    amount: luar ? pakai.luarErp : pakai.potongPv,
-    source_invoice_id: luar ? null : invoiceId,
-    note: luar
-      ? `Dipakai di luar ERP: ${pakai.keterangan} (diisi ${actorName}, bersama PV pengganti ${invoiceId}).`
-      : `Dipotong dari saldo deposit ke PV pengganti ${invoiceId} (diisi ${actorName}).`,
+    amount: pakai.dipakai,
+    source_invoice_id: invoiceId,
+    note: `Dipotong dari saldo deposit ke PV pengganti ${invoiceId} (diisi ${actorName}).`,
   });
   if (error) throw new Error(`PV pengganti & kredit terbuat tapi gagal mencatat pemakaian deposit: ${error.message}`);
 }
@@ -4450,14 +4467,13 @@ function claimDepositSummary(
   invoiceId: string,
   supplier: string,
   nilaiBaru: number,
-  pakai: { lunas: boolean; potongPv: number; luarErp: number; sisaPv: number; sisaSaldo: number; keterangan: string }
+  pakai: { lunas: boolean; dipakai: number; sisaPv: number; sisaSaldo: number } | null
 ): string {
   const rp = (n: number) => `Rp ${Math.round(n).toLocaleString("id-ID")}`;
+  if (!pakai) return `PV pengganti ${invoiceId} (${rp(nilaiBaru)}) dibayar di luar ERP: tidak masuk Finance dan deposit tidak berubah.`;
   const hasil = pakai.lunas
-    ? `LUNAS dari deposit ${rp(pakai.potongPv)} (tidak perlu dibayar)`
-    : pakai.luarErp > 0
-      ? `deposit ${rp(pakai.luarErp)} dipakai di luar ERP (${pakai.keterangan}), PV dibayar penuh ${rp(pakai.sisaPv)} di Payment`
-      : `dipotong deposit ${rp(pakai.potongPv)}, ${pakai.sisaPv <= 0.5 ? "sisa Rp 0, tinggal dikonfirmasi Finance di Payment" : `sisa ${rp(pakai.sisaPv)} dibayar di Payment`}`;
+    ? `LUNAS dari deposit ${rp(pakai.dipakai)} (tidak perlu dibayar)`
+    : `dipotong deposit ${rp(pakai.dipakai)}, ${pakai.sisaPv <= 0.5 ? "sisa Rp 0, tinggal dikonfirmasi Finance di Payment" : `sisa ${rp(pakai.sisaPv)} dibayar di Payment`}`;
   return `PV pengganti ${invoiceId} (${rp(nilaiBaru)}) ${hasil}. Sisa saldo deposit ${supplier} ${rp(pakai.sisaSaldo)}.`;
 }
 
@@ -4585,7 +4601,7 @@ async function createClaimReplacementInvoiceBundleImpl(
   const totalKredit = perKey.reduce((sum, p) => sum + p.kredit, 0);
   const totalNilaiBaru = perKey.reduce((sum, p) => sum + p.nilaiBaru, 0);
   // Diperiksa SEBELUM klaim dikunci, supaya isian deposit yang ditolak tidak membuat klaim tersangkut.
-  const pakai = await planClaimDeposit(db, perKey[0].claimRow.supplier, deposit, totalKredit, totalNilaiBaru);
+  const pakai = deposit?.alur === "LUAR_ERP" ? null : await planClaimDeposit(db, perKey[0].claimRow.supplier, deposit, totalKredit, totalNilaiBaru);
 
   // 1.3b FIX (review 2026-09-14, "double-credit lewat race condition"): sebelum ini, arsip klaim
   // (material_claim_history.replacement_invoice_id) baru ditutup PALING TERAKHIR (setelah invoice +
@@ -4635,10 +4651,10 @@ async function createClaimReplacementInvoiceBundleImpl(
     // Beda dari versi single (kode_transaksi = "KLAIM-" + openId TUNGGAL) -- di sini banyak openId,
     // jangan paksa satu kolom kode_transaksi memuat semuanya. Sumber kebenaran keterkaitan tiap
     // roll asal tetap di raw_material_invoice_rolls.claim_replacement_invoice_id (langkah 1.9).
-    kode_transaksi: `KLAIM-BUNDLE-${newInvoiceId}`,
+    kode_transaksi: `${pakai ? "" : LUAR_ERP_PREFIX}KLAIM-BUNDLE-${newInvoiceId}`,
     no_invoice_vendor: "",
     entity: origInv.entity,
-    status: "INVOICED",
+    status: pakai ? "INVOICED" : "PAID",
     destination_vendor: claimRowFirst.vendor_produksi,
     booked_at: today(),
     source_claim_id: keys[0], // 1 sumber utama disimpan (pola lama) -- semua key tetap tertaut lewat langkah 1.9.
@@ -4668,32 +4684,34 @@ async function createClaimReplacementInvoiceBundleImpl(
     if (rollErr) throw new Error(`PV pengganti terbuat tapi gagal mencatat roll ${warna} · ${lengan}: ${rollErr.message}`);
   }
 
-  // 1.6 Kredit lama TETAP dicatat 1 baris PER ROLL ASLI (bukan digabung) supaya jejak audit di
-  // Saldo Deposit Vendor tetap bisa ditelusuri ke roll spesifik mana pun -- sama pola seperti versi
-  // single, cuma untuk semua roll dalam bundle. FIX (review 2026-09-14): dulu di-loop 1 insert per
-  // roll (N round-trip berurutan, N titik gagal) -- sekarang ID-nya digenerate dulu (nextReadableId
-  // tetap harus dipanggil berurutan, itu sequence server), TAPI baris kreditnya di-insert SEKALIGUS
-  // lewat 1 panggilan `.insert([...])` (Postgres eksekusi sebagai 1 statement) -- mengecilkan jumlah
-  // titik potensial gagal-di-tengah dari N jadi 1, tanpa mengubah jejak audit "1 baris per roll".
-  const depositIds = await Promise.all(perKey.map(() => nextReadableId("VDP")));
-  const { error: depErr } = await db.from("vendor_deposits").insert(
-    perKey.map((p, i) => ({
-      id: depositIds[i],
-      supplier: p.claimRow.supplier,
-      kind: "CREDIT" as const,
-      amount: p.kredit,
-      source_claim_id: p.key,
-      note: `Kredit retur roll #${p.claimRow.roll_index + 1} (${p.claimRow.warna} · ${p.claimRow.lengan}, invoice ${p.parsed.invoiceId}) -- diganti PV gabungan ${newInvoiceId}.`,
-    }))
-  );
-  if (depErr) throw new Error(`PV pengganti terbuat tapi gagal mencatat kredit deposit: ${depErr.message}`);
+  if (pakai) {
+    // 1.6 Kredit lama TETAP dicatat 1 baris PER ROLL ASLI (bukan digabung) supaya jejak audit di
+    // Saldo Deposit Vendor tetap bisa ditelusuri ke roll spesifik mana pun -- sama pola seperti versi
+    // single, cuma untuk semua roll dalam bundle. FIX (review 2026-09-14): dulu di-loop 1 insert per
+    // roll (N round-trip berurutan, N titik gagal) -- sekarang ID-nya digenerate dulu (nextReadableId
+    // tetap harus dipanggil berurutan, itu sequence server), TAPI baris kreditnya di-insert SEKALIGUS
+    // lewat 1 panggilan `.insert([...])` (Postgres eksekusi sebagai 1 statement) -- mengecilkan jumlah
+    // titik potensial gagal-di-tengah dari N jadi 1, tanpa mengubah jejak audit "1 baris per roll".
+    const depositIds = await Promise.all(perKey.map(() => nextReadableId("VDP")));
+    const { error: depErr } = await db.from("vendor_deposits").insert(
+      perKey.map((p, i) => ({
+        id: depositIds[i],
+        supplier: p.claimRow.supplier,
+        kind: "CREDIT" as const,
+        amount: p.kredit,
+        source_claim_id: p.key,
+        note: `Kredit retur roll #${p.claimRow.roll_index + 1} (${p.claimRow.warna} · ${p.claimRow.lengan}, invoice ${p.parsed.invoiceId}) -- diganti PV gabungan ${newInvoiceId}.`,
+      }))
+    );
+    if (depErr) throw new Error(`PV pengganti terbuat tapi gagal mencatat kredit deposit: ${depErr.message}`);
 
-  // 1.7 Pemakaian deposit -- SATU baris untuk seluruh bundle (beda dari 1.6 yang per-roll), besarnya & alurnya diisi Procurement.
-  await writeClaimDepositDebit(db, claimRowFirst.supplier, newInvoiceId, pakai, actor.actorName);
-  if (pakai.lunas) {
-    await db.from("raw_material_invoices").update({ status: "PAID", paid_at: today() }).eq("id", newInvoiceId);
-    const { data: mrpRow } = await db.from("mrp").select("first_payment_at").eq("id", claimRowFirst.mrp_id).single();
-    if (mrpRow && !mrpRow.first_payment_at) await db.from("mrp").update({ first_payment_at: today() }).eq("id", claimRowFirst.mrp_id);
+    // 1.7 Pemakaian deposit -- SATU baris untuk seluruh bundle (beda dari 1.6 yang per-roll), besarnya & alurnya diisi Procurement.
+    await writeClaimDepositDebit(db, claimRowFirst.supplier, newInvoiceId, pakai, actor.actorName);
+    if (pakai.lunas) {
+      await db.from("raw_material_invoices").update({ status: "PAID", paid_at: today() }).eq("id", newInvoiceId);
+      const { data: mrpRow } = await db.from("mrp").select("first_payment_at").eq("id", claimRowFirst.mrp_id).single();
+      if (mrpRow && !mrpRow.first_payment_at) await db.from("mrp").update({ first_payment_at: today() }).eq("id", claimRowFirst.mrp_id);
+    }
   }
 
   // 1.9 Per key: tandai roll ASAL (claim_replacement_invoice_id/claim_replacement_at) -- SAMA
@@ -4712,12 +4730,14 @@ async function createClaimReplacementInvoiceBundleImpl(
 
   // 1.10 Notifikasi Finance SATU KALI (bukan per roll).
   const warnaList = Array.from(new Set(perKey.map((p) => `${p.parsed.warna} · ${p.parsed.lengan}`))).join(", ");
-  await insertNotification(
-    notif(
-      `Klaim retur ${perKey.length} roll (${warnaList}, invoice ${invoiceId}) diselesaikan lewat pesan ulang gabungan -- ${claimDepositSummary(newInvoiceId, claimRowFirst.supplier, totalNilaiBaru, pakai)}`,
-      ["finance"]
-    )
-  );
+  if (pakai) {
+    await insertNotification(
+      notif(
+        `Klaim retur ${perKey.length} roll (${warnaList}, invoice ${invoiceId}) diselesaikan lewat pesan ulang gabungan -- ${claimDepositSummary(newInvoiceId, claimRowFirst.supplier, totalNilaiBaru, pakai)}`,
+        ["finance"]
+      )
+    );
+  }
   await logInternalAction(actor, `Buat PV pengganti gabungan ${newInvoiceId}: ${claimDepositSummary(newInvoiceId, claimRowFirst.supplier, totalNilaiBaru, pakai)}`, "raw_material_invoices", newInvoiceId);
 
   return newInvoiceId;

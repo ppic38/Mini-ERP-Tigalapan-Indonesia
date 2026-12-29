@@ -1891,21 +1891,24 @@ export function claimReplacementValue(rateBaru: number, beratBaruKg: number, rat
 /** Alur pemakaian deposit yang dipilih Procurement saat membuat PV pengganti (owner 2026-12-29):
  *  FINANCE = deposit memotong PV, PV tetap diselesaikan Finance di Payment (walau sisanya Rp 0);
  *  LUNAS = deposit memotong PV, PV langsung PAID kalau tertutup penuh, sisanya dibayar Finance;
- *  LUAR_ERP = deposit dipakai di luar ERP (saldo dipotong + keterangan), PV pengganti dibayar penuh oleh Finance. */
+ *  LUAR_ERP = pembayarannya sepenuhnya di luar ERP (owner 2026-12-29): PV pengganti hanya mencatat lampiran, harga, dan berat -- tanpa Finance dan tanpa deposit. */
 export type ClaimDepositAlur = "FINANCE" | "LUNAS" | "LUAR_ERP";
-export type ClaimDepositInput = { alur: ClaimDepositAlur; amount: number; keterangan?: string };
+export type ClaimDepositInput = { alur: ClaimDepositAlur; amount: number };
 
 /** Hitungan pemakaian deposit untuk PV pengganti -- dipakai popup (preview) DAN server (validasi), supaya angkanya tidak bisa beda.
  *  `saldo` = saldo deposit supplier SEBELUM kredit retur PV ini masuk; `amount` kosong = bawaan (kredit retur dipakai untuk PV pengganti). */
 export function claimDepositPlan(alur: ClaimDepositAlur, amount: number | undefined, saldo: number, kredit: number, nilaiBaru: number) {
   const tersedia = saldo + kredit;
-  const maks = Math.max(0, alur === "LUAR_ERP" ? tersedia : Math.min(tersedia, nilaiBaru));
-  const bawaan = alur === "LUAR_ERP" ? 0 : Math.min(maks, kredit);
-  const dipakai = Math.min(amount ?? bawaan, maks);
-  const potongPv = alur === "LUAR_ERP" ? 0 : dipakai;
-  const luarErp = alur === "LUAR_ERP" ? dipakai : 0;
-  const sisaPv = Math.max(0, nilaiBaru - potongPv);
-  return { tersedia, maks, dipakai, potongPv, luarErp, sisaPv, sisaSaldo: tersedia - dipakai, lunas: alur === "LUNAS" && sisaPv <= 0.5 };
+  const maks = Math.max(0, Math.min(tersedia, nilaiBaru));
+  const dipakai = Math.min(amount ?? Math.min(maks, kredit), maks);
+  const sisaPv = Math.max(0, nilaiBaru - dipakai);
+  return { tersedia, maks, dipakai, sisaPv, sisaSaldo: tersedia - dipakai, lunas: alur === "LUNAS" && sisaPv <= 0.5 };
+}
+
+/** Awalan kode transaksi PV pengganti yang dibayar di luar ERP: tidak dihitung di pembayaran Finance dan tidak punya catatan deposit. */
+export const LUAR_ERP_PREFIX = "LUAR-ERP-";
+export function isPaidOutsideErp(i: { kodeTransaksi?: string | null }): boolean {
+  return !!i.kodeTransaksi?.startsWith(LUAR_ERP_PREFIX);
 }
 
 /** invoiceId asal dari 1 claim key ("invoiceId|warna|lengan|rollIndex", lihat materialClaimsList)

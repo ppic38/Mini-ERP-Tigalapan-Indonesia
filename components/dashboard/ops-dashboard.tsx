@@ -6,7 +6,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { useMrpProgressRows } from "@/components/mrp/mrp-progress";
 import { PoProgress } from "@/components/dashboard/po-progress";
 import { useMrpStore } from "@/lib/mrp/store";
-import { formatPcs, formatRupiah, hppRowsForInvoicePerRoll, invoiceAwaitingPayment } from "@/lib/mrp/derive";
+import { formatPcs, formatRupiah, hppRowsForInvoicePerRoll, invoiceAwaitingPayment, isPaidOutsideErp } from "@/lib/mrp/derive";
 import { VENDOR_PRODUKSI } from "@/lib/mrp/seed";
 import { flowRank, type FlowStage } from "@/lib/mrp/flowStatus";
 import { buildOpsIssues, buildRollYields, yieldPct } from "@/lib/mrp/opsMonitor";
@@ -131,7 +131,7 @@ export function OpsDashboard() {
 
   // Pembelian material per MRP aktif.
   const paidValue = new Map<string, number>();
-  for (const inv of invoices) if (!invoiceAwaitingPayment(inv) && inv.status !== "WAITING_INVOICE") paidValue.set(inv.mrpId, (paidValue.get(inv.mrpId) ?? 0) + inv.totalBiaya);
+  for (const inv of invoices) if (!invoiceAwaitingPayment(inv) && inv.status !== "WAITING_INVOICE" && !isPaidOutsideErp(inv)) paidValue.set(inv.mrpId, (paidValue.get(inv.mrpId) ?? 0) + inv.totalBiaya);
 
   const yTone = (p: number | null) => (p == null ? "" : p < YIELD_ALERT_THRESHOLD_PCT ? "text-danger-fg" : "text-success-fg");
   const hTone = (p: number | null) => (p == null ? "" : p > 100 ? "text-danger-fg" : p > 80 ? "text-warning-fg" : "text-success-fg");
