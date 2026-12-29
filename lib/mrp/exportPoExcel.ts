@@ -326,6 +326,7 @@ function materialSheet(wb: Workbook, ws: Worksheet, logo: Logo | null, po: Mater
     if (totalKgKind <= 0) continue;
     section++;
     r = drawSection(ws, r, `${section}. Permintaan ${label}`, cols);
+    const tableTop = r;
     r =
       variant === "internal"
         ? drawTable(ws, r, {
@@ -337,12 +338,14 @@ function materialSheet(wb: Workbook, ws: Worksheet, logo: Logo | null, po: Mater
             align: ["center", "left", "right", "right", "right", "left", "center"],
           })
         : drawTable(ws, r, {
-            head: ["No", "Warna", "Roll", `Total ${label} (kg)`, "Entitas", "Faktur Pajak"],
-            body: list.map((x, i) => [i + 1, x.warna, x.roll, x.kg, x.entitas, x.faktur]),
-            foot: ["", "TOTAL", list.reduce((s, x) => s + x.roll, 0), totalKgKind, "", ""],
+            head: ["No", "Warna", "Roll", `Total ${label} (kg)`, "Entitas", "", "Faktur Pajak"],
+            body: list.map((x, i) => [i + 1, x.warna, x.roll, x.kg, x.entitas, "", x.faktur]),
+            foot: ["", "TOTAL", list.reduce((s, x) => s + x.roll, 0), totalKgKind, "", "", ""],
             numFmt: [undefined, undefined, "#,##0.0", "#,##0.00", undefined],
-            align: ["center", "left", "right", "right", "left", "center"],
+            align: ["center", "left", "right", "right", "left", "left", "center"],
           });
+    // Versi eksternal satu kolom lebih sedikit: Entitas digabung dua sel supaya namanya muat dan Faktur Pajak sejajar dengan tabel di atasnya.
+    if (variant !== "internal") for (let row = tableTop; row <= r - 2; row++) ws.mergeCells(row, 5, row, 6);
   }
   drawApproval(ws, r + 1, poApprovalSignBoxes(po, mrpDetail?.dates.poSent, mrpDetail?.dates.poApproved), cols);
 }
