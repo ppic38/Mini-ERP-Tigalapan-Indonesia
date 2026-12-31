@@ -238,6 +238,7 @@ export function DataTable<T>({
   bordered,
   gridScroll,
   whiteRows,
+  groupCountText,
   firstColumnSortValue,
   openView,
   tidy,
@@ -280,8 +281,11 @@ export function DataTable<T>({
   /** Opsional (owner 2026-12-14, modul Produksi dan Paying Voucher): tabelnya menggulir SENDIRI setinggi sisa layar dengan judul kolom tetap di atas
    *  (tanpa garis tambahan). Selama kursor di atas tabel yang seluruhnya terlihat, halaman tidak ikut tergulir. Tidak diisi = perilaku biasa. */
   gridScroll?: boolean;
-  /** Opsional (owner 2026-12-15, Paying Voucher): pada tampilan `tidy`, semua baris berlatar putih (tanpa abu per tingkat). Tidak diisi = perilaku biasa. */
+  /** Opsional (owner 2026-12-15, Paying Voucher): semua baris, termasuk baris kelompok, berlatar putih (tanpa abu per tingkat). Tidak diisi = perilaku biasa. */
   whiteRows?: boolean;
+  /** Opsional (owner 2026-12-31, PO Approval Finance): pengganti keterangan "N baris" di samping nama kelompok. `level` = nama tingkat kelompoknya (mis. "Supplier").
+   *  Mengembalikan null = tanpa keterangan. Tidak diisi = "N baris" seperti biasa. */
+  groupCountText?: (rows: T[], level: string) => ReactNode;
   /** Opsional: rincian baris yang dibuka (renderExpanded) dibatasi selebar area tabel yang terlihat dan menempel di kiri saat tabel digeser ke samping, jadi tombol/kolom di
    *  kanan rincian tidak ikut terpotong ketika tabelnya sendiri lebih lebar dari layar. Tidak diisi = rincian selebar tabel seperti biasa. */
   fitExpanded?: boolean;
@@ -1029,7 +1033,7 @@ export function DataTable<T>({
                 return (
                   <tr
                     key={"g:" + item.path}
-                    className={"cursor-pointer border-b border-[#E3E8EE] font-sans text-xs font-semibold text-text-primary hover:bg-[#EDF1F5] " + (tidy ? levelBg(item.depth) : item.depth === 0 ? "bg-[#F4F6F9]" : "bg-[#F9FAFC]")}
+                    className={"cursor-pointer border-b border-[#E3E8EE] font-sans text-xs font-semibold text-text-primary hover:bg-[#EDF1F5] " + (tidy ? levelBg(item.depth) : whiteRows ? "bg-white" : item.depth === 0 ? "bg-[#F4F6F9]" : "bg-[#F9FAFC]")}
                     onClick={() => toggleGroup(item.path)}
                   >
                     {/* Baris kelompok: nama + jumlah baris di kolom pertama, lalu total / nilai yang sama per kolom (aggregate). */}
@@ -1037,7 +1041,7 @@ export function DataTable<T>({
                       <span className="inline-flex items-center gap-2">
                         {item.open ? <ChevronDown className="h-3.5 w-3.5 flex-none" /> : <ChevronRight className="h-3.5 w-3.5 flex-none" />}
                         {item.name}
-                        {!tidy && <span className="font-medium text-text-muted">{item.count} baris</span>}
+                        {!tidy && <span className="font-medium text-text-muted">{groupCountText ? groupCountText(item.rows, groupDefs[item.depth]?.label ?? "") : `${item.count} baris`}</span>}
                       </span>
                     </td>
                     {hasAggregate && visibleColumns.map((c, ci) => (

@@ -389,6 +389,8 @@ export function PoMaklonPanel() {
           defaultGroupBy={["No. MRP", "Vendor Produksi"]}
           singleOpenTop
           spreadAlign
+          whiteRows
+          groupCountText={() => null}
           filterDefs={[
             { label: "No. MRP", options: Array.from(mrpOrder.keys()), test: (p, v) => p.mrpId === v },
             { label: "Vendor Produksi", options: Array.from(new Set(historyRows.map(vendorNameOf))).sort(), test: (p, v) => vendorNameOf(p) === v },

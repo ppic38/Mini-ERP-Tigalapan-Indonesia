@@ -769,6 +769,8 @@ export function PoMaterialPanel() {
           defaultGroupBy={["No. MRP", "Supplier"]}
           singleOpenTop
           spreadAlign
+          whiteRows
+          groupCountText={(rows, level) => (level === "Supplier" ? `${new Set(rows.map(vendorLabel)).size} vendor` : null)}
           filterDefs={[
             { label: "No. MRP", options: Array.from(mrpOrder.keys()), test: (p, v) => p.mrpId === v },
             { label: "Supplier", options: Array.from(new Set(historyRows.map((p) => p.supplier))).sort(), test: (p, v) => p.supplier === v },
